@@ -1838,6 +1838,8 @@ do
 			Radius = radius,
 			MinSize = spec.minSize or Vector2.new(260, 140),
 			FloatSize = spec.defFloatSize or Vector2.new(460, 280),
+			RightGutter = spec.rightGutter or 0,
+			BottomGutter = spec.bottomGutter or 0,
 			Docked = true,
 			AnimToken = 0,
 		}
@@ -1874,7 +1876,7 @@ do
 			card.Size = UDim2.fromScale(1, 1)
 			card.ZIndex = 1
 			body.Position = UDim2.fromOffset(0, 34)
-			body.Size = UDim2.new(1, 0, 1, -34)
+			body.Size = UDim2.new(1, -ctrl.RightGutter, 1, -(34 + ctrl.BottomGutter))
 
 			main.Size = UDim2.fromOffset(w, h)
 			main.Position = UDim2.fromOffset(cx, cy)
@@ -2098,7 +2100,8 @@ do
 		parent = panel, pos = UDim2.fromOffset(0, 0), size = UDim2.new(1, 0, 0, 34),
 		radius = 10, transp = 0.94, compact = true,
 		gripPos = UDim2.fromOffset(5, 5), gripSize = UDim2.fromOffset(18, 24),
-		minSize = Vector2.new(400, 60), defFloatSize = Vector2.new(680, 62),
+		rightGutter = 24, bottomGutter = 6,
+		minSize = Vector2.new(560, 78), defFloatSize = Vector2.new(740, 80),
 	})
 	local topBar = sUI.dock.Toolbar.Body
 	sUI.toggleBtn, sUI.toggleIco = App.MakeIconBtn(topBar, "SpyState", "act_play", "ON", UDim2.fromOffset(26, 5), UDim2.fromOffset(56, 24), function()
@@ -2144,7 +2147,8 @@ do
 		parent = panel, pos = UDim2.fromOffset(0, 40), size = UDim2.new(0.36, -4, 1, -40),
 		radius = 12, transp = 0.945,
 		gripPos = UDim2.fromOffset(6, 4), gripSize = UDim2.fromOffset(16, 16),
-		minSize = Vector2.new(220, 160), defFloatSize = Vector2.new(330, 380),
+		bottomGutter = 20,
+		minSize = Vector2.new(250, 190), defFloatSize = Vector2.new(340, 410),
 	})
 	local leftPane = sUI.dock.Remotes.Body
 	sUI.statsLbl = App.MakeLabel(leftPane, "Remotes (0)  •  Calls (0)", 10, Enum.Font.RobotoMono, true, UDim2.fromOffset(26, 4), UDim2.new(1, -104, 0, 18), Enum.TextXAlignment.Left, 4)
@@ -2171,7 +2175,8 @@ do
 		parent = rightPane, pos = UDim2.fromOffset(0, 0), size = UDim2.new(1, 0, 0, 72),
 		radius = 12, transp = 0.945,
 		gripPos = UDim2.new(1, -24, 0, 7), gripSize = UDim2.fromOffset(18, 18),
-		minSize = Vector2.new(340, 102), defFloatSize = Vector2.new(540, 104),
+		rightGutter = 24, bottomGutter = 8,
+		minSize = Vector2.new(510, 118), defFloatSize = Vector2.new(580, 122),
 	})
 	local hdrCard = sUI.dock.Controls.Body
 	sUI.selBadge = Instance.new("Frame")
@@ -2265,7 +2270,8 @@ do
 		parent = rightPane, pos = UDim2.fromOffset(0, 78), size = UDim2.new(1, 0, 0, 82),
 		radius = 12, transp = 0.945,
 		gripPos = UDim2.new(1, -22, 0, 5), gripSize = UDim2.fromOffset(16, 16),
-		minSize = Vector2.new(240, 100), defFloatSize = Vector2.new(470, 190),
+		bottomGutter = 20,
+		minSize = Vector2.new(280, 130), defFloatSize = Vector2.new(500, 210),
 	})
 	local callCard = sUI.dock.Calls.Body
 	sUI.callScroll = App.MakeScroll(callCard, UDim2.fromOffset(4, 4), UDim2.new(1, -28, 1, -8), 3, 3, 4)
@@ -2276,7 +2282,8 @@ do
 		parent = rightPane, pos = UDim2.fromOffset(0, 166), size = UDim2.new(1, 0, 1, -166),
 		radius = 12, transp = 0.945,
 		gripPos = UDim2.new(1, -132, 0, 7), gripSize = UDim2.fromOffset(20, 20),
-		minSize = Vector2.new(320, 160), defFloatSize = Vector2.new(540, 320),
+		bottomGutter = 20,
+		minSize = Vector2.new(430, 220), defFloatSize = Vector2.new(560, 340),
 	})
 	local codeCard = sUI.dock.Inspector.Body
 	for idx, nm in ipairs({ "Script", "Args", "Hook", "Caller", "Info" }) do
