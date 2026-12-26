@@ -35,7 +35,6 @@ local Tabs = {
 	Music    = Window:AddTab({ Name = "Music",       Icon = "music",      Description = "Play your own soundtrack" }),
 	Players  = Window:AddTab({ Name = "Players",        Icon = "playerlist", Description = "Everyone in this server" }),
 	Fashion  = Window:AddTab({ Name = "Custom Fashion", Icon = "fashion",    Description = "Dynamic body cosmetics" }),
-	Avatar   = Window:AddTab({ Name = "Avatar",         Icon = "avatar",     Description = "Free client Marketplace & outfits" }),
 	Logs     = Window:AddTab({ Name = "Logs",           Icon = "logs",       Description = "Script activity", Columns = 1 }),
 	Server   = Window:AddTab({ Name = "Server Logs", Icon = "serverlogs", Description = "Joins, leaves and chat", Columns = 1 }),
 	Settings = Window:AddTab({ Name = "Settings",    Icon = "settings",   Description = "Customize BlueSix" }),
@@ -3681,7 +3680,25 @@ do
 	local marketGui, marketMain, setMarketOpen = makeFloatingHUD("BlueSixMarketHUD", "Marketplace (Free Client)", 476, 434, UDim2.new(0.76, 0, 0.5, 0), function()
 		if BlueSix.Options.HUD_Marketplace then BlueSix.Options.HUD_Marketplace:Set(false) end
 	end)
-	local marketSearch = makeSearchBox(marketMain, "Search catalog or paste Asset/Bundle ID...", UDim2.fromOffset(10, 46), UDim2.new(1, -20, 0, 30))
+	local marketSearch = makeSearchBox(marketMain, "Search or paste Asset/Bundle ID...", UDim2.fromOffset(10, 46), UDim2.new(1, -86, 0, 30))
+	makePillButton(marketMain, "Wear ID", UDim2.new(1, -70, 0, 46), UDim2.fromOffset(60, 30), function()
+		local txt = marketSearch.Text
+		local bId = txt:match("bundles/(%d+)")
+		if bId then
+			wearBundle(bId, "Bundle " .. bId, nil, false)
+			return
+		end
+		local id = txt:match("catalog/(%d+)") or txt:match("^%s*(%d+)%s*$")
+		if id then
+			wearAsset(id, "Item " .. id, false)
+		elseif txt ~= "" then
+			marketQuery = txt
+			marketRefreshGrid()
+			fetchMarket(false)
+		else
+			BlueSix:Notify({ Title = "Marketplace", Content = "Enter an Asset/Bundle ID or URL", Duration = 2, Sound = "error" })
+		end
+	end)
 	local catBar = Instance.new("Frame")
 	catBar.BackgroundTransparency = 1
 	catBar.Position = UDim2.fromOffset(10, 82)
@@ -3821,10 +3838,14 @@ do
 	end
 	updateMarketPills()
 	makePillButton(marketMain, "Refresh", UDim2.fromOffset(10, 398), UDim2.fromOffset(92, 26), function() fetchMarket(false) end)
-	makePillButton(marketMain, "Reset Avatar", UDim2.fromOffset(108, 398), UDim2.fromOffset(112, 26), function() resetAvatar(false) end)
-	makePillButton(marketMain, "3D Wearing", UDim2.fromOffset(226, 398), UDim2.fromOffset(240, 26), function()
+	makePillButton(marketMain, "Reset Avatar", UDim2.fromOffset(108, 398), UDim2.fromOffset(104, 26), function() resetAvatar(false) end)
+	makePillButton(marketMain, "3D Wearing", UDim2.fromOffset(218, 398), UDim2.fromOffset(124, 26), function()
 		if BlueSix.Options.HUD_Wearing then BlueSix.Options.HUD_Wearing:Set(true) end
 		if CoreCleanup.SetWearingHud then CoreCleanup.SetWearingHud(true) end
+	end)
+	makePillButton(marketMain, "Emotes", UDim2.fromOffset(348, 398), UDim2.fromOffset(118, 26), function()
+		if BlueSix.Options.HUD_Emote then BlueSix.Options.HUD_Emote:Set(true) end
+		if CoreCleanup.SetEmoteHud then CoreCleanup.SetEmoteHud(true) end
 	end)
 	marketSearch.FocusLost:Connect(function()
 		local txt = marketSearch.Text
@@ -4002,16 +4023,20 @@ do
 		refreshAvatarPreview()
 	end)
 
-	-- Right: Currently Worn Items list (remove BlueSix client items OR hide original accessories)
+	-- Right: Tabbed Wearing / Outfits panel
+	local rightMode = "Wearing"
+	local wearTabBtn, outfitTabBtn
+	local outfitPanel, outfitList, outfitNameBox, refreshOutfitList
+
 	local wearTitle = Instance.new("TextLabel")
 	wearTitle.BackgroundTransparency = 1
-	wearTitle.Position = UDim2.fromOffset(268, 46)
-	wearTitle.Size = UDim2.new(1, -280, 0, 20)
-	wearTitle.Font = Enum.Font.GothamBold
-	wearTitle.TextSize = 12
-	wearTitle.TextXAlignment = Enum.TextXAlignment.Left
-	wearTitle.TextColor3 = BlueSix.Theme.Text
-	wearTitle.Text = "Currently Wearing (0)"
+	wearTitle.Position = UDim2.fromOffset(428, 46)
+	wearTitle.Size = UDim2.new(1, -440, 0, 24)
+	wearTitle.Font = Enum.Font.GothamMedium
+	wearTitle.TextSize = 11
+	wearTitle.TextXAlignment = Enum.TextXAlignment.Right
+	wearTitle.TextColor3 = BlueSix.Theme.SubText
+	wearTitle.Text = "0 items"
 	wearTitle.ZIndex = 3
 	wearTitle.Parent = wearMain
 
@@ -4020,8 +4045,8 @@ do
 	wearList.BackgroundColor3 = BlueSix.Theme.Surface
 	wearList.BackgroundTransparency = 0.955
 	wearList.BorderSizePixel = 0
-	wearList.Position = UDim2.fromOffset(266, 70)
-	wearList.Size = UDim2.new(1, -278, 0, 306)
+	wearList.Position = UDim2.fromOffset(266, 76)
+	wearList.Size = UDim2.new(1, -278, 0, 300)
 	wearList.ScrollBarThickness = 3
 	wearList.ScrollBarImageColor3 = BlueSix.Theme.SubText
 	wearList.ScrollBarImageTransparency = 0.5
@@ -4038,6 +4063,150 @@ do
 	wlp.PaddingTop = UDim.new(0, 6); wlp.PaddingBottom = UDim.new(0, 6)
 	wlp.PaddingLeft = UDim.new(0, 6); wlp.PaddingRight = UDim.new(0, 8)
 	wlp.Parent = wearList
+
+	outfitPanel = Instance.new("Frame")
+	outfitPanel.BackgroundTransparency = 1
+	outfitPanel.Position = UDim2.fromOffset(266, 76)
+	outfitPanel.Size = UDim2.new(1, -278, 0, 300)
+	outfitPanel.Visible = false
+	outfitPanel.ZIndex = 3
+	outfitPanel.Parent = wearMain
+
+	outfitNameBox = makeSearchBox(outfitPanel, "Outfit name...", UDim2.fromOffset(0, 0), UDim2.new(1, -68, 0, 30))
+	outfitNameBox.Text = "outfit_1"
+	makePillButton(outfitPanel, "Save", UDim2.new(1, -62, 0, 0), UDim2.fromOffset(62, 30), function()
+		local nm = (outfitNameBox.Text ~= "" and outfitNameBox.Text or "outfit_1")
+		local list = {}
+		for _, rec in pairs(wornBundles) do
+			table.insert(list, { id = rec.id, name = rec.name, kind = "Bundle", bKind = rec.kind })
+		end
+		for _, rec in pairs(wornAssets) do
+			table.insert(list, { id = rec.id, name = rec.name, kind = "Asset" })
+		end
+		if #list == 0 then
+			BlueSix:Notify({ Title = "Outfit", Content = "Equip at least 1 item first", Duration = 2.5, Sound = "error" })
+			return
+		end
+		savedOutfits[nm] = list
+		persistOutfits()
+		refreshOutfitList()
+		BlueSix:Notify({ Title = "Outfit saved", Content = nm .. (" (%d items)"):format(#list), Duration = 2.5 })
+	end)
+
+	outfitList = Instance.new("ScrollingFrame")
+	outfitList.Active = true
+	outfitList.BackgroundColor3 = BlueSix.Theme.Surface
+	outfitList.BackgroundTransparency = 0.955
+	outfitList.BorderSizePixel = 0
+	outfitList.Position = UDim2.fromOffset(0, 36)
+	outfitList.Size = UDim2.new(1, 0, 1, -36)
+	outfitList.ScrollBarThickness = 3
+	outfitList.ScrollBarImageColor3 = BlueSix.Theme.SubText
+	outfitList.ScrollBarImageTransparency = 0.5
+	outfitList.CanvasSize = UDim2.new()
+	outfitList.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	outfitList.ZIndex = 3
+	outfitList.Parent = outfitPanel
+	local olc = Instance.new("UICorner"); olc.CornerRadius = UDim.new(0, 12); olc.Parent = outfitList
+	local oll = Instance.new("UIListLayout")
+	oll.SortOrder = Enum.SortOrder.LayoutOrder
+	oll.Padding = UDim.new(0, 6)
+	oll.Parent = outfitList
+	local olp = Instance.new("UIPadding")
+	olp.PaddingTop = UDim.new(0, 6); olp.PaddingBottom = UDim.new(0, 6)
+	olp.PaddingLeft = UDim.new(0, 6); olp.PaddingRight = UDim.new(0, 8)
+	olp.Parent = outfitList
+
+	refreshOutfitList = function()
+		for _, ch in ipairs(outfitList:GetChildren()) do
+			if ch:IsA("Frame") or ch:IsA("TextLabel") then ch:Destroy() end
+		end
+		local names = outfitNames()
+		for idx, nm in ipairs(names) do
+			local items = savedOutfits[nm] or {}
+			local row = Instance.new("Frame")
+			row.BackgroundColor3 = BlueSix.Theme.Surface
+			row.BackgroundTransparency = 0.925
+			row.Size = UDim2.new(1, 0, 0, 44)
+			row.LayoutOrder = idx
+			row.ZIndex = 4
+			row.Parent = outfitList
+			local rc = Instance.new("UICorner"); rc.CornerRadius = UDim.new(0, 10); rc.Parent = row
+			local t = Instance.new("TextLabel")
+			t.BackgroundTransparency = 1
+			t.Position = UDim2.fromOffset(10, 5)
+			t.Size = UDim2.new(1, -112, 0, 18)
+			t.Font = Enum.Font.GothamMedium
+			t.TextSize = 11
+			t.TextXAlignment = Enum.TextXAlignment.Left
+			t.TextTruncate = Enum.TextTruncate.AtEnd
+			t.TextColor3 = BlueSix.Theme.Text
+			t.Text = nm
+			t.ZIndex = 5
+			t.Parent = row
+			local sub = Instance.new("TextLabel")
+			sub.BackgroundTransparency = 1
+			sub.Position = UDim2.fromOffset(10, 23)
+			sub.Size = UDim2.new(1, -112, 0, 14)
+			sub.Font = Enum.Font.Gotham
+			sub.TextSize = 9
+			sub.TextXAlignment = Enum.TextXAlignment.Left
+			sub.TextColor3 = BlueSix.Theme.SubText
+			sub.Text = ("%d saved items"):format(#items)
+			sub.ZIndex = 5
+			sub.Parent = row
+			makePillButton(row, "Load", UDim2.new(1, -98, 0.5, -12), UDim2.fromOffset(48, 24), function()
+				local list = savedOutfits[nm]
+				if not list then return end
+				resetAvatar(true)
+				task.spawn(function()
+					local okCount = 0
+					for _, rec in ipairs(list) do
+						if rec.kind == "Bundle" then
+							if wearBundleSync(rec.id, rec.name, rec.bKind) then okCount += 1 end
+						else
+							if wearAssetSync(rec.id, rec.name, false) then okCount += 1 end
+						end
+					end
+					BlueSix:Notify({ Title = "Outfit loaded", Content = ("%s (%d/%d)"):format(nm, okCount, #list), Duration = 2.5 })
+				end)
+			end)
+			local delBtn = makePillButton(row, "Del", UDim2.new(1, -46, 0.5, -12), UDim2.fromOffset(40, 24), function()
+				savedOutfits[nm] = nil
+				persistOutfits()
+				refreshOutfitList()
+				BlueSix:Notify({ Title = "Outfit deleted", Content = nm, Duration = 2 })
+			end)
+			delBtn.TextColor3 = Color3.fromRGB(248, 113, 113)
+		end
+		if #names == 0 then
+			local empty = Instance.new("TextLabel")
+			empty.BackgroundTransparency = 1
+			empty.Size = UDim2.new(1, 0, 0, 48)
+			empty.Font = Enum.Font.Gotham
+			empty.TextSize = 11
+			empty.TextColor3 = BlueSix.Theme.SubText
+			empty.Text = "No saved outfits yet"
+			empty.ZIndex = 4
+			empty.Parent = outfitList
+		end
+		if rightMode == "Outfits" then
+			wearTitle.Text = ("%d saved"):format(#names)
+		end
+	end
+
+	local function setRightMode(mode)
+		rightMode = mode
+		wearList.Visible = (mode == "Wearing")
+		outfitPanel.Visible = (mode == "Outfits")
+		setPillActive(wearTabBtn, mode == "Wearing")
+		setPillActive(outfitTabBtn, mode == "Outfits")
+		if mode == "Outfits" then refreshOutfitList() else wearingRefresh() end
+	end
+
+	wearTabBtn = makePillButton(wearMain, "Wearing", UDim2.fromOffset(266, 46), UDim2.fromOffset(76, 24), function() setRightMode("Wearing") end)
+	outfitTabBtn = makePillButton(wearMain, "Outfits", UDim2.fromOffset(346, 46), UDim2.fromOffset(74, 24), function() setRightMode("Outfits") end)
+	setPillActive(wearTabBtn, true)
 
 	local function makeWornRow(order, labelText, tagText, thumbUrl, isClient, onRemove)
 		local row = Instance.new("Frame")
@@ -4145,7 +4314,9 @@ do
 				end
 			end
 		end
-		wearTitle.Text = ("Currently Wearing (%d)"):format(count)
+		if rightMode == "Wearing" then
+			wearTitle.Text = ("%d items"):format(count)
+		end
 		if count == 0 then
 			local empty = Instance.new("TextLabel")
 			empty.BackgroundTransparency = 1
@@ -4159,18 +4330,23 @@ do
 		end
 	end
 
-	makePillButton(wearMain, "Reset Avatar", UDim2.fromOffset(266, 384), UDim2.fromOffset(142, 28), function() resetAvatar(false) end)
-	makePillButton(wearMain, "Open Market", UDim2.fromOffset(414, 384), UDim2.fromOffset(138, 28), function()
+	makePillButton(wearMain, "Reset Avatar", UDim2.fromOffset(266, 384), UDim2.fromOffset(94, 28), function() resetAvatar(false) end)
+	makePillButton(wearMain, "Market", UDim2.fromOffset(366, 384), UDim2.fromOffset(90, 28), function()
 		if BlueSix.Options.HUD_Marketplace then BlueSix.Options.HUD_Marketplace:Set(true) end
 		if CoreCleanup.SetMarketHud then CoreCleanup.SetMarketHud(true) end
+	end)
+	makePillButton(wearMain, "Emotes", UDim2.fromOffset(462, 384), UDim2.fromOffset(90, 28), function()
+		if BlueSix.Options.HUD_Emote then BlueSix.Options.HUD_Emote:Set(true) end
+		if CoreCleanup.SetEmoteHud then CoreCleanup.SetEmoteHud(true) end
 	end)
 
 	BlueSix:OnThemeChanged(function()
 		pcall(function()
 			vpCard.BackgroundColor3 = BlueSix.Theme.Surface
 			vpHint.TextColor3 = BlueSix.Theme.SubText
-			wearTitle.TextColor3 = BlueSix.Theme.Text
+			wearTitle.TextColor3 = BlueSix.Theme.SubText
 			wearList.BackgroundColor3 = BlueSix.Theme.Surface
+			outfitList.BackgroundColor3 = BlueSix.Theme.Surface
 		end)
 	end)
 
@@ -4192,6 +4368,7 @@ do
 		end)
 		if on then
 			wearingRefresh()
+			refreshOutfitList()
 			refreshAvatarPreview()
 		end
 	end
@@ -4213,110 +4390,6 @@ do
 		end)
 	end
 
-	-- === Avatar Tab inside BlueSix Main Window ===
-	local CatSec = Tabs.Avatar:AddSection({ Name = "Marketplace", Side = "Left" })
-	local avSearch = CatSec:AddInput({ Name = "Search", Placeholder = "Item name...", Flag = "Avatar_Search", Callback = function(v)
-		marketQuery = v
-		marketSearch.Text = v
-		if BlueSix._LoadingConfig then return end
-		if marketGui.Enabled then fetchMarket(false) end
-	end })
-	CatSec:AddDropdown({ Name = "Category", Options = { "All", "New", "Hat", "Hair", "Face", "Back", "Shirt", "Pants", "Bodies", "Anims" }, Default = "All", Flag = "Avatar_Cat", Callback = function(v)
-		marketCat = v
-		updateMarketPills()
-		if BlueSix._LoadingConfig then return end
-		if marketGui.Enabled then fetchMarket(false) end
-	end })
-	local avIdInput = CatSec:AddInput({ Name = "Asset / Bundle ID", Placeholder = "ID or catalog/bundles URL" })
-	CatSec:AddButton({ Name = "Wear ID (Free Client)", Callback = function()
-		local raw = tostring(avIdInput.Value or "")
-		local bId = raw:match("bundles/(%d+)")
-		if bId then
-			wearBundle(bId, "Bundle " .. bId, nil, false)
-			return
-		end
-		local id = raw:match("catalog/(%d+)") or raw:match("(%d+)")
-		if id then
-			wearAsset(id, "Item " .. id, false)
-		else
-			BlueSix:Notify({ Title = "Avatar", Content = "Enter an Asset/Bundle ID or URL", Duration = 2, Sound = "error" })
-		end
-	end })
-	CatSec:AddButton({ Name = "Open Marketplace HUD", Callback = function()
-		if BlueSix.Options.HUD_Marketplace then BlueSix.Options.HUD_Marketplace:Set(true) end
-		if not marketGui.Enabled then CoreCleanup.SetMarketHud(true) end
-	end })
-	CatSec:AddButton({ Name = "Open 3D Wearing HUD", Callback = function()
-		if BlueSix.Options.HUD_Wearing then BlueSix.Options.HUD_Wearing:Set(true) end
-		if not wearGui.Enabled then CoreCleanup.SetWearingHud(true) end
-	end })
-	CatSec:AddButton({ Name = "Open Emote HUD", Callback = function()
-		if BlueSix.Options.HUD_Emote then BlueSix.Options.HUD_Emote:Set(true) end
-		if not emoteGui.Enabled then CoreCleanup.SetEmoteHud(true) end
-	end })
-	CatSec:AddButton({ Name = "Refresh catalog", Callback = function()
-		fetchMarket(false)
-		BlueSix:Notify({ Title = "Marketplace", Content = "Refreshing latest items...", Duration = 2 })
-	end })
-
-	local OutfitSec = Tabs.Avatar:AddSection({ Name = "Outfits", Side = "Right" })
-	local outfitNameBox = OutfitSec:AddInput({ Name = "Outfit name", Placeholder = "my_fit", Default = "outfit_1" })
-	local outfitDrop = OutfitSec:AddDropdown({ Name = "Saved outfits", Options = outfitNames(), Flag = "Avatar_Outfit" })
-	OutfitSec:AddButton({ Name = "Save outfit", Callback = function()
-		local nm = (outfitNameBox.Value ~= "" and outfitNameBox.Value or "outfit_1")
-		local list = {}
-		for _, rec in pairs(wornBundles) do
-			table.insert(list, { id = rec.id, name = rec.name, kind = "Bundle", bKind = rec.kind })
-		end
-		for _, rec in pairs(wornAssets) do
-			table.insert(list, { id = rec.id, name = rec.name, kind = "Asset" })
-		end
-		if #list == 0 then
-			BlueSix:Notify({ Title = "Outfit", Content = "Equip at least 1 item first", Duration = 2.5, Sound = "error" })
-			return
-		end
-		savedOutfits[nm] = list
-		persistOutfits()
-		outfitDrop:Refresh(outfitNames(), true)
-		outfitDrop:Set(nm, true)
-		BlueSix:Notify({ Title = "Outfit saved", Content = nm .. (" (%d items)"):format(#list), Duration = 2.5 })
-	end })
-	OutfitSec:AddButton({ Name = "Load outfit", Callback = function()
-		local nm = outfitDrop:Get()
-		local list = nm and savedOutfits[nm]
-		if not list then
-			BlueSix:Notify({ Title = "Outfit", Content = "Select a saved outfit first", Duration = 2.5, Sound = "error" })
-			return
-		end
-		resetAvatar(true)
-		task.spawn(function()
-			local okCount = 0
-			for _, rec in ipairs(list) do
-				if rec.kind == "Bundle" then
-					if wearBundleSync(rec.id, rec.name, rec.bKind) then okCount += 1 end
-				else
-					if wearAssetSync(rec.id, rec.name, false) then okCount += 1 end
-				end
-			end
-			BlueSix:Notify({ Title = "Outfit loaded", Content = ("%s (%d/%d)"):format(nm, okCount, #list), Duration = 2.5 })
-		end)
-	end })
-	OutfitSec:AddButton({ Name = "Delete outfit", Callback = function()
-		local nm = outfitDrop:Get()
-		if not nm or not savedOutfits[nm] then
-			BlueSix:Notify({ Title = "Outfit", Content = "Select a saved outfit first", Duration = 2.5, Sound = "error" })
-			return
-		end
-		savedOutfits[nm] = nil
-		persistOutfits()
-		outfitDrop:Refresh(outfitNames(), false)
-		BlueSix:Notify({ Title = "Outfit deleted", Content = nm, Duration = 2 })
-	end })
-	OutfitSec:AddButton({ Name = "Reset avatar", Description = "Restore original avatar", Callback = function()
-		resetAvatar(false)
-	end })
-
-	local _ = avSearch
 	CoreCleanup.DestroyAvatarSys = function()
 		stopEmote()
 		resetAvatar(true)
