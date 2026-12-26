@@ -3400,7 +3400,7 @@ local Window = BlueSix:CreateWindow({
 
 local Tabs = {
 	Profile  = Window:AddTab({ Name = "Profile",     Icon = "profile",    Description = "Your account at a glance" }),
-	Home     = Window:AddTab({ Name = "Home",        Icon = "home",       Description = "Welcome back" }),
+	Home     = Window:AddTab({ Name = "Home",        Icon = "home",       Description = "Welcome back  •  Extensible API + Auto Run + Floating HUDs" }),
 	Aim      = Window:AddTab({ Name = "Aim",         Icon = "aim",        Description = "Aim assistance settings" }),
 	Vision   = Window:AddTab({ Name = "Vision",      Icon = "vision",     Description = "ESP & visual settings" }),
 	Movement = Window:AddTab({ Name = "Movement",    Icon = "movement",   Description = "Character movement" }),
@@ -3707,7 +3707,7 @@ end
 ---------------------------------------------------------------------------
 do
 	local Welcome = Tabs.Home:AddSection({ Name = "Welcome", Side = "Left" })
-	local welcomeParagraph = Welcome:AddParagraph({ Title = "Hello, " .. LocalPlayer.DisplayName, Content = "BlueSix UI library preview. Every control on these pages is pure UI - plug your own features into the callbacks." })
+	local welcomeParagraph = Welcome:AddParagraph({ Title = "Hello, " .. LocalPlayer.DisplayName, Content = "Borderless frosted-glass UI with smooth motion, auto-save, dynamic island & extensible Lua API." })
 	ProfileUI.RenderWelcome = function(hideName)
 		welcomeParagraph:SetTitle("Hello, " .. (hideName and "Hidden" or LocalPlayer.DisplayName))
 	end
@@ -3717,12 +3717,35 @@ do
 	Welcome:AddButton({ Name = "Hide to status bar", Description = "Morphs the window into the island", Callback = function()
 		Window:Close()
 	end })
-	Welcome:AddButton({ Name = "Test island alert", Description = "Hides the UI and sends a status alert", Callback = function()
+	Welcome:AddButton({ Name = "Test island alert", Description = "Hides UI and sends a status alert", Callback = function()
 		Window:Close()
 		task.delay(1.6, function()
 			BlueSix:Notify({ Title = "Island Alert", Content = "Dynamic status bar notification!", Duration = 3.5 })
 		end)
 	end })
+
+	local HomeAutoRun = Tabs.Home:AddSection({ Name = "Auto Run", Side = "Left" })
+	local homeHopToggle = HomeAutoRun:AddToggle({
+		Name = "Auto run on hop",
+		Description = "Re-execute via queue_on_teleport",
+		Default = true,
+		Callback = function(v)
+			if BlueSix.Options.AutoRun_Hop then
+				BlueSix:SetFlag("AutoRun_Hop", v)
+			elseif CoreCleanup.SyncAutoRunHop then
+				CoreCleanup.SyncAutoRunHop(v)
+			end
+		end,
+	})
+	BlueSix:OnFlagChanged("AutoRun_Hop", function(v)
+		if homeHopToggle:Get() ~= (v and true or false) then homeHopToggle:Set(v and true or false, true) end
+	end)
+	HomeAutoRun:AddButton({
+		Name = "Copy AutoExec loader",
+		Callback = function()
+			if CoreCleanup.CopyAutoExec then CoreCleanup.CopyAutoExec() end
+		end,
+	})
 
 	local Quick = Tabs.Home:AddSection({ Name = "Quick toggles", Side = "Right" })
 	Quick:AddToggle({ Name = "Master switch", Default = true, Flag = "Master", Callback = function(v)
@@ -3764,6 +3787,56 @@ do
 		logActivity("PANIC KEY triggered - all features disabled", "error")
 		BlueSix:Notify({ Title = "Panic", Content = "All features disabled", Duration = 2.5, Sound = "error" })
 	end })
+
+	local homeToggleKey = Quick:AddKeybind({
+		Name = "Toggle UI",
+		Default = BlueSix.ToggleKey,
+		ShowMode = false,
+		Callback = function(k)
+			if BlueSix.Options.UI_ToggleKey then
+				BlueSix:SetFlag("UI_ToggleKey", k)
+			else
+				BlueSix.ToggleKey = k
+			end
+		end,
+	})
+	CoreCleanup.SyncHomeToggleKey = function(k)
+		if homeToggleKey:Get() ~= k then homeToggleKey:Set(k, true) end
+	end
+
+	local Preview = Tabs.Home:AddSection({ Name = "Controls preview", Side = "Right" })
+	local homeOpacity = Preview:AddSlider({
+		Name = "Glass opacity",
+		Min = 0,
+		Max = 100,
+		Default = math.floor((1 - BlueSix.Theme.GlassTransparency) * 100),
+		Suffix = "%",
+		Callback = function(v)
+			if BlueSix.Options.UI_Opacity then
+				BlueSix:SetFlag("UI_Opacity", v)
+			else
+				BlueSix:SetTheme({ GlassTransparency = 1 - v / 100 })
+			end
+		end,
+	})
+	BlueSix:OnFlagChanged("UI_Opacity", function(v)
+		if homeOpacity:Get() ~= v then homeOpacity:Set(v, true) end
+	end)
+	local homeBlur = Preview:AddToggle({
+		Name = "Acrylic blur",
+		Description = "Needs graphics quality 8+",
+		Default = BlueSix.BlurEnabled,
+		Callback = function(v)
+			if BlueSix.Options.UI_Blur then
+				BlueSix:SetFlag("UI_Blur", v)
+			else
+				BlueSix:SetBlur(v)
+			end
+		end,
+	})
+	BlueSix:OnFlagChanged("UI_Blur", function(v)
+		if homeBlur:Get() ~= (v and true or false) then homeBlur:Set(v and true or false, true) end
+	end)
 end
 
 ---------------------------------------------------------------------------
@@ -9191,6 +9264,7 @@ do
 	end })
 	Look:AddKeybind({ Name = "Toggle UI", Default = BlueSix.ToggleKey, ShowMode = false, Flag = "UI_ToggleKey", Callback = function(k)
 		BlueSix.ToggleKey = k
+		if CoreCleanup.SyncHomeToggleKey then CoreCleanup.SyncHomeToggleKey(k) end
 	end })
 	Look:AddInput({ Name = "Nickname", Placeholder = "Shown in the status bar", Flag = "Nickname", Callback = function(v)
 		Window:SetStatus(v ~= "" and v or "Ready")
