@@ -3,7 +3,7 @@
 	Completely separate from BlueSix-Library — loads BlueSix.lua externally via loadstring.
 
 	Core upgrades:
-	- Self-contained 53 monochrome 2D icons (tabs, actions, Roblox classes, tree disclosure) registered via UI:AddIcon
+	- Self-contained 54 monochrome 2D icons (tabs, actions, Roblox classes, tree disclosure, grip) registered via UI:AddIcon
 	- Collision-free UID Remote Spy + re-entrancy guard (zero double logs across dual hooks)
 	- Per-argument Ignore & Block (Hydroxide), caller stack traceback, hook snippet generator
 	- DataToCode v2 serializer (nil-hole safe unpack, PhysicalProperties, Axes, Faces, DateTime, buffer)
@@ -20,6 +20,7 @@ local SPY_ICONS, SPY_ICON_VER = {
 	["act_code"] = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAADHUlEQVR4nO2a/W3bMBDFn4L+34ygDdpuQE9Qb9CO0G6QETpCRkgmMDtB7AmSbOBOoPJiBhEEHsWPO1kA9QMEO7TvovfMb/EGjXODxtkMQONsBqBxNgPQOJsBaJxPWAnDMPTu5Ye7zu567LruBQvQYQU48V/dy8Fdt76ITNg5E45QZi1N4A4f4uHf32EB1tIEvgfKbrEAVzfAV/8QZyyAWhOICJvCfe9YkCsbcQPoZt317N4+DRd+zYQYptxSLCXwuZ41jBAdBQK9+TvUo1sm5gnhWrDzucaIjw5iNSAinjCR0JD4ExNDuQ+SNUHEgBnxxAsTZ5jvH7kYCJtQbUCC+JOrsvfMZ4Yptz7mxHwuZkKVASnikV/9ifc2bqBsQnEnmCre/ZLnSA4aLfppuYvpRt+h/NZdX5g0VR1jUQ0QEt8jIN7xd/yHz2GgVBOyDZAQ7+Fu2E4LNE3IMkBQPDE7AxyjZUKyAcLiCcOUs21Zw4SkTlBBPPwUd8qry9FjPlasY5ytAUris6r/FMmaEDVAQ7ynygBCygTWAD9MaYgnDFNukUGGCT2XI1YD9tARTwTbLrdijJFowp6LL90RGlAHtwKsoeieYjXgwV3/mM/e+gbfG2cxswLMxt/DAXy/QhoeuHjWAL8vbyBvgmHKLTJJFG9izxiio4AfRw1kTageAYgM8dG8ORMh667PzFfon+xSOsWUFWBCDhHxRNJUWKompK4AZ3KIiSeS1wJCJiSvAENIiyeyVoMCJhS3fw3xRPZ+QKUJhomJ3rSWeKJ2S8wio2MsWQFqiieKN0Vza0LJClBbPFG1K5xqwuh9iNjNq4onqp8LpJjgfsmfyJwB+hhV8YTIk6EEE3rkrwB7plxMPCH2bHDGBIv8FaANlImKJ0Qfj49MeB0V/46ExDZA7SSWcoqKJ8TPB9AN+mHtW3fhDwpXgBTr1wiUq5cWT6gdkZncbPEMMJBLlKXOCIVmharCUlnKgHOg7BErYJGDkoFps3hvXspiJ0X9XsAel+Zw3y10FHaOVRyVvSZrOSp7NTYD0DibAWiczQA0zmYAGuc/RjnJCY34sJoAAAAASUVORK5CYII=",
 	["act_copy"] = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAACpElEQVR4nO2a7U3DMBCG3yD+AxPQDYAJGiagTECYANggG8AGhQmgE0AnoGzQDWgnKHfqpSpV7DhtzklrP9IpUj4U+/X5cj7nCIFzhMCJAiBwghfg2OWmxWJxR4dLMR9M2JIkeYMyie0idbxHhyFZinb4IrsnIaZQwiiAdP6b7BTtMiO70hLBFgN45NvuPKQNQyhRKgCNfob23L6MVNrUOKYgaAt2Y+jSN5xXCcB1BTijuTiDIjTS7PK/cG/TTtTJA8banWfkHdpetiJmgugmE8dzO9NVAXL8nwZjOdc4TqmwbyQOpJKMQTMT7KQABZodL4hBEIET6wHwBAW0GyyzuRTNMxEb1U3W1AWgjnOneTWnWUxJ5Tij93H94MP1QdUpICu4T/irJPE64p3e67x8VhNgbeTbqClk9P5Hlxs1PUCtiOHIswyCFZUYQC8ewO72P1iWupqgb7mWkw0s19WCoKnzXOXNm8zwpH7AnSzzuPOq57WmQGo4nzed3vJnj+wVS6/apHIK+EyEfpRz+9JPH3lIanvI52JIvZq0DXEtgMCJAiBwogA17u1L0nFQmAQwlaB/SYRPsedDEMSUB9hq8OnakTOta+wxpR4gqaXL9tSqdL2v2GJARjZHNZ3M8FwxCiB5O7u4zRO8bJhqYl0LiAjFzwmbP0lxnMix5zgthiQmHCQxEULgRAEQOD4F0F5LmOp/1j9LtAQwvdRaot4WEfam5NK8Kk/RqgmaBBhSYx9gKGBuCY/8oGY7ViRQQEZkSnaCdrmt2ihVmQLidhnaZeSyS6ziAQXkCa90uIN/eBHXc1mnqH4FqAEZHZ7glxEcO8+oekCB7NLmZD2yCzQPjzgHvJc6P0cwXgTYpGq7qibTXbbcWhGgS8RUGIETBUDgRAEQOH/CoL/tTCZC4wAAAABJRU5ErkJggg==",
 	["act_fold"] = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAADFUlEQVR4nO2a8XHaMBTGP3L9P3SCskHZIM4GdILABIVJkk4AmYBkAtIJ2k5QOkHbCej7yOPOcLYsrCebRvrd6WQs2dL7bKRnPV0hca6QOFkAJE4WAImTBUDiZAGQOO9gwG63KyS7kbQdDAaPiIi0dSfZSNKztPUdgQwQiHRoLtl96RQ7dSud+wNDpJ2hZBtJ49LphbTzgAAsBNhVnN5K+mTxhLQNGr3G65M/QtoIsiFoDNCOVTGStHGUn9vGBhXGl8pbY/EG8FW/rilm2Uwe0hPa3Xsi2VLSsKbKX7n3EAFYzAIFO1JTxs6txZApzkSvWcNhvLYdRLAA+j8vUC8CWYpBn+GJ1l06quyNtxhjTPyAkgg/HNUexLAlGtA6rpGdbYytBtjgMaCMTlUvkj46qq2k87Oa62n81HEtjS8sp1hTAYiKwEHvxlHtyFeomeNPeZY0tfYvzAU4IEatJLtzVNmLoMdNxj+K4VNEIJoAxEOEreYjR50vYvwckYgqANHprHHwq4E+xAoRiS4AaSlCdONJJwIQ/WLk4HjdUNVsjvehMwGI+u0vqBehU+NJpwsiDQ6TqYPj3Sf0QIWv8FXSxHqO96EXAQ6IECPmYvgWPdGrAJdAXhVG4mQBkDg5MIIeuYRpsJc3gI6QJK4B/GTisTpHndO5AKV1/qJ0msebwxvRJX18DNH4uqdNV/j2TX4M6eewy3homUlEyZdOBNAFkSbjD7DOtzbBlDYkvyQW9Q3QdX6X8b801cGI0j0iEk0AzyDHWJMrojT3iSi1JVZghEHNwlHtKMLjGVHiAsrMetHE9A0oRXgKRzUGOcZlQ3jMcyxzXDfB6wxh6jCZCVCa41tHeLTMJcK+Dctp0uQv4OHgEO/9PBX7jk4xc5gsdoj4GH/2dOYxfZqIYCHAb7h3cUwDt8is4NiCI/d+jwAsNkk5t7C0NZ7otQUcW3AuYZNU1TY5OjcT421yFOPDaVmv2+SUxclv8wiP3qvKYVogEMtZgP/XbWzfXQfHkaSni5gF/nfyqjASJwuAxMkCIHGyAEic5AX4Bz9eVGvsdWv6AAAAAElFTkSuQmCC",
+	["act_grip"] = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAABPUlEQVR4nO2Y0U0DMRBE36WCoxNKuHRACdABHSAqgRaogFABUAmkArMmzl/Ouov2I9HMkyxL9nrtG9l70mwQZ4M4FgBxLADiWADEsQCIYwEQJ12AUsoU7b0c+Iz2xJnUtS1HaTknkhlIJA54H93LiandMAxbVlA/OLrpxNRD5HoliWwBfqIbZ6YXH7wjZOU38tyQRNoTaNdz7ITcspxe7Jj5FFwESSKu5S66fSfki+X0YvdtrxSyb8DjzPjbmsLVYj9W7nEWqQK0g9dqfzz8d7TnGL9jJbFmqmtbDlrObeYf4H8fxHERRBwLgDgWAHEsAMnYD7AfYD9gDvsBl4j9AHKxH4D9gOvCRRBxLADiWADEsQAkYz/AfoD9gDnsB1wi9gPIxX4A9gOuCxdBxLEAiGMBEMcCII4FQBx5Af4AIhnsQDfAorMAAAAASUVORK5CYII=",
 	["act_live"] = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAC4klEQVR4nO2Z4XEaMRCFXzz5H1JBzhUEVxCV4BJIBTYVBFcAqQDcAanAlw5wBSYVABWQ3UFkLh6tDq0WPGPpm7kRo73T7j5Jd5K4QuFcoXCqACicKgAKpwqAwqkCoHCqACicKgAKpwqAwqkCwIj9fn9H15O/7mDMudr/CAMooHsqpp0qR3UfiBkMOGf72SOAArnF/8EduYUdobam3ncWWQJQAEMq5ng75j4GNbkjgJMfCLYF7FgK9ex7igzUApDyIyok9R9pfi5ghJ/rj4LZ+Vh0bUMJOX2hogmYningrGEp+OPebun6GjCvyec1FKgE8IqH5v6OriEFs+55npPhRJyvanEQbtvzXEPFi2D+rhl12ikgvX1nseQ5cbp4zm5wSHriL/69YZsXJ4hv+wFpMUXRjoB9oJp7v5F6sfPF6JseKxx6cyW0wwJtAqYtPfMZiSSPgMi3t40kz0Gfkjz8PXNpJHgfvwKmgWZdoJkCUhLLyDMTnJZ818d9xL6MPJeE5WYoNmQ1a/cfEdsaRmgEcKFKac5C0StHSDyHsK8WRr4usR120JOa0CDx/noecAkBWuhZJd6/TbxfJUAbqozsylKT+Ic016V3g8aX5QgICuC/2z+RzkPE1sAIjQCSyrFFyISuZ5wO3zuL2CVfySNAuxTmXv30qprrrnuWwguEd3NdOPmRYim8o2cu9hVoA3XsXFy9+YQc4kObbS6ypkDERwsF1tth7v2bvu2wb8Ohsx2OLG66zzQw3g7nHIisqfgSMK0okBsY44f+E8Iv2z/ks4GCnK/ARKgfUrDnOCjlc4RhYiy9qEcAQ4m2VHwTzOMz/i/Q5Tf5cVCSuw7gwHaCLXlvHkFqa4f4trmXLAH823qEt2PU88XoJXslSAEsqRgHTAvYEToAGXvfWZj8N8hz3R8THofq0vp/gUD7Ju+XrJfge6CeB6BwqgAonCoACqcKgMKpAqBwqgAonCoACqcKgML5CxcwEZGQ9cchAAAAAElFTkSuQmCC",
 	["act_mute"] = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAADUUlEQVR4nO2a7XHTQBCGXwf+MkkHiAIYTAWRK8DpwDQASQURFRgqMKmAQAO4g4QZ/sdUABl+M2bXWmUU+b4snaTTnJ6ZG33cSfG+t3e7d8oRIucIkTMKgMgZBUDkjAIgckYBEDmjAOiY7XZ7QmWKQOhUADJ8SYffVG7o/C4EISboAO51OnyhklaqNpPJ5AV6pHUPkF6+w77xTNK3F7QqABn3ng43VE4MzUx1rfMULSAuz+N9gcDxLoC49IpKMDO9Ca8CkPFz5Mb36taH4G0OkBDHM/1gjGcaCyCJzXc6Pbc0/YEAMQ4BGc+XMPfq1FJ/T4WHRkrlFQJDKwAZn9CBe7aJS3OvzynZ2dD7UtREnj1FnjhdOT6T0OGNXH7l36BqZ/IA7rUmxl/RH12gIWQID61l5XpG7/5jeIa9stx5Gd3jZ26rbU1zQF3j2eXf+jBeWFaud8ZJrrGHwnjIeaZq7zsT/EUlJeM/wwOGNFkpgsb4AqVgdfIAHtcq99tQOTe55qGwy5JRLOpzRXUhwm44WIxnblU36wjARq7RHTwXrakcK+oKEd7R8Rv0xnOnZaqK4HeEZOJKkc8tKmw9z8anOs8cxJaYgwhPNPeNxjOD2RN0EKGK1XhmUJuiJRH+Wpr+hIPxTCv7AQGwdW04KA8ohbpnlqYvYUiWygxGAIc4X8WYMRYMQgAH4/9p7ltFCF4AB+N5tp/BkifoRKgzCS7pZbpU+MJnKiyYdpkeQp0smdfQZ4wZFJs2dQSYGupS+iFnqmVnHaT3E031ozgv64YUZhH28D0EEuSfvRbwgEFIZZJjSZYOToWbuPKKRFi5hCEHLirXxgxPIwKfZ6r2piFwLQ8dox4LKlMZEhvUhJ79SO8ojNq47DXIcGCXn8uta91vMH4clZdksG+KmkTinjpDbsClon7W8fL6EY2/Doubs7ecWppyL6omol4FaDwJ8likktLpJ0vTKQLEWxQgETjGsqu7LleDwGsYJBF4KKQI9CuQCu+pcCkMOX3A6JtW1gIyLyywH8ODo9XFEMdwOrxGwPNCl/8kpQqV9ySSj2yxNp0sh0uh8kPp9u4rEnqmEw8oI96Q+FoxNqVzAUJj/F9hRM4oACJnFACRMwqAyBkFQOT8Bw5mO34/CglUAAAAAElFTkSuQmCC",
 	["act_pause"] = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAABNUlEQVR4nO2awU3DQBBFn1MBHVACLTid0AF0QFIB6QBKoIM4FSBKoALowMwKn5xEGWf3Ev3/pNEe/D07elF8mhXirBDHAhDHAhDHAhDHAhDHAhCniYBxHO+i3qJ+xmM+o55YSHlnendOueO13EkDOhoQw+zj6C/Etl3Xbcj1K7mXC7Eh+q2ppFpADNvHsc9kY+DUfeVnJsc6Wg5U0OIv0GeDk6zqzDV3n8MfQcSxAMSxAMSxAMSxAMSxAMSxAMSxAMSxAMSxAMSxAMSxAMSxAMSxAMSxAMSxAMSxAOoZssHMOsvClZcl2ZNUC5gGPiSiW/Jksofa/aBCqy2xsrK2439n5372+CvqPYbdsYDo+RzHY9TD7NF31EfUJnr+UkkTAbeMP4KIYwGIYwGIYwGIYwGIIy/gDx2HcfGOT2C0AAAAAElFTkSuQmCC",
@@ -68,7 +69,7 @@ local SPY_ICONS, SPY_ICON_VER = {
 	["exp_tab"] = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAADhklEQVR4nO2bQW7UMBSG/6nYtwsWSCyaBYvuZjgBYceuRRyAcALKCTqcoNM1C+AAiHIC0hPQ7rojs0BigUTnBMN7xFONPM+JE9uJpeSTrKmcNI5/28/2n2QPA2cPA2cUAANn8AI8qDthvV4f0M9rSjNKCdpRULqm9HkymdwhIiZVB6nyKf18RPuK6xSU3pAIOSLBKICq/HeE4XksIogCqG7/A/5aXqeg9DSG4WAKghnCVR7q2hkiwBQEZ4b8Fcpg1gS+1r4hv3dMAiRC3oq67AFaQEOKu/q+RRmd02Qd0LTlff1vUMaVIAbOKAAGTu1eYIt9tOcQkdJEgBlNZ7wvKLR8nhqP1N+3lPTVXQJ5yotiU2QSIKf0TMjPUM0L2BPF1GiKAZcIy6qDMqwQBaAVH7fOO4RjrsronTo/YEE/b+GXC6r8Kcxl8h5hCrelck5pSeUUdSdO6k5QvsAcckxowhXKls8N5XDFOcj63CRxA76v2nbXCrCNusntDdE5dm9YHz53dd2drnuCsvKtNls1FKjwHhoJoEM3nmO3Z1xRYSksUebLT4Sp/IZLuqeX0oEYVoLcTUNWnjlRvWyHGAQ4RjekUmaTlaB3VPeXWv9/wEQ7+HpfhXwxuIYQYEoVs3WTTV0/d3GNqXwW0GrWchXgsZDHlUrhRuiYcI+rAA8RhiN0xGiIwI0/CMMtOsJ1CPyi9ETL4xXXDexgk0WKzp15BSFmgRvblaCaBv8Kh44bzCQ6fE3rfUuv6wBen1NF2RvQ7TbuFTn8Iu5HYgiCXRkjuZQZgwDsDawQlm/U20ShexdAbVMzhBNhiQovM4p1gGqdlNJv+OULpVmVIRKFAGo2YEPkEfzyitJZ1QmxrAR5yvNphW1zSgIbPcjeBaCbmyP8yxLnys7bYUiGiOgI9boQUkgtwzPCAu1IUL7XaFNOEAEOqbudWZ6bGPIXFLnnaImy8vUHsqLHEEKABO3tLF8UsHwiHcMQkAgdFO+JVQCXdxEa4ToLXCMMS3SEqwBzlBa2bwp0hNMQUGvslKJugnZPc9lN+iDku7rCU9sTnZ4N+oDEWxsO8fBqY43pD3A38LcKmZ4ZQxA0PcTwPROI8SqGHpAi3HcJGzioitviGAyRnH4uEJbM5AnEYojwdjXEO0nc8pVfp/Q+BLZRW1betZkCmS0FyjH/qe6rlKgE6IPx2SAGzigABs4/QGPYYL1pOPoAAAAASUVORK5CYII=",
 	["scan_tab"] = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAEF0lEQVR4nO2b7VHbQBCGXzL5j0sQFQQKyCAqiDvAdGAqwFQAqSCiAqACixn+BypAriCkAmd3tAyJfXva+5AnWH5mduSR5LPuvb29vTv5EwbOJwycnQAYODsBMHB2AmDgDF6Az+iZ5XJ5TIeSbER26LilJnslu9/b22uwYfbQA1TpUzqM8V5xKw3ZHdn3TYmRVQCqeEmHK7hbOpSK7LJvIbIIQBXnVr5F2+K5mZEIl+iJZAGo8tzac4S5eijcLc5IiFdkJmkUoMpPEFf53wiD48mcfq9AZqI9QCr/w3DrPdoWrF39WTxoLPaloyz2gIOcnhAlgNHtb9D23wb2ckv+Dtmx57YnspNcIgQLIAHvBXrln8km9IBPiIR+Y4p2NNGoqPwzZCBGAG75Urn8QDbO0TriZTXZvnILB8UKiQQJIC46Vy4/0AOVsJVzaPGQDhEasqNUsUNHAc0t2e3H2pc4MyS7JXshW9Kpn/LZmzCJSBPlckE2RSJmD+iI+keuFjUkSA197wDdvz2jw4XjUvKoEOIBWgvfKJUv0QbLEjpFlxcI13DnDiMkZp8hHvAL7sh/sDrUGUaK9wcgYMDjgdwAE0Ri8gBpTVdltCnsLWzZ4Tns3CnnvyEB63pAqZxfeyhpKe3+BdpEho0zwxpGuJ9T2TzMriZJI+uo4sIqgNaateOcL1ZMkEYNd5YYPRGzCuAMVIr7u/L5RYbKM41yPlqAPtYEC8e56LR4hUY5H70Ak7ImuDb2eoa0XAJkJ8UD1txOAtHCcW+N/5Q+ugAHwb9FOA+J9h1oHlYjEqsAteuky+XZC8gKtOkxc418FMiMVQAt11YnQCnrAR60pKdBJFYBesnCQpD1wMJx6Tll6dwkgPyAK7gdSpq8CWbK+RoJhARBzQsu0DPS+qfK5QoJhAigBbNS1vD6RF2ISY01ZgGkG9wol6+M8/pgqFwWXgu2m1sRkocp0M7zXfBIcZIz+nesQpnXIH0EJULiBdo+HWeGc3roMTJA5bDb+zZesnS72I0RDoi+IXCGdos7eK1OvIwr7xPykcr+igzECsCtXcO/lcWV51a6twghFecRZQIbWTZHUvYGC7SzvH3D7bVYg3+zNg6cBdrWLhBOsghJ2+NGT+ibJBGSZoPi2iX04TEXj55rE2oIyy61k+TpMIsgy13cCgvkhRdBjyTg+USOFiH3O0LcJaZiltigwVtt09V1BCq/gp4SM8Hdoa+3xN52bN5efLCIwZWu0VbiyVN2hYwi9CLAKpImj7D+rmAtxybwRYoKmUTYiAB9kEuEDysAk0OEDy0AkyrChxeASRFhK94WlzykK09wzh635nV5gwjO2eVW/V/AIMIaW/eHCY8IlfN+bCnS59/cvtLeKdxaAazs/jSFgbMTAAPnDwKljdwLUr3GAAAAAElFTkSuQmCC",
 	["spy_tab"] = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAE50lEQVR4nO1a0XHbMAyFff1vOkGZCZpOUHmCeoMoEzSZoOoESSeIOkGSCSpP0GYCOxM0mcAFKtgnU3ikGMtxrvK70ykBQRCECYAENaaBY0wDx8EANHAcDEADx8EANHAcDEADR5IBlsvlCT/X/NzwM6VXAtFFdboUHVP6jroyquBfHvliNBpd0R7Bep3z69Ijf2S9fnfp38kAPIijevJHXtOCBzqmPYJ1m/PLeeRHqo2wiPWPugAPIJO+ofbkBe9o/3AG7Z/OqnsQXWLANT/Ir0raP34Auuh8TREEXYAtKP79BTTf85PxMnukPUJ/5YqfD4DlO+t4jvqPAoIdv+ag+YnqyXcKNLuGBuiKn7eA5RjFg5ALFIG2KZq8Gm4nQLJVl1BaLlDDGAyU8esU9DnjASujz4lG5PmyBlx2qRBZIlBlz61crzqdARGnOqcWRmDAn/yyOsx4oMzgd2SnyYllrBSo4j89MkxzzF/x65MhqmL+iU8cgwEzslEY/KE0mdH2yAxaKM0VBORYq8BygZxs3IFfM5Qm+8gQSIaM6e8AV65wB/rkLX6fwFb6Q/av2YqkYHmucM/8SftyCx3SXMvNAhmstXMdex1FYWvyM5BGvpINSZM59QDdZ+Qqk7rooLrODF7nB1DfBXKycesTWJDwZoB/2uceIZLmMnAyvQX8G7y+AT6BTrcxQQ382DbyW1CZaNubG7QK8H7ekNv8R3Otjwce3PlEwCs4jp3C1K9FEack4b+LbasDvv3Ifd8Z/At+vffpzLue99gTbsFa/ujXv+sw+ZzqSZRUp6xC/55rG4TKtiL8EdCpIluHdZxruoAjG9avgqI78rvVwDnVadMKtEK7jhkhMIal0yLG+9yaoAN0aAC1+iXFcbkMn+MrStMpiKYBThIGdBZjxIdliYYmtsIRBQ42ARdzBg1lovVc33gD7xJuR7whoB/EjAGDRHMF9LFvD2GxI94Q0Kpez7W5ApC/ZAZtYTFGgpcEyCeK44nCwdSBpoVBQ3FtPdfnusAC0EPBS6x+TnGcR4JpRmk6BTHuIMAZNLRaoAEEPLGS6qqNtRKEdqY8IaAxLJ1cjLfLVti8/OhhKzylza3w7RZb4Sfue2TwW5cmG1vhN16blLr9c7ccIZ0xKdmSfqY2CoochXWiJaWjAPTKJ+ix1xm8981//BjQ6QgZ4T1FBchtECnUlgYtA7wbej/bAOqrM8B/s0y8pQ1BZd2AZinWpBzXN3itkpgsT+uCIbUk9pv5P9KW0HghYyCDThJKYq2jvZUG0SpILUCe9HQ3kBOePCq+oENXi9cyQEk2psC3c/ICSwN9nC+QDBmzZWDVES3/0ie0DKAWRb5tFSAfdUArt1e0PSqDtrqbtNImKtTOrNWCdoIFoGdWwUJjQ8bPQ4N80UdtUGVcNEgyhjn5SKHWdMfQ7XBJOO1M0OTAnqEXhGRHArLEitxqeO71uFh/Mnpd1+MyeRQvjpOvx7XDd9C8qt/1EeS2guqA6oyCb6EVGTwN6pcVMM1R+BuCl8IVhdNkQQFEvxKL3M2Z9fiXROBQ1ukTnmg9IJLmuhQ4do0HgyZ6TUcdvl/qVBBppDkfV7R/WDpkXTNR5y9FBRptc6qPmSU4hLw49FYop7quUKZkpyQD/I84fC1OA8fBADRwHAxAA8fBADRwDN4AfwFjNBq2Mw2EYwAAAABJRU5ErkJggg=="
-}, "6af53ce00b"
+}, "bb77586041"
 
 if game and type(game.IsLoaded) == "function" and not game:IsLoaded() then
 	pcall(function() game.Loaded:Wait() end)
@@ -85,6 +86,7 @@ local RunService        = Service("RunService")
 local TweenService      = Service("TweenService")
 local HttpService       = Service("HttpService")
 local CollectionService = Service("CollectionService")
+local UserInputService  = Service("UserInputService")
 
 local LocalPlayer = Players and Players.LocalPlayer or nil
 if Players and not LocalPlayer then
@@ -1431,10 +1433,404 @@ do
 end
 
 -- =========================================================================
--- Remote Spy UI v3 (Clean Split Workspace + Interactive Args & Caller)
+-- Spy Dockable HUD Engine (Drag Out / Resize / Drag Back Like Music HUD)
 -- =========================================================================
 do
-	local S, Ser = App.Spy, App.Ser
+	local hudGui = Instance.new("ScreenGui")
+	hudGui.Name = "BlueSixSpyHUDs"
+	hudGui.IgnoreGuiInset = true
+	hudGui.ResetOnSpawn = false
+	hudGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	hudGui.DisplayOrder = 100
+	local guiParent = (App.Window and App.Window.Gui and App.Window.Gui.Parent) or Service("CoreGui") or (LocalPlayer and LocalPlayer:FindFirstChildOfClass("PlayerGui"))
+	pcall(function() hudGui.Parent = guiParent end)
+
+	local Dock = {
+		Gui = hudGui,
+		Panels = {},
+		Active = nil,
+		ZSeq = 4,
+	}
+
+	local function getMousePos()
+		if UserInputService and UserInputService.GetMouseLocation then
+			local ok, p = pcall(function() return UserInputService:GetMouseLocation() end)
+			if ok and p then return p end
+		end
+		return Vector2.new(300, 220)
+	end
+
+	local function getViewport()
+		local okC, cam = pcall(function() return workspace and workspace.CurrentCamera end)
+		if okC and cam and cam.ViewportSize and cam.ViewportSize.X > 100 then
+			return cam.ViewportSize
+		end
+		return Vector2.new(1280, 720)
+	end
+
+	local function isPointerDownType(ut)
+		return ut == Enum.UserInputType.MouseButton1 or ut == Enum.UserInputType.Touch
+	end
+
+	local function isPointerMoveType(ut)
+		return ut == Enum.UserInputType.MouseMovement or ut == Enum.UserInputType.Touch
+	end
+
+	local function syncShadow(ctrl)
+		local p, s = ctrl.Card.Position, ctrl.Card.Size
+		ctrl.Shadow.Position = UDim2.new(p.X.Scale, p.X.Offset - 4, p.Y.Scale, p.Y.Offset - 2)
+		ctrl.Shadow.Size = UDim2.new(s.X.Scale, s.X.Offset + 8, s.Y.Scale, s.Y.Offset + 10)
+	end
+
+	local function clampToViewport(x, y, w, h)
+		local vp = getViewport()
+		local maxX = math.max(8, vp.X - w - 8)
+		local maxY = math.max(8, vp.Y - h - 8)
+		return math.clamp(x, 8, maxX), math.clamp(y, 8, maxY)
+	end
+
+	local function isOverSlot(ctrl, pt)
+		local win = App.Window
+		if not (win and win.Opened and App.Tabs.Spy and App.Tabs.Spy.Active) then
+			return false
+		end
+		if win.Main and win.Main.Visible == false then return false end
+		local ap, as = ctrl.Host.AbsolutePosition, ctrl.Host.AbsoluteSize
+		if not ap or not as or as.X <= 0 or as.Y <= 0 then return false end
+		return pt.X >= ap.X - 8 and pt.X <= ap.X + as.X + 8 and pt.Y >= ap.Y - 8 and pt.Y <= ap.Y + as.Y + 8
+	end
+
+	local function setPlaceholderHL(ctrl, on)
+		if ctrl.Compact then
+			ctrl.Placeholder.BackgroundTransparency = on and 0.16 or 0.36
+			ctrl.PhTitle.Text = on and ("Release to dock " .. ctrl.Title) or (ctrl.Title .. " is outside")
+		else
+			ctrl.Placeholder.BackgroundTransparency = on and 0.18 or 0.38
+			ctrl.PhHint.Text = on and "Release mouse to dock back" or "Drag HUD back here to dock"
+		end
+	end
+
+	local function bringToFront(ctrl)
+		Dock.ZSeq += 2
+		ctrl.Shadow.ZIndex = Dock.ZSeq
+		ctrl.Card.ZIndex = Dock.ZSeq + 1
+	end
+
+	function Dock.Register(spec)
+		local host = Instance.new("Frame")
+		host.Name = "DockHost_" .. spec.id
+		host.BackgroundTransparency = 1
+		host.Position = spec.pos
+		host.Size = spec.size
+		host.ZIndex = spec.z or 2
+		host.Parent = spec.parent
+
+		local radius = spec.radius or 12
+		local compact = (spec.compact == true)
+		local baseT = spec.transp or 0.945
+
+		-- Smoked-glass placeholder shown inside Base UI when panel is detached
+		local ph = Instance.new("Frame")
+		ph.Name = "DetachedOverlay"
+		ph.BackgroundColor3 = UI.Theme.Background
+		ph.BackgroundTransparency = 0.38
+		ph.BorderSizePixel = 0
+		ph.Size = UDim2.fromScale(1, 1)
+		ph.Visible = false
+		ph.ZIndex = 2
+		ph.Parent = host
+		App.Corner(ph, radius)
+		table.insert(App.ThemeRefs.bgs, ph)
+
+		local phTitle, phHint
+		if compact then
+			App.MakeIconImg(ph, spec.icon or "act_live", UDim2.new(0, 10, 0.5, -7), 14, UI.Theme.SubText, 3, false, 0.15)
+			phTitle = App.MakeLabel(ph, spec.title .. " is outside", 10.5, Enum.Font.GothamMedium, true, UDim2.fromOffset(30, 0), UDim2.new(1, -112, 1, 0), Enum.TextXAlignment.Left, 3)
+			phHint = phTitle
+		else
+			local icoWrap = Instance.new("Frame")
+			icoWrap.BackgroundColor3 = UI.Theme.Surface
+			icoWrap.BackgroundTransparency = 0.84
+			icoWrap.BorderSizePixel = 0
+			icoWrap.AnchorPoint = Vector2.new(0.5, 0.5)
+			icoWrap.Position = UDim2.new(0.5, 0, 0.5, -24)
+			icoWrap.Size = UDim2.fromOffset(30, 30)
+			icoWrap.ZIndex = 3
+			icoWrap.Parent = ph
+			App.Corner(icoWrap, UDim.new(1, 0))
+			table.insert(App.ThemeRefs.surfaces, icoWrap)
+			App.MakeIconImg(icoWrap, spec.icon or "spy_tab", UDim2.fromOffset(7, 7), 16, UI.Theme.Text, 4, true, 0.1)
+			phTitle = App.MakeLabel(ph, spec.title .. " is outside", 11.5, Enum.Font.GothamBold, false, UDim2.new(0, 10, 0.5, -2), UDim2.new(1, -20, 0, 16), Enum.TextXAlignment.Center, 3)
+			phHint = App.MakeLabel(ph, "Drag HUD back here to dock", 9.5, Enum.Font.Gotham, true, UDim2.new(0, 10, 0.5, 13), UDim2.new(1, -20, 0, 13), Enum.TextXAlignment.Center, 3)
+		end
+
+		local phDockBtn = App.MakePill(ph, "DockBackBtn", "Dock back",
+			compact and UDim2.new(1, -76, 0.5, -10) or UDim2.new(0.5, -38, 0.5, 30),
+			UDim2.fromOffset(70, 20),
+			function() Dock.Panels[spec.id].Dock() end, 0.84, 4)
+		phDockBtn.TextSize = 9.5
+
+		-- Shadow frame (lives in hudGui when detached, synced to Card)
+		local shadow = Instance.new("Frame")
+		shadow.Name = "Shadow_" .. spec.id
+		shadow.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+		shadow.BackgroundTransparency = 0.72
+		shadow.BorderSizePixel = 0
+		shadow.Visible = false
+		shadow.ZIndex = 3
+		shadow.Parent = hudGui
+		App.Corner(shadow, radius + 2)
+
+		-- Card container (moves between Host and hudGui)
+		local card = Instance.new("Frame")
+		card.Name = spec.id .. "Card"
+		card.BackgroundColor3 = UI.Theme.Surface
+		card.BackgroundTransparency = baseT
+		card.BorderSizePixel = 0
+		card.Size = UDim2.fromScale(1, 1)
+		card.ClipsDescendants = true
+		card.ZIndex = spec.cardZ or 3
+		card.Parent = host
+		App.Corner(card, radius)
+		table.insert(App.ThemeRefs.surfaces, card)
+
+		-- Floating header bar (visible ONLY when detached)
+		local floatBar = Instance.new("Frame")
+		floatBar.Name = "FloatBar"
+		floatBar.BackgroundColor3 = UI.Theme.Background
+		floatBar.BackgroundTransparency = 0.30
+		floatBar.BorderSizePixel = 0
+		floatBar.Size = UDim2.new(1, 0, 0, 26)
+		floatBar.Visible = false
+		floatBar.ZIndex = 12
+		floatBar.Parent = card
+		table.insert(App.ThemeRefs.bgs, floatBar)
+		App.MakeIconImg(floatBar, spec.icon or "spy_tab", UDim2.fromOffset(8, 6), 14, UI.Theme.Text, 13, true, 0)
+		App.MakeLabel(floatBar, spec.title, 11, Enum.Font.GothamBold, false, UDim2.fromOffset(27, 0), UDim2.new(1, -92, 1, 0), Enum.TextXAlignment.Left, 13)
+		local floatDockBtn = App.MakePill(floatBar, "FloatDockBtn", "Dock", UDim2.new(1, -56, 0, 4), UDim2.fromOffset(48, 18), function()
+			Dock.Panels[spec.id].Dock()
+		end, 0.80, 14)
+		floatDockBtn.TextSize = 9.5
+
+		-- Body frame holding actual panel content
+		local body = Instance.new("Frame")
+		body.Name = "Body"
+		body.BackgroundTransparency = 1
+		body.Position = UDim2.fromOffset(0, 0)
+		body.Size = UDim2.fromScale(1, 1)
+		body.ZIndex = 3
+		body.Parent = card
+
+		-- Subtle drag-grip button shown when docked so users can grab & drag out easily
+		local gripSz = spec.gripSize or UDim2.fromOffset(18, 18)
+		local gripPos = spec.gripPos or UDim2.new(1, -22, 0, 5)
+		local gripBtn = Instance.new("TextButton")
+		gripBtn.Name = "DragGrip"
+		gripBtn.AutoButtonColor = false
+		gripBtn.Text = ""
+		gripBtn.BackgroundColor3 = UI.Theme.Surface
+		gripBtn.BackgroundTransparency = 0.90
+		gripBtn.BorderSizePixel = 0
+		gripBtn.Position = gripPos
+		gripBtn.Size = gripSz
+		gripBtn.ZIndex = 8
+		gripBtn.Parent = body
+		App.Corner(gripBtn, 6)
+		App.WireHover(gripBtn, 0.90, 0.72)
+		table.insert(App.ThemeRefs.surfaces, gripBtn)
+		App.MakeIconImg(gripBtn, "act_grip", UDim2.new(0.5, -6, 0.5, -6), 12, UI.Theme.SubText, 9, false, 0.15)
+
+		-- Bottom-right resize handle (visible ONLY when detached)
+		local resizeGrip = Instance.new("TextButton")
+		resizeGrip.Name = "ResizeGrip"
+		resizeGrip.AutoButtonColor = false
+		resizeGrip.Text = ""
+		resizeGrip.BackgroundColor3 = UI.Theme.Surface
+		resizeGrip.BackgroundTransparency = 0.86
+		resizeGrip.BorderSizePixel = 0
+		resizeGrip.Position = UDim2.new(1, -18, 1, -18)
+		resizeGrip.Size = UDim2.fromOffset(16, 16)
+		resizeGrip.Visible = false
+		resizeGrip.ZIndex = 16
+		resizeGrip.Parent = card
+		App.Corner(resizeGrip, 5)
+		table.insert(App.ThemeRefs.surfaces, resizeGrip)
+		local l1 = Instance.new("Frame")
+		l1.BackgroundColor3 = UI.Theme.SubText; l1.BackgroundTransparency = 0.25; l1.BorderSizePixel = 0
+		l1.Position = UDim2.fromOffset(4, 11); l1.Size = UDim2.fromOffset(9, 1.5); l1.Rotation = -45; l1.ZIndex = 17; l1.Parent = resizeGrip
+		local l2 = Instance.new("Frame")
+		l2.BackgroundColor3 = UI.Theme.SubText; l2.BackgroundTransparency = 0.25; l2.BorderSizePixel = 0
+		l2.Position = UDim2.fromOffset(8, 12); l2.Size = UDim2.fromOffset(5, 1.5); l2.Rotation = -45; l2.ZIndex = 17; l2.Parent = resizeGrip
+
+		local ctrl = {
+			Id = spec.id,
+			Title = spec.title,
+			Host = host,
+			Card = card,
+			Body = body,
+			Shadow = shadow,
+			FloatBar = floatBar,
+			GripBtn = gripBtn,
+			ResizeGrip = resizeGrip,
+			Placeholder = ph,
+			PhTitle = phTitle,
+			PhHint = phHint,
+			Compact = compact,
+			BaseTransp = baseT,
+			MinSize = spec.minSize or Vector2.new(260, 140),
+			FloatSize = spec.defFloatSize or Vector2.new(460, 280),
+			Docked = true,
+		}
+
+		function ctrl.Detach(screenPos)
+			if not ctrl.Docked then return end
+			ctrl.Docked = false
+			local vp = getViewport()
+			local w = math.clamp(ctrl.FloatSize.X, ctrl.MinSize.X, math.max(ctrl.MinSize.X, vp.X - 24))
+			local h = math.clamp(ctrl.FloatSize.Y, ctrl.MinSize.Y, math.max(ctrl.MinSize.Y, vp.Y - 24))
+			local mp = screenPos or getMousePos()
+			local px, py = clampToViewport(mp.X - w * 0.5, mp.Y - 14, w, h)
+
+			ph.Visible = true
+			setPlaceholderHL(ctrl, false)
+			floatBar.Visible = true
+			resizeGrip.Visible = true
+			gripBtn.Visible = false
+			card.Parent = hudGui
+			card.BackgroundColor3 = UI.Theme.Background
+			card.BackgroundTransparency = 0.14
+			card.Size = UDim2.fromOffset(w, h)
+			card.Position = UDim2.fromOffset(px, py)
+			body.Position = UDim2.fromOffset(0, 26)
+			body.Size = UDim2.new(1, 0, 1, -26)
+			shadow.Visible = true
+			bringToFront(ctrl)
+			syncShadow(ctrl)
+			pcall(function() UI:PlaySFX("open", 1.08, 0.7) end)
+		end
+
+		function ctrl.Dock()
+			if ctrl.Docked then return end
+			ctrl.Docked = true
+			shadow.Visible = false
+			floatBar.Visible = false
+			resizeGrip.Visible = false
+			ph.Visible = false
+			setPlaceholderHL(ctrl, false)
+			gripBtn.Visible = true
+			card.Parent = host
+			card.BackgroundColor3 = UI.Theme.Surface
+			card.BackgroundTransparency = baseT
+			card.Position = UDim2.fromOffset(0, 0)
+			card.Size = UDim2.fromScale(1, 1)
+			card.ZIndex = spec.cardZ or 3
+			body.Position = UDim2.fromOffset(0, 0)
+			body.Size = UDim2.fromScale(1, 1)
+			pcall(function() UI:PlaySFX("toggle_on", 1.05, 0.75) end)
+		end
+
+		local function beginMove(input)
+			if not isPointerDownType(input.UserInputType) then return end
+			if not ctrl.Docked then bringToFront(ctrl) end
+			Dock.Active = {
+				ctrl = ctrl,
+				mode = "move",
+				startPos = input.Position,
+				startCardPos = ctrl.Card.Position,
+				startSize = ctrl.FloatSize,
+			}
+		end
+
+		gripBtn.InputBegan:Connect(beginMove)
+		floatBar.InputBegan:Connect(beginMove)
+		card.InputBegan:Connect(function(input)
+			if ctrl.Docked and isPointerDownType(input.UserInputType) then
+				beginMove(input)
+			end
+		end)
+		resizeGrip.InputBegan:Connect(function(input)
+			if not ctrl.Docked and isPointerDownType(input.UserInputType) then
+				bringToFront(ctrl)
+				Dock.Active = {
+					ctrl = ctrl,
+					mode = "resize",
+					startPos = input.Position,
+					startCardPos = ctrl.Card.Position,
+					startSize = Vector2.new(ctrl.Card.Size.X.Offset, ctrl.Card.Size.Y.Offset),
+				}
+			end
+		end)
+
+		Dock.Panels[spec.id] = ctrl
+		return ctrl
+	end
+
+	function Dock.DockAll()
+		for _, ctrl in pairs(Dock.Panels) do
+			if not ctrl.Docked then ctrl.Dock() end
+		end
+	end
+
+	function Dock.Destroy()
+		Dock.Active = nil
+		table.clear(Dock.Panels)
+		if hudGui then pcall(function() hudGui:Destroy() end) end
+	end
+
+	if UserInputService then
+		connectSafe(UserInputService.InputChanged, function(input)
+			local act = Dock.Active
+			if not act or not isPointerMoveType(input.UserInputType) then return end
+			local ctrl = act.ctrl
+			local delta = input.Position - act.startPos
+			if act.mode == "move" then
+				if ctrl.Docked then
+					if delta.Magnitude >= 12 then
+						ctrl.Detach(getMousePos())
+						act.startPos = input.Position
+						act.startCardPos = ctrl.Card.Position
+					end
+				else
+					local w, h = ctrl.Card.Size.X.Offset, ctrl.Card.Size.Y.Offset
+					local nx, ny = clampToViewport(act.startCardPos.X.Offset + delta.X, act.startCardPos.Y.Offset + delta.Y, w, h)
+					ctrl.Card.Position = UDim2.fromOffset(nx, ny)
+					syncShadow(ctrl)
+					setPlaceholderHL(ctrl, isOverSlot(ctrl, getMousePos()))
+				end
+			elseif act.mode == "resize" and not ctrl.Docked then
+				local vp = getViewport()
+				local maxW = math.max(ctrl.MinSize.X, vp.X - ctrl.Card.Position.X.Offset - 8)
+				local maxH = math.max(ctrl.MinSize.Y, vp.Y - ctrl.Card.Position.Y.Offset - 8)
+				local nw = math.clamp(act.startSize.X + delta.X, ctrl.MinSize.X, maxW)
+				local nh = math.clamp(act.startSize.Y + delta.Y, ctrl.MinSize.Y, maxH)
+				ctrl.Card.Size = UDim2.fromOffset(nw, nh)
+				ctrl.FloatSize = Vector2.new(nw, nh)
+				syncShadow(ctrl)
+			end
+		end)
+		connectSafe(UserInputService.InputEnded, function(input)
+			local act = Dock.Active
+			if not act or not isPointerDownType(input.UserInputType) then return end
+			local ctrl = act.ctrl
+			Dock.Active = nil
+			if act.mode == "move" and not ctrl.Docked then
+				if isOverSlot(ctrl, getMousePos()) then
+					ctrl.Dock()
+				else
+					setPlaceholderHL(ctrl, false)
+				end
+			end
+		end)
+	end
+
+	App.SpyDock = Dock
+end
+
+-- =========================================================================
+-- Remote Spy UI v3 (Clean Split Workspace + Dockable Resizable HUD Panels)
+-- =========================================================================
+do
+	local S, Ser, Dock = App.Spy, App.Ser, App.SpyDock
 	local panel = Instance.new("Frame")
 	panel.Name = "SpyWorkspace"
 	panel.BackgroundTransparency = 1
@@ -1453,6 +1849,7 @@ do
 		expandedTables = {},
 		filterBtns = {},
 		inspTabs = {},
+		dock = {},
 	}
 
 	local function getSelEntryAndCall()
@@ -1460,15 +1857,22 @@ do
 		return entry, entry and entry.Calls[S.SelectedCallIdx or 1] or nil
 	end
 
-	-- Toolbar
-	local topBar = App.MakeGlass(panel, "Toolbar", UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 34), 10, 0.94, 3)
-	sUI.toggleBtn, sUI.toggleIco = App.MakeIconBtn(topBar, "SpyState", "act_play", "ON", UDim2.fromOffset(6, 5), UDim2.fromOffset(58, 24), function()
+	-- Toolbar (Dockable & Resizable)
+	sUI.dock.Toolbar = Dock.Register({
+		id = "Toolbar", title = "Spy Toolbar", icon = "act_live",
+		parent = panel, pos = UDim2.fromOffset(0, 0), size = UDim2.new(1, 0, 0, 34),
+		radius = 10, transp = 0.94, compact = true,
+		gripPos = UDim2.fromOffset(5, 5), gripSize = UDim2.fromOffset(18, 24),
+		minSize = Vector2.new(400, 60), defFloatSize = Vector2.new(680, 62),
+	})
+	local topBar = sUI.dock.Toolbar.Body
+	sUI.toggleBtn, sUI.toggleIco = App.MakeIconBtn(topBar, "SpyState", "act_play", "ON", UDim2.fromOffset(26, 5), UDim2.fromOffset(56, 24), function()
 		if UI.Options.Spy_Enabled then UI.Options.Spy_Enabled:Set(not S.Enabled)
 		else S.Enabled = not S.Enabled; if S.Enabled then S.InstallHooks() else S.Unhook() end; sUI.refreshStatus() end
 	end, { IdleT = 0.86, IconSize = 12 })
 	App.SetPillActive(sUI.toggleBtn, true)
 
-	local fx = 70
+	local fx = 86
 	for _, fSpec in ipairs({
 		{ id = "All", lbl = "All", w = 34 },
 		{ id = "RemoteEvent", lbl = "RE", w = 34 },
@@ -1499,9 +1903,16 @@ do
 		UI:Notify({ Title = "Remote Spy", Content = "Cleared captured logs", Duration = 2 })
 	end, { IconSize = 14, IconColor = Color3.fromRGB(248, 113, 113) })
 
-	-- Left Pane (Mini Status Strip + Remote List)
-	local leftPane = App.MakeGlass(panel, "RemotesPane", UDim2.fromOffset(0, 40), UDim2.new(0.36, -4, 1, -40), 12, 0.945, 2)
-	sUI.statsLbl = App.MakeLabel(leftPane, "Remotes (0)  •  Calls (0)", 10, Enum.Font.RobotoMono, true, UDim2.fromOffset(10, 4), UDim2.new(1, -86, 0, 18), Enum.TextXAlignment.Left, 4)
+	-- Left Pane (Remotes — Dockable & Resizable)
+	sUI.dock.Remotes = Dock.Register({
+		id = "Remotes", title = "Remotes", icon = "spy_tab",
+		parent = panel, pos = UDim2.fromOffset(0, 40), size = UDim2.new(0.36, -4, 1, -40),
+		radius = 12, transp = 0.945,
+		gripPos = UDim2.fromOffset(6, 4), gripSize = UDim2.fromOffset(16, 16),
+		minSize = Vector2.new(220, 160), defFloatSize = Vector2.new(330, 380),
+	})
+	local leftPane = sUI.dock.Remotes.Body
+	sUI.statsLbl = App.MakeLabel(leftPane, "Remotes (0)  •  Calls (0)", 10, Enum.Font.RobotoMono, true, UDim2.fromOffset(26, 4), UDim2.new(1, -104, 0, 18), Enum.TextXAlignment.Left, 4)
 	sUI.resetRulesBtn = App.MakePill(leftPane, "ResetRulesBtn", "Reset Rules", UDim2.new(1, -78, 0, 3), UDim2.fromOffset(72, 18), function()
 		S.ClearRules()
 		sUI.renderAll()
@@ -1511,7 +1922,7 @@ do
 	sUI.resetRulesBtn.Visible = false
 	sUI.remoteScroll = App.MakeScroll(leftPane, UDim2.fromOffset(4, 24), UDim2.new(1, -8, 1, -28), 4, 4, 3)
 
-	-- Right Pane (Header + Call History + 5-Tab Inspector)
+	-- Right Pane (Controls + Call History + 5-Tab Inspector)
 	local rightPane = Instance.new("Frame")
 	rightPane.Name = "InspectorPane"
 	rightPane.BackgroundTransparency = 1
@@ -1520,7 +1931,14 @@ do
 	rightPane.ZIndex = 2
 	rightPane.Parent = panel
 
-	local hdrCard = App.MakeGlass(rightPane, "HeaderCard", UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 72), 12, 0.945, 3)
+	sUI.dock.Controls = Dock.Register({
+		id = "Controls", title = "Controls", icon = "act_code",
+		parent = rightPane, pos = UDim2.fromOffset(0, 0), size = UDim2.new(1, 0, 0, 72),
+		radius = 12, transp = 0.945,
+		gripPos = UDim2.new(1, -24, 0, 7), gripSize = UDim2.fromOffset(18, 18),
+		minSize = Vector2.new(340, 102), defFloatSize = Vector2.new(540, 104),
+	})
+	local hdrCard = sUI.dock.Controls.Body
 	sUI.selBadge = Instance.new("Frame")
 	sUI.selBadge.BackgroundColor3 = Color3.fromRGB(251, 191, 36)
 	sUI.selBadge.BackgroundTransparency = 0.80
@@ -1532,13 +1950,13 @@ do
 	App.Corner(sUI.selBadge, 8)
 	sUI.selIco = App.MakeIconImg(sUI.selBadge, "cls_re", UDim2.fromOffset(4, 4), 20, Color3.fromRGB(251, 191, 36), 5, false, 0)
 
-	sUI.selTitle = App.MakeLabel(hdrCard, "No remote selected", 13, Enum.Font.GothamBold, false, UDim2.fromOffset(44, 6), UDim2.new(1, -54, 0, 17), Enum.TextXAlignment.Left, 4)
+	sUI.selTitle = App.MakeLabel(hdrCard, "No remote selected", 13, Enum.Font.GothamBold, false, UDim2.fromOffset(44, 6), UDim2.new(1, -74, 0, 17), Enum.TextXAlignment.Left, 4)
 	sUI.selPathBtn = Instance.new("TextButton")
 	sUI.selPathBtn.Name = "SelPathBtn"
 	sUI.selPathBtn.AutoButtonColor = false
 	sUI.selPathBtn.BackgroundTransparency = 1
 	sUI.selPathBtn.Position = UDim2.fromOffset(44, 22)
-	sUI.selPathBtn.Size = UDim2.new(1, -54, 0, 15)
+	sUI.selPathBtn.Size = UDim2.new(1, -74, 0, 15)
 	sUI.selPathBtn.Font = Enum.Font.RobotoMono
 	sUI.selPathBtn.TextSize = 9.5
 	sUI.selPathBtn.TextXAlignment = Enum.TextXAlignment.Left
@@ -1606,12 +2024,26 @@ do
 		ax += a.w + 5
 	end
 
-	-- Call History Strip
-	local callCard = App.MakeGlass(rightPane, "CallStrip", UDim2.fromOffset(0, 78), UDim2.new(1, 0, 0, 82), 12, 0.945, 3)
-	sUI.callScroll = App.MakeScroll(callCard, UDim2.fromOffset(4, 4), UDim2.new(1, -8, 1, -8), 3, 3, 4)
+	-- Call History Strip (Dockable & Resizable)
+	sUI.dock.Calls = Dock.Register({
+		id = "Calls", title = "Call History", icon = "act_refresh",
+		parent = rightPane, pos = UDim2.fromOffset(0, 78), size = UDim2.new(1, 0, 0, 82),
+		radius = 12, transp = 0.945,
+		gripPos = UDim2.new(1, -22, 0, 5), gripSize = UDim2.fromOffset(16, 16),
+		minSize = Vector2.new(240, 100), defFloatSize = Vector2.new(470, 190),
+	})
+	local callCard = sUI.dock.Calls.Body
+	sUI.callScroll = App.MakeScroll(callCard, UDim2.fromOffset(4, 4), UDim2.new(1, -28, 1, -8), 3, 3, 4)
 
-	-- Inspector Card (5 Sub-Tabs: Script | Args | Hook | Caller | Info)
-	local codeCard = App.MakeGlass(rightPane, "CodeCard", UDim2.fromOffset(0, 166), UDim2.new(1, 0, 1, -166), 12, 0.945, 3)
+	-- Inspector Card (Dockable & Resizable — 5 Sub-Tabs: Script | Args | Hook | Caller | Info)
+	sUI.dock.Inspector = Dock.Register({
+		id = "Inspector", title = "Inspector", icon = "act_copy",
+		parent = rightPane, pos = UDim2.fromOffset(0, 166), size = UDim2.new(1, 0, 1, -166),
+		radius = 12, transp = 0.945,
+		gripPos = UDim2.new(1, -132, 0, 7), gripSize = UDim2.fromOffset(20, 20),
+		minSize = Vector2.new(320, 160), defFloatSize = Vector2.new(540, 320),
+	})
+	local codeCard = sUI.dock.Inspector.Body
 	for idx, nm in ipairs({ "Script", "Args", "Hook", "Caller", "Info" }) do
 		local b = App.MakePill(codeCard, "Tab_" .. nm, nm, UDim2.fromOffset(8 + (idx - 1) * 58, 6), UDim2.fromOffset(54, 22), function()
 			sUI.tab = nm
@@ -3492,6 +3924,10 @@ do
 	end })
 
 	local SessionSec = Tabs.Settings:AddSection({ Name = "Session", Side = "Right" })
+	SessionSec:AddButton({ Name = "Dock all Spy panels", Description = "Return all detached Spy HUDs to base UI", Callback = function()
+		if App.SpyDock and App.SpyDock.DockAll then App.SpyDock.DockAll() end
+		UI:Notify({ Title = "Spy HUD", Content = "All panels docked back", Duration = 2 })
+	end })
 	SessionSec:AddButton({ Name = "Unload & unhook all", Description = "Restores hooks and destroys UI", Callback = function()
 		UI:Unload()
 	end })
@@ -3500,6 +3936,7 @@ do
 	UI.OnUnload = function()
 		S.Unhook()
 		E.ClearHighlight()
+		if App.SpyDock and App.SpyDock.Destroy then App.SpyDock.Destroy() end
 		if S.InternalGuard then pcall(function() S.InternalGuard:Destroy() end) end
 		for _, c in ipairs(App.Conns) do pcall(function() c:Disconnect() end) end
 		table.clear(App.Conns)

@@ -2,7 +2,7 @@
 BlueSix Spy & Workspace Explorer standalone build pipeline
 ---------------------------------------------------------
 Completely separate from BlueSix-Library (tools/build.py).
-1. Renders 53 monochrome 2D icons (assets/spy_svg/*.svg -> assets/spy_icons/*.png, 64x64 white)
+1. Renders 54 monochrome 2D icons (assets/spy_svg/*.svg -> assets/spy_icons/*.png, 64x64 white)
 2. Embeds PNGs as Base64 into src/SpyExplorer.lua (--@@SPY_ICONS@@)
 3. Writes standalone dist/BlueSix_SpyExplorer.lua (still loads BlueSix.lua externally via loadstring)
 
@@ -100,6 +100,13 @@ SPY_ICONS = {
         <circle cx="12" cy="12" r="2.8" fill="#fff" stroke="none"/>
         <path d="M7.5 16.5a6.4 6.4 0 0 1 0-9"/>
         <path d="M16.5 7.5a6.4 6.4 0 0 1 0 9"/>""",
+    "act_grip": """
+        <circle cx="8.5" cy="6" r="1.5" fill="#fff" stroke="none"/>
+        <circle cx="15.5" cy="6" r="1.5" fill="#fff" stroke="none"/>
+        <circle cx="8.5" cy="12" r="1.5" fill="#fff" stroke="none"/>
+        <circle cx="15.5" cy="12" r="1.5" fill="#fff" stroke="none"/>
+        <circle cx="8.5" cy="18" r="1.5" fill="#fff" stroke="none"/>
+        <circle cx="15.5" cy="18" r="1.5" fill="#fff" stroke="none"/>""",
 
     # Roblox Classes (19)
     "cls_workspace": """

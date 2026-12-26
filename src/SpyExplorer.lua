@@ -3,7 +3,7 @@
 	Completely separate from BlueSix-Library — loads BlueSix.lua externally via loadstring.
 
 	Core upgrades:
-	- Self-contained 53 monochrome 2D icons (tabs, actions, Roblox classes, tree disclosure) registered via UI:AddIcon
+	- Self-contained 54 monochrome 2D icons (tabs, actions, Roblox classes, tree disclosure, grip) registered via UI:AddIcon
 	- Collision-free UID Remote Spy + re-entrancy guard (zero double logs across dual hooks)
 	- Per-argument Ignore & Block (Hydroxide), caller stack traceback, hook snippet generator
 	- DataToCode v2 serializer (nil-hole safe unpack, PhysicalProperties, Axes, Faces, DateTime, buffer)
@@ -31,6 +31,7 @@ local RunService        = Service("RunService")
 local TweenService      = Service("TweenService")
 local HttpService       = Service("HttpService")
 local CollectionService = Service("CollectionService")
+local UserInputService  = Service("UserInputService")
 
 local LocalPlayer = Players and Players.LocalPlayer or nil
 if Players and not LocalPlayer then
@@ -1377,10 +1378,404 @@ do
 end
 
 -- =========================================================================
--- Remote Spy UI v3 (Clean Split Workspace + Interactive Args & Caller)
+-- Spy Dockable HUD Engine (Drag Out / Resize / Drag Back Like Music HUD)
 -- =========================================================================
 do
-	local S, Ser = App.Spy, App.Ser
+	local hudGui = Instance.new("ScreenGui")
+	hudGui.Name = "BlueSixSpyHUDs"
+	hudGui.IgnoreGuiInset = true
+	hudGui.ResetOnSpawn = false
+	hudGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	hudGui.DisplayOrder = 100
+	local guiParent = (App.Window and App.Window.Gui and App.Window.Gui.Parent) or Service("CoreGui") or (LocalPlayer and LocalPlayer:FindFirstChildOfClass("PlayerGui"))
+	pcall(function() hudGui.Parent = guiParent end)
+
+	local Dock = {
+		Gui = hudGui,
+		Panels = {},
+		Active = nil,
+		ZSeq = 4,
+	}
+
+	local function getMousePos()
+		if UserInputService and UserInputService.GetMouseLocation then
+			local ok, p = pcall(function() return UserInputService:GetMouseLocation() end)
+			if ok and p then return p end
+		end
+		return Vector2.new(300, 220)
+	end
+
+	local function getViewport()
+		local okC, cam = pcall(function() return workspace and workspace.CurrentCamera end)
+		if okC and cam and cam.ViewportSize and cam.ViewportSize.X > 100 then
+			return cam.ViewportSize
+		end
+		return Vector2.new(1280, 720)
+	end
+
+	local function isPointerDownType(ut)
+		return ut == Enum.UserInputType.MouseButton1 or ut == Enum.UserInputType.Touch
+	end
+
+	local function isPointerMoveType(ut)
+		return ut == Enum.UserInputType.MouseMovement or ut == Enum.UserInputType.Touch
+	end
+
+	local function syncShadow(ctrl)
+		local p, s = ctrl.Card.Position, ctrl.Card.Size
+		ctrl.Shadow.Position = UDim2.new(p.X.Scale, p.X.Offset - 4, p.Y.Scale, p.Y.Offset - 2)
+		ctrl.Shadow.Size = UDim2.new(s.X.Scale, s.X.Offset + 8, s.Y.Scale, s.Y.Offset + 10)
+	end
+
+	local function clampToViewport(x, y, w, h)
+		local vp = getViewport()
+		local maxX = math.max(8, vp.X - w - 8)
+		local maxY = math.max(8, vp.Y - h - 8)
+		return math.clamp(x, 8, maxX), math.clamp(y, 8, maxY)
+	end
+
+	local function isOverSlot(ctrl, pt)
+		local win = App.Window
+		if not (win and win.Opened and App.Tabs.Spy and App.Tabs.Spy.Active) then
+			return false
+		end
+		if win.Main and win.Main.Visible == false then return false end
+		local ap, as = ctrl.Host.AbsolutePosition, ctrl.Host.AbsoluteSize
+		if not ap or not as or as.X <= 0 or as.Y <= 0 then return false end
+		return pt.X >= ap.X - 8 and pt.X <= ap.X + as.X + 8 and pt.Y >= ap.Y - 8 and pt.Y <= ap.Y + as.Y + 8
+	end
+
+	local function setPlaceholderHL(ctrl, on)
+		if ctrl.Compact then
+			ctrl.Placeholder.BackgroundTransparency = on and 0.16 or 0.36
+			ctrl.PhTitle.Text = on and ("Release to dock " .. ctrl.Title) or (ctrl.Title .. " is outside")
+		else
+			ctrl.Placeholder.BackgroundTransparency = on and 0.18 or 0.38
+			ctrl.PhHint.Text = on and "Release mouse to dock back" or "Drag HUD back here to dock"
+		end
+	end
+
+	local function bringToFront(ctrl)
+		Dock.ZSeq += 2
+		ctrl.Shadow.ZIndex = Dock.ZSeq
+		ctrl.Card.ZIndex = Dock.ZSeq + 1
+	end
+
+	function Dock.Register(spec)
+		local host = Instance.new("Frame")
+		host.Name = "DockHost_" .. spec.id
+		host.BackgroundTransparency = 1
+		host.Position = spec.pos
+		host.Size = spec.size
+		host.ZIndex = spec.z or 2
+		host.Parent = spec.parent
+
+		local radius = spec.radius or 12
+		local compact = (spec.compact == true)
+		local baseT = spec.transp or 0.945
+
+		-- Smoked-glass placeholder shown inside Base UI when panel is detached
+		local ph = Instance.new("Frame")
+		ph.Name = "DetachedOverlay"
+		ph.BackgroundColor3 = UI.Theme.Background
+		ph.BackgroundTransparency = 0.38
+		ph.BorderSizePixel = 0
+		ph.Size = UDim2.fromScale(1, 1)
+		ph.Visible = false
+		ph.ZIndex = 2
+		ph.Parent = host
+		App.Corner(ph, radius)
+		table.insert(App.ThemeRefs.bgs, ph)
+
+		local phTitle, phHint
+		if compact then
+			App.MakeIconImg(ph, spec.icon or "act_live", UDim2.new(0, 10, 0.5, -7), 14, UI.Theme.SubText, 3, false, 0.15)
+			phTitle = App.MakeLabel(ph, spec.title .. " is outside", 10.5, Enum.Font.GothamMedium, true, UDim2.fromOffset(30, 0), UDim2.new(1, -112, 1, 0), Enum.TextXAlignment.Left, 3)
+			phHint = phTitle
+		else
+			local icoWrap = Instance.new("Frame")
+			icoWrap.BackgroundColor3 = UI.Theme.Surface
+			icoWrap.BackgroundTransparency = 0.84
+			icoWrap.BorderSizePixel = 0
+			icoWrap.AnchorPoint = Vector2.new(0.5, 0.5)
+			icoWrap.Position = UDim2.new(0.5, 0, 0.5, -24)
+			icoWrap.Size = UDim2.fromOffset(30, 30)
+			icoWrap.ZIndex = 3
+			icoWrap.Parent = ph
+			App.Corner(icoWrap, UDim.new(1, 0))
+			table.insert(App.ThemeRefs.surfaces, icoWrap)
+			App.MakeIconImg(icoWrap, spec.icon or "spy_tab", UDim2.fromOffset(7, 7), 16, UI.Theme.Text, 4, true, 0.1)
+			phTitle = App.MakeLabel(ph, spec.title .. " is outside", 11.5, Enum.Font.GothamBold, false, UDim2.new(0, 10, 0.5, -2), UDim2.new(1, -20, 0, 16), Enum.TextXAlignment.Center, 3)
+			phHint = App.MakeLabel(ph, "Drag HUD back here to dock", 9.5, Enum.Font.Gotham, true, UDim2.new(0, 10, 0.5, 13), UDim2.new(1, -20, 0, 13), Enum.TextXAlignment.Center, 3)
+		end
+
+		local phDockBtn = App.MakePill(ph, "DockBackBtn", "Dock back",
+			compact and UDim2.new(1, -76, 0.5, -10) or UDim2.new(0.5, -38, 0.5, 30),
+			UDim2.fromOffset(70, 20),
+			function() Dock.Panels[spec.id].Dock() end, 0.84, 4)
+		phDockBtn.TextSize = 9.5
+
+		-- Shadow frame (lives in hudGui when detached, synced to Card)
+		local shadow = Instance.new("Frame")
+		shadow.Name = "Shadow_" .. spec.id
+		shadow.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+		shadow.BackgroundTransparency = 0.72
+		shadow.BorderSizePixel = 0
+		shadow.Visible = false
+		shadow.ZIndex = 3
+		shadow.Parent = hudGui
+		App.Corner(shadow, radius + 2)
+
+		-- Card container (moves between Host and hudGui)
+		local card = Instance.new("Frame")
+		card.Name = spec.id .. "Card"
+		card.BackgroundColor3 = UI.Theme.Surface
+		card.BackgroundTransparency = baseT
+		card.BorderSizePixel = 0
+		card.Size = UDim2.fromScale(1, 1)
+		card.ClipsDescendants = true
+		card.ZIndex = spec.cardZ or 3
+		card.Parent = host
+		App.Corner(card, radius)
+		table.insert(App.ThemeRefs.surfaces, card)
+
+		-- Floating header bar (visible ONLY when detached)
+		local floatBar = Instance.new("Frame")
+		floatBar.Name = "FloatBar"
+		floatBar.BackgroundColor3 = UI.Theme.Background
+		floatBar.BackgroundTransparency = 0.30
+		floatBar.BorderSizePixel = 0
+		floatBar.Size = UDim2.new(1, 0, 0, 26)
+		floatBar.Visible = false
+		floatBar.ZIndex = 12
+		floatBar.Parent = card
+		table.insert(App.ThemeRefs.bgs, floatBar)
+		App.MakeIconImg(floatBar, spec.icon or "spy_tab", UDim2.fromOffset(8, 6), 14, UI.Theme.Text, 13, true, 0)
+		App.MakeLabel(floatBar, spec.title, 11, Enum.Font.GothamBold, false, UDim2.fromOffset(27, 0), UDim2.new(1, -92, 1, 0), Enum.TextXAlignment.Left, 13)
+		local floatDockBtn = App.MakePill(floatBar, "FloatDockBtn", "Dock", UDim2.new(1, -56, 0, 4), UDim2.fromOffset(48, 18), function()
+			Dock.Panels[spec.id].Dock()
+		end, 0.80, 14)
+		floatDockBtn.TextSize = 9.5
+
+		-- Body frame holding actual panel content
+		local body = Instance.new("Frame")
+		body.Name = "Body"
+		body.BackgroundTransparency = 1
+		body.Position = UDim2.fromOffset(0, 0)
+		body.Size = UDim2.fromScale(1, 1)
+		body.ZIndex = 3
+		body.Parent = card
+
+		-- Subtle drag-grip button shown when docked so users can grab & drag out easily
+		local gripSz = spec.gripSize or UDim2.fromOffset(18, 18)
+		local gripPos = spec.gripPos or UDim2.new(1, -22, 0, 5)
+		local gripBtn = Instance.new("TextButton")
+		gripBtn.Name = "DragGrip"
+		gripBtn.AutoButtonColor = false
+		gripBtn.Text = ""
+		gripBtn.BackgroundColor3 = UI.Theme.Surface
+		gripBtn.BackgroundTransparency = 0.90
+		gripBtn.BorderSizePixel = 0
+		gripBtn.Position = gripPos
+		gripBtn.Size = gripSz
+		gripBtn.ZIndex = 8
+		gripBtn.Parent = body
+		App.Corner(gripBtn, 6)
+		App.WireHover(gripBtn, 0.90, 0.72)
+		table.insert(App.ThemeRefs.surfaces, gripBtn)
+		App.MakeIconImg(gripBtn, "act_grip", UDim2.new(0.5, -6, 0.5, -6), 12, UI.Theme.SubText, 9, false, 0.15)
+
+		-- Bottom-right resize handle (visible ONLY when detached)
+		local resizeGrip = Instance.new("TextButton")
+		resizeGrip.Name = "ResizeGrip"
+		resizeGrip.AutoButtonColor = false
+		resizeGrip.Text = ""
+		resizeGrip.BackgroundColor3 = UI.Theme.Surface
+		resizeGrip.BackgroundTransparency = 0.86
+		resizeGrip.BorderSizePixel = 0
+		resizeGrip.Position = UDim2.new(1, -18, 1, -18)
+		resizeGrip.Size = UDim2.fromOffset(16, 16)
+		resizeGrip.Visible = false
+		resizeGrip.ZIndex = 16
+		resizeGrip.Parent = card
+		App.Corner(resizeGrip, 5)
+		table.insert(App.ThemeRefs.surfaces, resizeGrip)
+		local l1 = Instance.new("Frame")
+		l1.BackgroundColor3 = UI.Theme.SubText; l1.BackgroundTransparency = 0.25; l1.BorderSizePixel = 0
+		l1.Position = UDim2.fromOffset(4, 11); l1.Size = UDim2.fromOffset(9, 1.5); l1.Rotation = -45; l1.ZIndex = 17; l1.Parent = resizeGrip
+		local l2 = Instance.new("Frame")
+		l2.BackgroundColor3 = UI.Theme.SubText; l2.BackgroundTransparency = 0.25; l2.BorderSizePixel = 0
+		l2.Position = UDim2.fromOffset(8, 12); l2.Size = UDim2.fromOffset(5, 1.5); l2.Rotation = -45; l2.ZIndex = 17; l2.Parent = resizeGrip
+
+		local ctrl = {
+			Id = spec.id,
+			Title = spec.title,
+			Host = host,
+			Card = card,
+			Body = body,
+			Shadow = shadow,
+			FloatBar = floatBar,
+			GripBtn = gripBtn,
+			ResizeGrip = resizeGrip,
+			Placeholder = ph,
+			PhTitle = phTitle,
+			PhHint = phHint,
+			Compact = compact,
+			BaseTransp = baseT,
+			MinSize = spec.minSize or Vector2.new(260, 140),
+			FloatSize = spec.defFloatSize or Vector2.new(460, 280),
+			Docked = true,
+		}
+
+		function ctrl.Detach(screenPos)
+			if not ctrl.Docked then return end
+			ctrl.Docked = false
+			local vp = getViewport()
+			local w = math.clamp(ctrl.FloatSize.X, ctrl.MinSize.X, math.max(ctrl.MinSize.X, vp.X - 24))
+			local h = math.clamp(ctrl.FloatSize.Y, ctrl.MinSize.Y, math.max(ctrl.MinSize.Y, vp.Y - 24))
+			local mp = screenPos or getMousePos()
+			local px, py = clampToViewport(mp.X - w * 0.5, mp.Y - 14, w, h)
+
+			ph.Visible = true
+			setPlaceholderHL(ctrl, false)
+			floatBar.Visible = true
+			resizeGrip.Visible = true
+			gripBtn.Visible = false
+			card.Parent = hudGui
+			card.BackgroundColor3 = UI.Theme.Background
+			card.BackgroundTransparency = 0.14
+			card.Size = UDim2.fromOffset(w, h)
+			card.Position = UDim2.fromOffset(px, py)
+			body.Position = UDim2.fromOffset(0, 26)
+			body.Size = UDim2.new(1, 0, 1, -26)
+			shadow.Visible = true
+			bringToFront(ctrl)
+			syncShadow(ctrl)
+			pcall(function() UI:PlaySFX("open", 1.08, 0.7) end)
+		end
+
+		function ctrl.Dock()
+			if ctrl.Docked then return end
+			ctrl.Docked = true
+			shadow.Visible = false
+			floatBar.Visible = false
+			resizeGrip.Visible = false
+			ph.Visible = false
+			setPlaceholderHL(ctrl, false)
+			gripBtn.Visible = true
+			card.Parent = host
+			card.BackgroundColor3 = UI.Theme.Surface
+			card.BackgroundTransparency = baseT
+			card.Position = UDim2.fromOffset(0, 0)
+			card.Size = UDim2.fromScale(1, 1)
+			card.ZIndex = spec.cardZ or 3
+			body.Position = UDim2.fromOffset(0, 0)
+			body.Size = UDim2.fromScale(1, 1)
+			pcall(function() UI:PlaySFX("toggle_on", 1.05, 0.75) end)
+		end
+
+		local function beginMove(input)
+			if not isPointerDownType(input.UserInputType) then return end
+			if not ctrl.Docked then bringToFront(ctrl) end
+			Dock.Active = {
+				ctrl = ctrl,
+				mode = "move",
+				startPos = input.Position,
+				startCardPos = ctrl.Card.Position,
+				startSize = ctrl.FloatSize,
+			}
+		end
+
+		gripBtn.InputBegan:Connect(beginMove)
+		floatBar.InputBegan:Connect(beginMove)
+		card.InputBegan:Connect(function(input)
+			if ctrl.Docked and isPointerDownType(input.UserInputType) then
+				beginMove(input)
+			end
+		end)
+		resizeGrip.InputBegan:Connect(function(input)
+			if not ctrl.Docked and isPointerDownType(input.UserInputType) then
+				bringToFront(ctrl)
+				Dock.Active = {
+					ctrl = ctrl,
+					mode = "resize",
+					startPos = input.Position,
+					startCardPos = ctrl.Card.Position,
+					startSize = Vector2.new(ctrl.Card.Size.X.Offset, ctrl.Card.Size.Y.Offset),
+				}
+			end
+		end)
+
+		Dock.Panels[spec.id] = ctrl
+		return ctrl
+	end
+
+	function Dock.DockAll()
+		for _, ctrl in pairs(Dock.Panels) do
+			if not ctrl.Docked then ctrl.Dock() end
+		end
+	end
+
+	function Dock.Destroy()
+		Dock.Active = nil
+		table.clear(Dock.Panels)
+		if hudGui then pcall(function() hudGui:Destroy() end) end
+	end
+
+	if UserInputService then
+		connectSafe(UserInputService.InputChanged, function(input)
+			local act = Dock.Active
+			if not act or not isPointerMoveType(input.UserInputType) then return end
+			local ctrl = act.ctrl
+			local delta = input.Position - act.startPos
+			if act.mode == "move" then
+				if ctrl.Docked then
+					if delta.Magnitude >= 12 then
+						ctrl.Detach(getMousePos())
+						act.startPos = input.Position
+						act.startCardPos = ctrl.Card.Position
+					end
+				else
+					local w, h = ctrl.Card.Size.X.Offset, ctrl.Card.Size.Y.Offset
+					local nx, ny = clampToViewport(act.startCardPos.X.Offset + delta.X, act.startCardPos.Y.Offset + delta.Y, w, h)
+					ctrl.Card.Position = UDim2.fromOffset(nx, ny)
+					syncShadow(ctrl)
+					setPlaceholderHL(ctrl, isOverSlot(ctrl, getMousePos()))
+				end
+			elseif act.mode == "resize" and not ctrl.Docked then
+				local vp = getViewport()
+				local maxW = math.max(ctrl.MinSize.X, vp.X - ctrl.Card.Position.X.Offset - 8)
+				local maxH = math.max(ctrl.MinSize.Y, vp.Y - ctrl.Card.Position.Y.Offset - 8)
+				local nw = math.clamp(act.startSize.X + delta.X, ctrl.MinSize.X, maxW)
+				local nh = math.clamp(act.startSize.Y + delta.Y, ctrl.MinSize.Y, maxH)
+				ctrl.Card.Size = UDim2.fromOffset(nw, nh)
+				ctrl.FloatSize = Vector2.new(nw, nh)
+				syncShadow(ctrl)
+			end
+		end)
+		connectSafe(UserInputService.InputEnded, function(input)
+			local act = Dock.Active
+			if not act or not isPointerDownType(input.UserInputType) then return end
+			local ctrl = act.ctrl
+			Dock.Active = nil
+			if act.mode == "move" and not ctrl.Docked then
+				if isOverSlot(ctrl, getMousePos()) then
+					ctrl.Dock()
+				else
+					setPlaceholderHL(ctrl, false)
+				end
+			end
+		end)
+	end
+
+	App.SpyDock = Dock
+end
+
+-- =========================================================================
+-- Remote Spy UI v3 (Clean Split Workspace + Dockable Resizable HUD Panels)
+-- =========================================================================
+do
+	local S, Ser, Dock = App.Spy, App.Ser, App.SpyDock
 	local panel = Instance.new("Frame")
 	panel.Name = "SpyWorkspace"
 	panel.BackgroundTransparency = 1
@@ -1399,6 +1794,7 @@ do
 		expandedTables = {},
 		filterBtns = {},
 		inspTabs = {},
+		dock = {},
 	}
 
 	local function getSelEntryAndCall()
@@ -1406,15 +1802,22 @@ do
 		return entry, entry and entry.Calls[S.SelectedCallIdx or 1] or nil
 	end
 
-	-- Toolbar
-	local topBar = App.MakeGlass(panel, "Toolbar", UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 34), 10, 0.94, 3)
-	sUI.toggleBtn, sUI.toggleIco = App.MakeIconBtn(topBar, "SpyState", "act_play", "ON", UDim2.fromOffset(6, 5), UDim2.fromOffset(58, 24), function()
+	-- Toolbar (Dockable & Resizable)
+	sUI.dock.Toolbar = Dock.Register({
+		id = "Toolbar", title = "Spy Toolbar", icon = "act_live",
+		parent = panel, pos = UDim2.fromOffset(0, 0), size = UDim2.new(1, 0, 0, 34),
+		radius = 10, transp = 0.94, compact = true,
+		gripPos = UDim2.fromOffset(5, 5), gripSize = UDim2.fromOffset(18, 24),
+		minSize = Vector2.new(400, 60), defFloatSize = Vector2.new(680, 62),
+	})
+	local topBar = sUI.dock.Toolbar.Body
+	sUI.toggleBtn, sUI.toggleIco = App.MakeIconBtn(topBar, "SpyState", "act_play", "ON", UDim2.fromOffset(26, 5), UDim2.fromOffset(56, 24), function()
 		if UI.Options.Spy_Enabled then UI.Options.Spy_Enabled:Set(not S.Enabled)
 		else S.Enabled = not S.Enabled; if S.Enabled then S.InstallHooks() else S.Unhook() end; sUI.refreshStatus() end
 	end, { IdleT = 0.86, IconSize = 12 })
 	App.SetPillActive(sUI.toggleBtn, true)
 
-	local fx = 70
+	local fx = 86
 	for _, fSpec in ipairs({
 		{ id = "All", lbl = "All", w = 34 },
 		{ id = "RemoteEvent", lbl = "RE", w = 34 },
@@ -1445,9 +1848,16 @@ do
 		UI:Notify({ Title = "Remote Spy", Content = "Cleared captured logs", Duration = 2 })
 	end, { IconSize = 14, IconColor = Color3.fromRGB(248, 113, 113) })
 
-	-- Left Pane (Mini Status Strip + Remote List)
-	local leftPane = App.MakeGlass(panel, "RemotesPane", UDim2.fromOffset(0, 40), UDim2.new(0.36, -4, 1, -40), 12, 0.945, 2)
-	sUI.statsLbl = App.MakeLabel(leftPane, "Remotes (0)  •  Calls (0)", 10, Enum.Font.RobotoMono, true, UDim2.fromOffset(10, 4), UDim2.new(1, -86, 0, 18), Enum.TextXAlignment.Left, 4)
+	-- Left Pane (Remotes — Dockable & Resizable)
+	sUI.dock.Remotes = Dock.Register({
+		id = "Remotes", title = "Remotes", icon = "spy_tab",
+		parent = panel, pos = UDim2.fromOffset(0, 40), size = UDim2.new(0.36, -4, 1, -40),
+		radius = 12, transp = 0.945,
+		gripPos = UDim2.fromOffset(6, 4), gripSize = UDim2.fromOffset(16, 16),
+		minSize = Vector2.new(220, 160), defFloatSize = Vector2.new(330, 380),
+	})
+	local leftPane = sUI.dock.Remotes.Body
+	sUI.statsLbl = App.MakeLabel(leftPane, "Remotes (0)  •  Calls (0)", 10, Enum.Font.RobotoMono, true, UDim2.fromOffset(26, 4), UDim2.new(1, -104, 0, 18), Enum.TextXAlignment.Left, 4)
 	sUI.resetRulesBtn = App.MakePill(leftPane, "ResetRulesBtn", "Reset Rules", UDim2.new(1, -78, 0, 3), UDim2.fromOffset(72, 18), function()
 		S.ClearRules()
 		sUI.renderAll()
@@ -1457,7 +1867,7 @@ do
 	sUI.resetRulesBtn.Visible = false
 	sUI.remoteScroll = App.MakeScroll(leftPane, UDim2.fromOffset(4, 24), UDim2.new(1, -8, 1, -28), 4, 4, 3)
 
-	-- Right Pane (Header + Call History + 5-Tab Inspector)
+	-- Right Pane (Controls + Call History + 5-Tab Inspector)
 	local rightPane = Instance.new("Frame")
 	rightPane.Name = "InspectorPane"
 	rightPane.BackgroundTransparency = 1
@@ -1466,7 +1876,14 @@ do
 	rightPane.ZIndex = 2
 	rightPane.Parent = panel
 
-	local hdrCard = App.MakeGlass(rightPane, "HeaderCard", UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 72), 12, 0.945, 3)
+	sUI.dock.Controls = Dock.Register({
+		id = "Controls", title = "Controls", icon = "act_code",
+		parent = rightPane, pos = UDim2.fromOffset(0, 0), size = UDim2.new(1, 0, 0, 72),
+		radius = 12, transp = 0.945,
+		gripPos = UDim2.new(1, -24, 0, 7), gripSize = UDim2.fromOffset(18, 18),
+		minSize = Vector2.new(340, 102), defFloatSize = Vector2.new(540, 104),
+	})
+	local hdrCard = sUI.dock.Controls.Body
 	sUI.selBadge = Instance.new("Frame")
 	sUI.selBadge.BackgroundColor3 = Color3.fromRGB(251, 191, 36)
 	sUI.selBadge.BackgroundTransparency = 0.80
@@ -1478,13 +1895,13 @@ do
 	App.Corner(sUI.selBadge, 8)
 	sUI.selIco = App.MakeIconImg(sUI.selBadge, "cls_re", UDim2.fromOffset(4, 4), 20, Color3.fromRGB(251, 191, 36), 5, false, 0)
 
-	sUI.selTitle = App.MakeLabel(hdrCard, "No remote selected", 13, Enum.Font.GothamBold, false, UDim2.fromOffset(44, 6), UDim2.new(1, -54, 0, 17), Enum.TextXAlignment.Left, 4)
+	sUI.selTitle = App.MakeLabel(hdrCard, "No remote selected", 13, Enum.Font.GothamBold, false, UDim2.fromOffset(44, 6), UDim2.new(1, -74, 0, 17), Enum.TextXAlignment.Left, 4)
 	sUI.selPathBtn = Instance.new("TextButton")
 	sUI.selPathBtn.Name = "SelPathBtn"
 	sUI.selPathBtn.AutoButtonColor = false
 	sUI.selPathBtn.BackgroundTransparency = 1
 	sUI.selPathBtn.Position = UDim2.fromOffset(44, 22)
-	sUI.selPathBtn.Size = UDim2.new(1, -54, 0, 15)
+	sUI.selPathBtn.Size = UDim2.new(1, -74, 0, 15)
 	sUI.selPathBtn.Font = Enum.Font.RobotoMono
 	sUI.selPathBtn.TextSize = 9.5
 	sUI.selPathBtn.TextXAlignment = Enum.TextXAlignment.Left
@@ -1552,12 +1969,26 @@ do
 		ax += a.w + 5
 	end
 
-	-- Call History Strip
-	local callCard = App.MakeGlass(rightPane, "CallStrip", UDim2.fromOffset(0, 78), UDim2.new(1, 0, 0, 82), 12, 0.945, 3)
-	sUI.callScroll = App.MakeScroll(callCard, UDim2.fromOffset(4, 4), UDim2.new(1, -8, 1, -8), 3, 3, 4)
+	-- Call History Strip (Dockable & Resizable)
+	sUI.dock.Calls = Dock.Register({
+		id = "Calls", title = "Call History", icon = "act_refresh",
+		parent = rightPane, pos = UDim2.fromOffset(0, 78), size = UDim2.new(1, 0, 0, 82),
+		radius = 12, transp = 0.945,
+		gripPos = UDim2.new(1, -22, 0, 5), gripSize = UDim2.fromOffset(16, 16),
+		minSize = Vector2.new(240, 100), defFloatSize = Vector2.new(470, 190),
+	})
+	local callCard = sUI.dock.Calls.Body
+	sUI.callScroll = App.MakeScroll(callCard, UDim2.fromOffset(4, 4), UDim2.new(1, -28, 1, -8), 3, 3, 4)
 
-	-- Inspector Card (5 Sub-Tabs: Script | Args | Hook | Caller | Info)
-	local codeCard = App.MakeGlass(rightPane, "CodeCard", UDim2.fromOffset(0, 166), UDim2.new(1, 0, 1, -166), 12, 0.945, 3)
+	-- Inspector Card (Dockable & Resizable — 5 Sub-Tabs: Script | Args | Hook | Caller | Info)
+	sUI.dock.Inspector = Dock.Register({
+		id = "Inspector", title = "Inspector", icon = "act_copy",
+		parent = rightPane, pos = UDim2.fromOffset(0, 166), size = UDim2.new(1, 0, 1, -166),
+		radius = 12, transp = 0.945,
+		gripPos = UDim2.new(1, -132, 0, 7), gripSize = UDim2.fromOffset(20, 20),
+		minSize = Vector2.new(320, 160), defFloatSize = Vector2.new(540, 320),
+	})
+	local codeCard = sUI.dock.Inspector.Body
 	for idx, nm in ipairs({ "Script", "Args", "Hook", "Caller", "Info" }) do
 		local b = App.MakePill(codeCard, "Tab_" .. nm, nm, UDim2.fromOffset(8 + (idx - 1) * 58, 6), UDim2.fromOffset(54, 22), function()
 			sUI.tab = nm
@@ -3438,6 +3869,10 @@ do
 	end })
 
 	local SessionSec = Tabs.Settings:AddSection({ Name = "Session", Side = "Right" })
+	SessionSec:AddButton({ Name = "Dock all Spy panels", Description = "Return all detached Spy HUDs to base UI", Callback = function()
+		if App.SpyDock and App.SpyDock.DockAll then App.SpyDock.DockAll() end
+		UI:Notify({ Title = "Spy HUD", Content = "All panels docked back", Duration = 2 })
+	end })
 	SessionSec:AddButton({ Name = "Unload & unhook all", Description = "Restores hooks and destroys UI", Callback = function()
 		UI:Unload()
 	end })
@@ -3446,6 +3881,7 @@ do
 	UI.OnUnload = function()
 		S.Unhook()
 		E.ClearHighlight()
+		if App.SpyDock and App.SpyDock.Destroy then App.SpyDock.Destroy() end
 		if S.InternalGuard then pcall(function() S.InternalGuard:Destroy() end) end
 		for _, c in ipairs(App.Conns) do pcall(function() c:Disconnect() end) end
 		table.clear(App.Conns)
