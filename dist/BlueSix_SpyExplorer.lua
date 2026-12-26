@@ -3,7 +3,7 @@
 	Completely separate from BlueSix-Library — loads BlueSix.lua externally via loadstring.
 
 	Core upgrades:
-	- Self-contained 37 monochrome 2D icons (tabs, actions, Roblox classes) registered via UI:AddIcon
+	- Self-contained 40 monochrome 2D icons (tabs, actions, Roblox classes, tree disclosure) registered via UI:AddIcon
 	- Collision-free UID Remote Spy + re-entrancy guard (zero double logs across dual hooks)
 	- Per-argument Ignore & Block (Hydroxide), caller stack traceback, hook snippet generator
 	- DataToCode v2 serializer (nil-hole safe unpack, PhysicalProperties, Axes, Faces, DateTime, buffer)
@@ -49,10 +49,13 @@ local SPY_ICONS, SPY_ICON_VER = {
 	["cls_tool"] = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAADZUlEQVR4nO2a/XXaMBTFLzn9P2xQOkHZIHSCOBuQCcgGIRMkmSBkAmAC3A1ggroTpJ2AvhvJxVUlf8uOsX/n6AgkW8f3Se/pw75Az7lAzxkMgJ4zGAA9ZzAAes5gAPScwQDoOb03wCe0xPF4vJIskDSTNNXFYSJ/HY1GETwzQoOI6LFkj1DCxzlu2Ut6EENs4InGDCDiZ5KtkU+4yY0vIzQSA0T8vWQ7lBNP5vCE9xgg4peS3aMav+AJry6gh/3OUf0bysevkM5PSTNfAdGbC+iAt3ZUf4cyTJb4Z0lTn7OBTxd4gt3nXyVFSHcL9vpchIfwjM8geG0p24qoOdTc7+IBqtdDs4KjStLjUfEmaY6KeBkB2vfN3n/vVf3bFtQOUL2+h71Ntke3iRdN/P8i5XvXPXnwNQICS9lGHjQWbnvgqID4JHNUwJcBbA+6SvwOLfVfLWVZ4sk1KtDYZsjoXVtPT7TYv+QQH9+XVp9KK5shuoI8NGPCZ6NqR5+GMhATZ5I84gLYjZpJYwYQYRNjPucDmwaYIp/g2mjyPMAMjGUj9wE14ssAtp3bwvi/gloOF+FW0hI14ssAkaXsn2Cl3YGjYot8hriVe1awT7GlN0u1b4a0SNfW95trecsYgVMMmOn8Eso4d1o8r3uztP2l7H6hVgNkiGfUnyYWQ3naGyevl/+cFUxXOsg17U+DGeLZi0ER8cQQz6G/sFy2QgVqMUAO8bMq63Ut/sXR9gYVqBwEy4qX+xaS1jofO9rm7o/CXWeJd1XPCirFgDLiU5a3K6jZI8QpCM7gPkfk1jpARUoboGbxRTno9ktPfzGlXKBl8VvUJJ4UNkCL4tk2F0NBXeJJoVnAk3jedwk3HO4rqAOVCDWT2wCexL8vb/UR2tRom73sRXSSXEHQp3i0TOYIOGfxJNUA5y6epLqAiPkh2cRSdRbiiXME6JcOE0vV2YgnzhHg6P2zEk/SDHC0FP/3oUKXxROrAVyvtUXIyLiu0+KJaykc2Qr1xw7x786LJ2kuQD+3va56gtqyLtFx8STNAHPYT2Gy6Ix4krUOYMAr8vKxU+JJlgHo5yEcb24NOieepJ4HcN+tj5yfUy7jcfdNF8WT3EdiemoMcDqnY5DcdFV4TKOfyn5Ehs/l0XMGA6DnDAZAz/kDc46y8rxfN1wAAAAASUVORK5CYII=",
 	["cls_ur"] = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAC+UlEQVR4nO1aQXbTMBD96WNPOAHuCVpOgNmxIzdojpAlu5gdO9ITwBHojl3bEwAnwD0B4QRh1ExfXWVky7ZGTp/039Ozn2YUW39GoxkrJ0gcJ0gcmQAkjkwAEkcmAIkjE4DEMSkBu92uoHaOCTEZATTxr3T5Q+0n30+CSQigCVd0WTa6ltS3wgSYITJoonPsLT+3RFtqp7PZbIuImMIDNjicPLhvg8iI6gFk/ZIu1x1qb8gLfiESYnvA2kPnCyIiGgFk/SVdSg/VknWjIMoSaAl8d3x9bfXX2C8F9YAYywPMFjd39EvbX+HoDw51DzDZHvbWt3FLFi5Z54YubwUdsy3WUEQMD3BleSvHfRPqAVGVAN72SkF02dzq+P5S0Fvwb6hBdQnQyxvXL6zuf6bPDnAcKGtqLy39mnRPoQQ1D+B8vxBElZk8yY11r7ktmJBK0C806wQVD2jZ9n7TRM8dGeE7kt2QzCyHM0umVidoeYAr33+wZCnISkunCbU6ITgBbN0LQXRlLNwxHKxzJYguND6eaHiAlO+bwNdnHa94jI3g22JQAlry/U2fhIZ1JZcPXicEI4ADn2Qhk+8PWb8bPNYKTaz5WUEQ0gOc+f6Q6M1j1OuEIARwvi+tfZPvf8dA8NhbQbTmZ45GKA/wyfeHQrVOGE2Ab74/FNp1QggPkKxvtrAK4VBB3hZHnyeMIqAr328ZuvXsu4dmnTC4FujK9z3G1nis/MQKURgXvE4Y4wFd+b4T/LJmIj+4nXlOIHidMMgDWr7vm3x/4THe9h5vK9JYszV+EESDzhOGesDYfL/EU++Zw++TORC4TuhNQKB8v/bsO0DoOqHXEug42FyiJZIL+EjtPd+bOPDZf+j987/h8D1q9DxP6EtABb/jrSnxiQiofJW9CWDr/8XzwCtfL+gTAwo8HxS+in2XQI3Dc7xjwx1Zv/BVfoF+KOFOgI4Brm8ITkT/i8yxIf9PEIkjE4DEkQlA4sgEIHFkApA4MgFIHJkAJI7kCfgPCC4gDYa6mQcAAAAASUVORK5CYII=",
 	["cls_workspace"] = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAFFklEQVR4nO1bsXLcRgzFaVKkSzLjIp3ZJV3OXyCqTWP5C0x9QeIqpU9fYP9BqC8I3aQV9QXRdUkVXpciM5G/4ALoQJmmHpaLJU+Wh/dmdk7CYncBcIFd7oJHNHMc0cxxMADNHAcD0MzxBX1CbLfbH+V3sVj8Tp8IC3oAsKLP+eeUS8bley7fGqz/cPmTS8OlYsO8oz1jbwZgpV/STulTGoeKdsa4oD1gcgOo4ivaPe0p0Ui/UxtiMgOw4jn//ErTK97HNZdXbIiaJsAkBmDlRfGCHhYlG+GMRmLUMsiKf83lkvzKv6fdU7yF/K00DwoZW2SgEUieATzwknZTfhlgu+GCBDzpT2F1oUvA+y+XJ2RDXOKM+7umBCTNAFVehLWU39DuqSLlz5H/Ku0c8D/RvjaEcSuLyuSG2wA65eTJW1NPFMz4Nwd1G65bGe1I65CiufZ5bjS9lSnFHdwuoD6fgyrx4YIFrVSQ/wCPTNWSwv0XtDNwH99w2xutf8vlK8BTM88JOeCaARrtc1AlystTqvT/AvEMKS9QHhQQi059bvDkKmM0og2gQaoAVa3y3SD0EvBVFA/Ee9enjpWTYSiVNQrRLsCd/k14k/Oi8+QpMP2fxUZqDWh/gKpbN+jwFYTd5Zr5nlEEomaADpSBqldd5RU54Nt4linlhcGwx1cSDoxLlXkQsS7wGtBEqbeAngNaTX7UMX0HVg4k8z0MGiDw9AujyTGg1eTHdWTflixZzCyImQHodfYq8DKCNiQpu7Q6su92E3UFqgZfxQeDIFtxC8gvgO+bAVD3+24YY38UCDu8ouxv3rGPBgRAFnyPlFegJ2RtYWOwiRyDVKZ7y6Khwx2GXAA1rgP8GaA1lI6G4sZoUQPaKANkgFY5+ZPe0gJtswB/5eQfPBV+CmgN+XBD6fC2bQDtaajBkAEyQDtmv7KWo2ODP2pNnqC/LwEtowCCEdKIwp8dQiuBGQNSDxgeI0K6hFzAfbjwOWL2LpByN3geqJOglfdoNeFtagy8/UkQ/IUcGDKA7MT6y0htvQfwhFnRfYGvQueAIXj704OQvgGCO9GhjVADaBn5MCaWZORDBmhNqEGKAU6d/GNWkyxyjBanTv5BA6Ct5XGAvwG04E5sAN6dKJIteBZ5eB2mYaAkhZ8QIxJMhXO7gdXGGsOQaTDBIsYANaDlgaPnNaClxIE8su82+iP+4PQXDBpADz7RUmJdQNSAlpMfy8i+yZBlE3MRE3sqvAK0TNfpPmpACwVOC1GHqypDBnhXFAHPxYgcTvwAqs66ln4kFyNr5otyO8/d4M8G/U03YKmAa0f72LHWPeVlzDeO9hDRBtDtL0pQkid+2YvaJeB7TvFAvGX7Ryc/Ae0yLxaO/CHX7TB3XBB+EWmNUOj/JeLZRlxUKA9SrOzUW8pfqYzRSMkQkQ0HmuJtksJrnapoDQ4ejWn8QDzvNDdA6qzkjDUl5CS6DaDKFWQnNa30JrkGddbK0UJ8NwP0WvtcGe3a5Az3AezYJKmS8MrQwkpwOpkwSUqefLF4yCQpQSdJIXTYYQkuaTR3W1f9u3L2QTp2nqq8IHkGdMEKlISzQvaJC2/AQ5jkewEVRJKT1rR/yBgnUygvmOyDCfFp3X2d0bgLUQvSp+w6l4uJ8oQFk7gAgq7Xsix5NkAIspxWMS82KdibAbrQw4r2g4nvKPzBxF/04YOJwdfZsXgQA1iYzSczjxmHz+Zo5jgYgGaO2Rvgf24S+0RalTw5AAAAAElFTkSuQmCC",
+	["exp_down"] = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAABiElEQVR4nO3ZgU3DMBCF4ZeKAboJrMAG3YCwCSOwAc0GbMAKZZNuEO6BkYpE7NT2XSrdfZJlkVaK75dIK3UH53ZwLgLAuQgA5yIAnIsAcC4CwLkIAOciAJyLAHAuAsC5CADn7tBgnue9bE+yuH8Ow/AOA3Lfg2z3ss6yJrnvGZUGVErDf8h6uLh8lMM8Q5Hc90228eLSSdZjbYSWf4ERf4f/vpYOqOKf4ZHOMKJSS4D9wnWVCAvDl85S1BLglHmta4TC8KWzZFUHSA+8KfOWLhFWDD+1PHyrH4K/5IBH/HwSLKl+MK4cPvd6UXMA0ohgMTx1CUA9I1gNT90CUI8IlsNT1wDUEsF6eOoegGoibDE8qQSgayJsNTypBaA1EdI+Zt6jNjypBqAVEXJUhyf1AFQZQX14MglAV0YwGZ7MAtDKCGbDk2kAKkQwHZ7MA9BCBPPhaZMAJBFeZDukP/md4BUb2CzArYjfBeBcBIBzEQDORQA4FwHgXASAcxEAzkUAOBcB4FwEgHNf0K6q2pFG16sAAAAASUVORK5CYII=",
+	["exp_leaf"] = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAABA0lEQVR4nO3W0QmCUBiG4ddogEZolNqgDbINaqJ0gmiCGsUR2sD+QC+6MATxL/q+Bw5C/je+5PEsELdAnAMgzgEQ5wCIcwDEOQDiHABxDoA4B0CcAyDOARDnAIhzAMQt+YK2bTdx2cdadz81seqiKO4kK0gUD76KyznWbmCkinWKEA+SZAe4MPzwvSoCHEiSFqD7299Gjm+zXofMTbCcaXaSzE1wPdPsJD4HkKeZaXaSzADVTLOTpAXodvXriNHUA1H2HlDGqj/cf907kij1INTrzgQl70fh6u+Pwr/In0HEOQDiHABxDoA4B0CcAyDOARDnAIhzAMQ5AOIcAHEOgDj5AE+KcSVq1kW4PAAAAABJRU5ErkJggg==",
+	["exp_right"] = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAABg0lEQVR4nO2a0W3CMBRFb1AHYJMySjdoukE3apig3aAdgW7SDVJfMBJ8xCDE87vovSNZlmz/3CPbSRyvEJwVgpMCEJwUgOCkAAQnBSA4KQDBSQEIzhMMmed5XarXUlj/DsPwBTEGGFHDf5eyOWmeioQ3CGG5BEach9+3FTEfEMJSwHqhXUqCpYBdo09GgpmAuuFtG0MkJJhtgkdKyAmHJ8ESrhujuQCiLKGLAKIqoZsAoiihqwCiJqG7AKIkwUUAUZHgJoAoSHAVQLwluAsgnhIkDkRKuBGXX5vfYYDMidAVEloz5GZMT4RuYG70mSxXGQH1y3BsDJlggMomeCn8ti6Ru+M+AzzDE1cB3uGJmwCF8MRFgEp40l2AUnjSVYBaeNJNgGJ40kWAanhiLkA5PLH+Oywdnlj+HX4p1WdjiHt4YjkDNo0+ifDEUsDfQrtMeGJ9QeKnlOeTZqnwxPRzuEoYcbgrsAt1ReZRyGtyCE4KQHBSAIKTAhCcFIDgpAAEJ7yAf36ypDtDi+LXAAAAAElFTkSuQmCC",
 	["exp_tab"] = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAADeklEQVR4nO2aT27TQBTGv1QsWCC17NjFSGwR6QnqGxROUHMAVHqCJuIA4QYNJ2hugHOCNmKLhLNjmUos2IX3kpGQnDf+NzP2k+yfNHL0bGVmPnvevPfsE/ScE/ScQQD0nN4L8KzKRbvdLqLDmFqMZqTUNqPRKIMyRmUX0ORv6TCFH6YkwgyKKBSAJv9Ahwn88kginEMJVh9Ak5/C/+SZiflvFYhPgFnzvxCW1xp8gs0JRoLtidqSWoZ6RNTeUzsV7Bk6xiZALNiWdMcSNICeqAUdroQ+UnRMpW3QkKE5GZQyRILoOYMA6Dl1nKALZ1CKTYBMsF2Z0HgrnHtljr+Fczz5y4p9tI4tEuQQ+AFhOae44hEdI/oAM7AVwrHSMHnGmg2afIAHeQq/cEg90VIbKEuHeSksqL2DH9bUkip3n/q+QDOe6jxdpQURM5jPOKTGUe7UWLBl1DaCjesAX1HczzUdEvhJwzlxm5WJUUkAGyavv82ZudMpakD/wzvFPZqX3Iq4KRJeSyA0R5jJ7/+bBI5tJzsXgAbHtYIEYbm3nWgrEiwittjZYW5RH/Yf+Z3rjJ8CWgpp/mINAkgO7yMNdoGG0GTZAV4K/aT5a0MIcGFK6VUZC7YMbrDnzwsg5iOuAjwXbDHCOTTvuAoQomzOvEBLDAURuBEqofmDlnBdAn8FW4p6mSSXyyN0RIhdYFUnFDZRWpQzi1tWDaRESowpNMQBvIzyA56bxChDfVi8M0s/R2gQIKV2Ldgj+FsaGykKZDrfBWhgHLV9Q1gS2wkt2yDXG0KV4G5sd59RIQANcEstpp9fIFeWm/ADh8JrYRFGTSBknN4n/C+xu/KW2p0p61lRIYApufGd8v0ChSf/3RR4RTQURCIcl9V8wqLe2U5qeAIShH91FtuWgtaKEG+LCzSDxeTllK8zsABHwVAIAcY1a/rSi5dF0dZVhgmv88FVJF0bQoAE4YucZVSuJQ71AOjkDVrCVYAUYfiJlnDyAeyoyOF8wCGWbwq/eA29DVpxdoImm1uiISRgiuN6gKsgUdULNcQBGeSCCNuavBmKIH+Sk0oXO70d9oHJA+YIz0vOOvNGDQURjtrWCMtMmvy+fyjAxOkp/H+Ow6xp8taUWEtBhGN0HqTvqtCsaPL7vqEM8zRIn+PUIaWWVfkQS50AbTPkAug5gwDoOf8AnfDqpGdxVXUAAAAASUVORK5CYII=",
 	["scan_tab"] = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAEOElEQVR4nO1b0VHbQBB9ZvIPHURUEKiASwWhg5gKgAIymAqACiwqwKQB5EkDpgKgA2ggZNdaZxyzJ99p75yx5TezI7iTTrfvdvdWK3kHHccOOo4tAeg4tgSg49gSgI6j8wR8wgrw/v5+QIddkkJkhkqOL71e7xn/AT1kACm8R4cjkmORvYDLJqgJuSUyJlgRkhNAyp/SYYAwpX2oSC6JiAqZkYwAUpxX+gr/mrgVFclJTvdIQgApz4qfIQ9eUZMwQgaYCBBfvyNxAac/olZmIkcOjHx9QfI54PozIuEGidGaAFH+AbUiPoxJSpIRTf61YSwew6G2oiYybmicpJZmIYCVd55uVnzQJojRuH06XKPeNjWwO5RIhFYE0CR5gqeebo7eAxgg1lWRfPGccphqq4wmQKL9ndL1htpPSyQC3aukw3eli91pv8mtQtEmFb7ytCdVnkHj9elwq3SxhSSJBVEWQCvCN9UIaDT7ucxwFuwYE7rmHMvv2eQO+9YcIZgAmcgTPmZ4Y5qEa7iOXWYIPTMMiuo0RiH3XsStWElrxLiAg67EQDuZCSPhWHEHf1rctIX+hayy5grfYEQMAcdK27hhqxt6rplHTBDTLGVPLKw1YgjQ2C61E2VSyybGmWFwIJOIf690ORgQRIBkapoZj5Rz+byhPtJUgRPU+/hBiwCmPQ8cwYDQgoim/NizDzvP+SkyuEppC4ojPoS6QIFwaBO6T5Ej5HgsthDgS0Wd0jZCRsg22QqWomhMBE9Z4tLuW6AlLAT4fG9R2cfENb4P8cVSOgsNghXJBZZMRCZzRibJfzJBvFpJcvZcsJTFvYWL1EWLGYhYpzS/wYBQF3hW2grJD1YJp7SZ3CuIANl+HhE2oZzQslHTDhMTBCul7RQrgpi/ZnEVDIghoFTaCqnhrQIXStuLdYcJJkBuNFa6riT/zwZ5uHJKVwkjYitCDnUpfBFc3TlEBkig5XsuksyrX8CIqERIEg7NCg5ookMkxtyLl+BCTCzaVIUL1FuPVrcvSc5TVGtl5Vn5QuluLMPFIDoVli2x7+nm9gfLwwlDfJ7NvlC6f5P8QCK0ehaQF5W+ii6v3BO/MI0Njhxj5I1TUx2R5/wzVRJmfTl6jeW5wEhkrD3P0xhc0XGoS2gxSrGbfbVug+bX45IHxAZAnnyMdbDZ73jGMZFg/khKKj28BcY8lMQoz7uO84w/fUNtcYckX4nJChQkl0iHF9R1REfyC5lIyPGNUIF6j2af3o0fYap4qb1qEyUrz7it3CHLV2IzzKWwLL5X3byqPGkOlNUyBVKTkJUADWIhLJO2CVNKElZOQCqkImFtCWCkIGGtCWBYSVh7AhgWEjaCAEYACfta0N2Yz+VlhR38yVJfu26jfi+whAT9GmwgFHdgQgrNBTaSAIbUIvryb+lLujaWgFBsfzSFjmNLADqOPxEmi2p2iWcAAAAAAElFTkSuQmCC",
 	["spy_tab"] = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAE30lEQVR4nO1a4XHbOgyGc/3/skHVCV46gZkJ2k4QeYLaE8QbuBvEniDuBJUnaDNB5Q2cCVKghhuJ+UiCsX3qVfrudExAEgQgEgAhX1DPcUE9x2AA6jkGA1DPMRiAeo7BANRzvKFMPD09jbm55GczGo129BeAZRJ5RK4dy7TJmTvKGcwLfePG6b81P++7NgLLVHAjchVKWrNMn6zzzUeAF7qjZ+VJF5xT95jSs/KCjyqrCSYDMMOSmxJ0XVL3QDKUKnMSSQMwI8dNyKJL6h7LAP1OZY8iagBmcMXNfaB7xmetoo6hMswC3feqQ3h+rNNzek2seOGS/iKwrEtubkBXxbJeh+aNIgwd7b2rjwdmGLVqF9BQWPHzP+i+Du3W2BFYANqW8I44CHEru4afew1PJ4HwUp7C+xaN0XDs+HkE3YsQ71FgwZKw45vwQsvAHBlfNkg1j31HJwDz/kntULdk3pPA2JIyZB8ZFxRsmUGRuagkSj/oCKgT+w66Yi+j5uatR4Yv5AJM/kgvlReUhBdzFA6TNR2POkCPhbkpoBWqWwvIBzhA20RCXkj52SnSZOUxy1mb56y5QXcC5xOQAT4A2hLQDlu/AF0SJr/QiaC8VqCriGR8a0B7oVvLB0TO2zsWovbGStgRX+GnomcJk5Ewt1P5dt74QuXz0dLF3wEOTHjwlVfIeUJ5ODp/R0MVRLwvVRZ/fM3NAxjfGnsR61RUhOEAbWNJj+Vt8nOjecOt/p28WClv09lWVIDW0tFSEFkH6MhXJM+9nllJTHyFd9w3C4U2b42xQRaByP6ZIvB3wFsyQMMPemNVYl5Je8+N5grtznCNrdDc1KWngZaOvgEKMMGayERLZLrFF5TGInYcdA10DNAcJHvR/CdZDwgoVVA+Qk7TB3RqBhQ+wZKH/DFAxhaCi1Fi+1Oe0VJjk282hqauw3eBwx+Zlxa0tRzFUZMdqbFXr5jzB01dLTVBq3NJQULSo2HcI4VDbwy1T7DkFr4BtmCM1TeMDd57SmlMDdFkDLrQHCR7S0ffADUZoBkZepsuMW/JzSQwV2gTQyKEIsRjxhGum/9YMkFZsAJ02aZ+EfIzJbavKMhvca18i4ZQa+P1+SYgC0IynL4BjPztNQ7MrYAwTrLE1H1AFV1SJjQDdYRlQUCyt4x17HVYaP95Y3/w2Pd0Yuh6UqX2z7UcneIk12E9R8gROp8QcWpXOd/mMiBpNHJqIaeJtv/Wf5EoDKLzhM7dwakhg5VsBIvHN4F5zQnXJLcRp4luiC90QwaoAM2hgqKiDNAXljicgvK4pYy1VVYHutIG0IIieqvwJqcOD9bo6XWXJiuPScTZwo86aHwoE5wDWrAAqdtwBRZ8Tcbo80Z+aRX5JlASNtocjY99G5SF/QJkTZFfhehZdbTPyqaBWmI21KN/of1VWT52zgPjsgu1r/k4epYwdywiYVJwnf1xNFKAPFeYOxahMLmJJWap26CEMpS3nzTMHYtImBTZo3ImfyUWOQqCa0sZ/Jw4Vj5LTbCicJgrqXuUAfrE8nJMJbFAmBPU1D1QRFoZrtW/kTwCTeg19pBiSmy+Ml5hzwYNkRU91/u/skzJa/ABWQbQBR09x+NOlT9AQ6Cj/U9lq4yp+Qb41zCUxannGAxAPcdgAOo5BgNQz9F7A/wCk+8OUcl45E8AAAAASUVORK5CYII="
-}, "324517f9d0"
+}, "769902c81c"
 
 if game and type(game.IsLoaded) == "function" and not game:IsLoaded() then
 	pcall(function() game.Loaded:Wait() end)
@@ -90,6 +93,7 @@ local App = {
 		texts     = setmetatable({}, { __mode = "v" }),
 		subTexts  = setmetatable({}, { __mode = "v" }),
 		iconImgs  = setmetatable({}, { __mode = "v" }),
+		subIcons  = setmetatable({}, { __mode = "v" }),
 		accents   = setmetatable({}, { __mode = "v" }),
 		bgs       = setmetatable({}, { __mode = "v" }),
 	},
@@ -156,8 +160,20 @@ do
 		isFile        = pickFn({ "isfile" }),
 		isFolder      = pickFn({ "isfolder" }),
 		makeFolder    = pickFn({ "makefolder" }),
+		compareInstances = pickFn({ "compareinstances" }),
 		request       = pickFn({ "request", "http_request" }, "syn", "request") or pickFn({}, "http", "request"),
 	}
+
+	function App.SameInst(a, b)
+		if a == b then return true end
+		if a == nil or b == nil then return false end
+		if typeof(a) ~= "Instance" or typeof(b) ~= "Instance" then return false end
+		if App.Cap.compareInstances then
+			local ok, eq = pcall(App.Cap.compareInstances, a, b)
+			if ok and eq then return true end
+		end
+		return false
+	end
 
 	function App.EnsureDir(dir)
 		if App.Cap.isFolder and App.Cap.makeFolder then
@@ -470,6 +486,9 @@ do
 			end
 			for _, im in pairs(App.ThemeRefs.iconImgs) do
 				if im and im.Parent then im.ImageColor3 = UI.Theme.Text end
+			end
+			for _, im in pairs(App.ThemeRefs.subIcons) do
+				if im and im.Parent then im.ImageColor3 = UI.Theme.SubText end
 			end
 			for _, l in pairs(App.ThemeRefs.accents) do
 				if l and l.Parent then l.BackgroundColor3 = UI.Theme.Accent end
@@ -1705,15 +1724,29 @@ do
 		return n
 	end
 
+	local function findNode(obj)
+		if not obj then return nil end
+		local direct = E.Nodes[obj]
+		if direct then return direct end
+		for inst, nd in pairs(E.Nodes) do
+			if App.SameInst(inst, obj) then return nd end
+		end
+		return nil
+	end
+
 	local function loadKids(node)
 		table.clear(node.Children)
+		local seenK = {}
 		if node.IsNilRoot then
 			if App.Cap.getNil then
 				local okN, list = pcall(App.Cap.getNil)
 				if okN and type(list) == "table" then
 					for idx, obj in ipairs(list) do
 						if idx > 300 then break end
-						if typeof(obj) == "Instance" then table.insert(node.Children, makeNode(obj, node.Depth + 1)) end
+						if typeof(obj) == "Instance" and not seenK[obj] then
+							seenK[obj] = true
+							table.insert(node.Children, makeNode(obj, node.Depth + 1))
+						end
 					end
 				end
 			end
@@ -1722,7 +1755,10 @@ do
 			return
 		end
 		for _, ch in ipairs(safeChildren(node.Obj)) do
-			table.insert(node.Children, makeNode(ch, node.Depth + 1))
+			if not seenK[ch] then
+				seenK[ch] = true
+				table.insert(node.Children, makeNode(ch, node.Depth + 1))
+			end
 		end
 		table.sort(node.Children, function(a, b) return a.Name:lower() < b.Name:lower() end)
 		node.ChildCount = #node.Children
@@ -1779,13 +1815,37 @@ do
 	function E.InitRoots()
 		table.clear(E.RootNodes)
 		E.Nodes = {}
-		local seen = {}
-		for _, sName in ipairs(SERVICES) do
-			local svc = Service(sName)
-			if svc and not seen[svc] then seen[svc] = true; table.insert(E.RootNodes, makeNode(svc, 0)) end
+		local gameKids = safeChildren(game)
+		local byClass = {}
+		for _, ch in ipairs(gameKids) do
+			local cls = tostring(safeProp(ch, "ClassName", ""))
+			if cls ~= "" and not byClass[cls] then byClass[cls] = ch end
 		end
-		for _, ch in ipairs(safeChildren(game)) do
-			if not seen[ch] then seen[ch] = true; table.insert(E.RootNodes, makeNode(ch, 0)) end
+		local seenInst, seenList, seenRootClass = {}, {}, {}
+		local function addRoot(obj, isSingletonSvc)
+			if not obj or seenInst[obj] then return end
+			for _, prev in ipairs(seenList) do
+				if App.SameInst(obj, prev) then return end
+			end
+			local cls = tostring(safeProp(obj, "ClassName", ""))
+			if cls ~= "" and seenRootClass[cls] then return end
+			seenInst[obj] = true
+			seenList[#seenList + 1] = obj
+			if cls ~= "" and (isSingletonSvc or (cls ~= "Folder" and cls ~= "Model" and cls ~= "Configuration")) then
+				seenRootClass[cls] = true
+			end
+			table.insert(E.RootNodes, makeNode(obj, 0))
+		end
+		for _, sName in ipairs(SERVICES) do
+			local svc = byClass[sName]
+			if not svc then
+				local okS, rawSvc = pcall(function() return game:GetService(sName) end)
+				if okS then svc = rawSvc end
+			end
+			addRoot(svc, true)
+		end
+		for _, ch in ipairs(gameKids) do
+			addRoot(ch, false)
 		end
 		if E.ShowNil then table.insert(E.RootNodes, makeNode(nil, 0, true)) end
 	end
@@ -1943,12 +2003,13 @@ do
 			g += 1; table.insert(chain, 1, cur); cur = safeProp(cur, "Parent", nil)
 		end
 		for i = 1, #chain - 1 do
-			local nd = E.Nodes[chain[i]]
-			if not nd then E.RebuildFlat(); nd = E.Nodes[chain[i]] end
+			local nd = findNode(chain[i])
+			if not nd then E.RebuildFlat(); nd = findNode(chain[i]) end
 			if nd then nd.Expanded = true; loadKids(nd) end
 		end
-		E.Selected = obj
-		updateSelectionHL(obj)
+		local found = findNode(obj)
+		E.Selected = found and found.Obj or obj
+		updateSelectionHL(E.Selected)
 		E.RebuildFlat()
 		if E.OnSelectedChanged then E.OnSelectedChanged() end
 	end
@@ -2012,20 +2073,27 @@ do
 		expBtn.AutoButtonColor = false
 		expBtn.BackgroundTransparency = 1
 		expBtn.Size = UDim2.fromOffset(16, ROW_H)
-		expBtn.Font = Enum.Font.GothamBold
-		expBtn.TextSize = 10
-		expBtn.TextColor3 = UI.Theme.SubText
-		expBtn.Text = "▸"
+		expBtn.Text = ""
 		expBtn.ZIndex = 5
 		expBtn.Parent = row
-		table.insert(App.ThemeRefs.subTexts, expBtn)
+		local expIco = App.MakeIconImg(expBtn, "exp_right", UDim2.fromOffset(3, math.floor((ROW_H - 10) / 2)), 10, UI.Theme.SubText, 6, false)
+		table.insert(App.ThemeRefs.subIcons, expIco)
 
 		local ico = App.MakeIconImg(row, "cls_service", UDim2.fromOffset(20, 4), 13, Color3.fromRGB(165, 175, 195), 5, false)
 		local nameLbl = App.MakeLabel(row, "", 11, Enum.Font.Gotham, false, UDim2.fromOffset(38, 0), UDim2.new(1, -42, 1, 0), Enum.TextXAlignment.Left, 5)
-		local slot = { Row = row, Exp = expBtn, Icon = ico, Name = nameLbl, Node = nil }
+		local slot = { Row = row, Exp = expBtn, ExpIco = expIco, Icon = ico, Name = nameLbl, Node = nil }
 
 		expBtn.Activated:Connect(function()
 			local nd = slot.Node; if not nd then return end
+			local hasKids = nd.IsNilRoot or (nd.ChildCount or 0) > 0
+			if not hasKids then
+				pcall(function() UI:PlaySFX("click", 1.04, 0.65) end)
+				E.Selected = nd.Obj
+				updateSelectionHL(nd.Obj)
+				if E.OnTreeChanged then E.OnTreeChanged() end
+				if E.OnSelectedChanged then E.OnSelectedChanged() end
+				return
+			end
 			nd.Expanded = not nd.Expanded
 			if nd.Expanded then loadKids(nd) end
 			E.RebuildFlat()
@@ -2057,7 +2125,13 @@ do
 				local indent = nd.Depth * 12 + 2
 				slot.Exp.Position = UDim2.fromOffset(indent, 0)
 				local hasKids = nd.IsNilRoot or (nd.ChildCount or 0) > 0
-				slot.Exp.Text = hasKids and (nd.Expanded and "▾" or "▸") or "·"
+				if hasKids then
+					slot.ExpIco.Image = App.Icon(nd.Expanded and "exp_down" or "exp_right")
+					slot.ExpIco.ImageTransparency = nd.Expanded and 0.08 or 0.25
+				else
+					slot.ExpIco.Image = App.Icon("exp_leaf")
+					slot.ExpIco.ImageTransparency = 0.62
+				end
 				slot.Icon.Position = UDim2.fromOffset(indent + 16, 4)
 				local spec = CLASS_ICON[nd.Class] or { "cls_service", Color3.fromRGB(165, 175, 195) }
 				slot.Icon.Image = App.Icon(spec[1])
@@ -2065,7 +2139,7 @@ do
 				slot.Name.Position = UDim2.fromOffset(indent + 34, 0)
 				slot.Name.Size = UDim2.new(1, -(indent + 38), 1, 0)
 				slot.Name.Text = nd.Name
-				slot.Row.BackgroundTransparency = ((not nd.IsNilRoot) and E.Selected == nd.Obj) and 0.78 or 1
+				slot.Row.BackgroundTransparency = ((not nd.IsNilRoot) and App.SameInst(E.Selected, nd.Obj)) and 0.78 or 1
 			else
 				slot.Node = nil
 				slot.Row.Visible = false
@@ -2252,7 +2326,7 @@ do
 					E.RebuildFlat()
 				end },
 				{ "act_trash", "Delete / Destroy", function()
-					if obj == game or obj == workspace or obj == Players then return end
+					if App.SameInst(obj, game) or App.SameInst(obj, workspace) or App.SameInst(obj, Players) then return end
 					pcall(function() obj:Destroy() end)
 					E.Selected = nil; updateSelectionHL(nil); E.RebuildFlat(); renderInspector()
 				end, Color3.fromRGB(248, 113, 113) },

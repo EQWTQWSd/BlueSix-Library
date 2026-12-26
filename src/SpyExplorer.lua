@@ -3,7 +3,7 @@
 	Completely separate from BlueSix-Library — loads BlueSix.lua externally via loadstring.
 
 	Core upgrades:
-	- Self-contained 37 monochrome 2D icons (tabs, actions, Roblox classes) registered via UI:AddIcon
+	- Self-contained 40 monochrome 2D icons (tabs, actions, Roblox classes, tree disclosure) registered via UI:AddIcon
 	- Collision-free UID Remote Spy + re-entrancy guard (zero double logs across dual hooks)
 	- Per-argument Ignore & Block (Hydroxide), caller stack traceback, hook snippet generator
 	- DataToCode v2 serializer (nil-hole safe unpack, PhysicalProperties, Axes, Faces, DateTime, buffer)
@@ -52,6 +52,7 @@ local App = {
 		texts     = setmetatable({}, { __mode = "v" }),
 		subTexts  = setmetatable({}, { __mode = "v" }),
 		iconImgs  = setmetatable({}, { __mode = "v" }),
+		subIcons  = setmetatable({}, { __mode = "v" }),
 		accents   = setmetatable({}, { __mode = "v" }),
 		bgs       = setmetatable({}, { __mode = "v" }),
 	},
@@ -118,8 +119,20 @@ do
 		isFile        = pickFn({ "isfile" }),
 		isFolder      = pickFn({ "isfolder" }),
 		makeFolder    = pickFn({ "makefolder" }),
+		compareInstances = pickFn({ "compareinstances" }),
 		request       = pickFn({ "request", "http_request" }, "syn", "request") or pickFn({}, "http", "request"),
 	}
+
+	function App.SameInst(a, b)
+		if a == b then return true end
+		if a == nil or b == nil then return false end
+		if typeof(a) ~= "Instance" or typeof(b) ~= "Instance" then return false end
+		if App.Cap.compareInstances then
+			local ok, eq = pcall(App.Cap.compareInstances, a, b)
+			if ok and eq then return true end
+		end
+		return false
+	end
 
 	function App.EnsureDir(dir)
 		if App.Cap.isFolder and App.Cap.makeFolder then
@@ -432,6 +445,9 @@ do
 			end
 			for _, im in pairs(App.ThemeRefs.iconImgs) do
 				if im and im.Parent then im.ImageColor3 = UI.Theme.Text end
+			end
+			for _, im in pairs(App.ThemeRefs.subIcons) do
+				if im and im.Parent then im.ImageColor3 = UI.Theme.SubText end
 			end
 			for _, l in pairs(App.ThemeRefs.accents) do
 				if l and l.Parent then l.BackgroundColor3 = UI.Theme.Accent end
@@ -1667,15 +1683,29 @@ do
 		return n
 	end
 
+	local function findNode(obj)
+		if not obj then return nil end
+		local direct = E.Nodes[obj]
+		if direct then return direct end
+		for inst, nd in pairs(E.Nodes) do
+			if App.SameInst(inst, obj) then return nd end
+		end
+		return nil
+	end
+
 	local function loadKids(node)
 		table.clear(node.Children)
+		local seenK = {}
 		if node.IsNilRoot then
 			if App.Cap.getNil then
 				local okN, list = pcall(App.Cap.getNil)
 				if okN and type(list) == "table" then
 					for idx, obj in ipairs(list) do
 						if idx > 300 then break end
-						if typeof(obj) == "Instance" then table.insert(node.Children, makeNode(obj, node.Depth + 1)) end
+						if typeof(obj) == "Instance" and not seenK[obj] then
+							seenK[obj] = true
+							table.insert(node.Children, makeNode(obj, node.Depth + 1))
+						end
 					end
 				end
 			end
@@ -1684,7 +1714,10 @@ do
 			return
 		end
 		for _, ch in ipairs(safeChildren(node.Obj)) do
-			table.insert(node.Children, makeNode(ch, node.Depth + 1))
+			if not seenK[ch] then
+				seenK[ch] = true
+				table.insert(node.Children, makeNode(ch, node.Depth + 1))
+			end
 		end
 		table.sort(node.Children, function(a, b) return a.Name:lower() < b.Name:lower() end)
 		node.ChildCount = #node.Children
@@ -1741,13 +1774,37 @@ do
 	function E.InitRoots()
 		table.clear(E.RootNodes)
 		E.Nodes = {}
-		local seen = {}
-		for _, sName in ipairs(SERVICES) do
-			local svc = Service(sName)
-			if svc and not seen[svc] then seen[svc] = true; table.insert(E.RootNodes, makeNode(svc, 0)) end
+		local gameKids = safeChildren(game)
+		local byClass = {}
+		for _, ch in ipairs(gameKids) do
+			local cls = tostring(safeProp(ch, "ClassName", ""))
+			if cls ~= "" and not byClass[cls] then byClass[cls] = ch end
 		end
-		for _, ch in ipairs(safeChildren(game)) do
-			if not seen[ch] then seen[ch] = true; table.insert(E.RootNodes, makeNode(ch, 0)) end
+		local seenInst, seenList, seenRootClass = {}, {}, {}
+		local function addRoot(obj, isSingletonSvc)
+			if not obj or seenInst[obj] then return end
+			for _, prev in ipairs(seenList) do
+				if App.SameInst(obj, prev) then return end
+			end
+			local cls = tostring(safeProp(obj, "ClassName", ""))
+			if cls ~= "" and seenRootClass[cls] then return end
+			seenInst[obj] = true
+			seenList[#seenList + 1] = obj
+			if cls ~= "" and (isSingletonSvc or (cls ~= "Folder" and cls ~= "Model" and cls ~= "Configuration")) then
+				seenRootClass[cls] = true
+			end
+			table.insert(E.RootNodes, makeNode(obj, 0))
+		end
+		for _, sName in ipairs(SERVICES) do
+			local svc = byClass[sName]
+			if not svc then
+				local okS, rawSvc = pcall(function() return game:GetService(sName) end)
+				if okS then svc = rawSvc end
+			end
+			addRoot(svc, true)
+		end
+		for _, ch in ipairs(gameKids) do
+			addRoot(ch, false)
 		end
 		if E.ShowNil then table.insert(E.RootNodes, makeNode(nil, 0, true)) end
 	end
@@ -1905,12 +1962,13 @@ do
 			g += 1; table.insert(chain, 1, cur); cur = safeProp(cur, "Parent", nil)
 		end
 		for i = 1, #chain - 1 do
-			local nd = E.Nodes[chain[i]]
-			if not nd then E.RebuildFlat(); nd = E.Nodes[chain[i]] end
+			local nd = findNode(chain[i])
+			if not nd then E.RebuildFlat(); nd = findNode(chain[i]) end
 			if nd then nd.Expanded = true; loadKids(nd) end
 		end
-		E.Selected = obj
-		updateSelectionHL(obj)
+		local found = findNode(obj)
+		E.Selected = found and found.Obj or obj
+		updateSelectionHL(E.Selected)
 		E.RebuildFlat()
 		if E.OnSelectedChanged then E.OnSelectedChanged() end
 	end
@@ -1974,20 +2032,27 @@ do
 		expBtn.AutoButtonColor = false
 		expBtn.BackgroundTransparency = 1
 		expBtn.Size = UDim2.fromOffset(16, ROW_H)
-		expBtn.Font = Enum.Font.GothamBold
-		expBtn.TextSize = 10
-		expBtn.TextColor3 = UI.Theme.SubText
-		expBtn.Text = "▸"
+		expBtn.Text = ""
 		expBtn.ZIndex = 5
 		expBtn.Parent = row
-		table.insert(App.ThemeRefs.subTexts, expBtn)
+		local expIco = App.MakeIconImg(expBtn, "exp_right", UDim2.fromOffset(3, math.floor((ROW_H - 10) / 2)), 10, UI.Theme.SubText, 6, false)
+		table.insert(App.ThemeRefs.subIcons, expIco)
 
 		local ico = App.MakeIconImg(row, "cls_service", UDim2.fromOffset(20, 4), 13, Color3.fromRGB(165, 175, 195), 5, false)
 		local nameLbl = App.MakeLabel(row, "", 11, Enum.Font.Gotham, false, UDim2.fromOffset(38, 0), UDim2.new(1, -42, 1, 0), Enum.TextXAlignment.Left, 5)
-		local slot = { Row = row, Exp = expBtn, Icon = ico, Name = nameLbl, Node = nil }
+		local slot = { Row = row, Exp = expBtn, ExpIco = expIco, Icon = ico, Name = nameLbl, Node = nil }
 
 		expBtn.Activated:Connect(function()
 			local nd = slot.Node; if not nd then return end
+			local hasKids = nd.IsNilRoot or (nd.ChildCount or 0) > 0
+			if not hasKids then
+				pcall(function() UI:PlaySFX("click", 1.04, 0.65) end)
+				E.Selected = nd.Obj
+				updateSelectionHL(nd.Obj)
+				if E.OnTreeChanged then E.OnTreeChanged() end
+				if E.OnSelectedChanged then E.OnSelectedChanged() end
+				return
+			end
 			nd.Expanded = not nd.Expanded
 			if nd.Expanded then loadKids(nd) end
 			E.RebuildFlat()
@@ -2019,7 +2084,13 @@ do
 				local indent = nd.Depth * 12 + 2
 				slot.Exp.Position = UDim2.fromOffset(indent, 0)
 				local hasKids = nd.IsNilRoot or (nd.ChildCount or 0) > 0
-				slot.Exp.Text = hasKids and (nd.Expanded and "▾" or "▸") or "·"
+				if hasKids then
+					slot.ExpIco.Image = App.Icon(nd.Expanded and "exp_down" or "exp_right")
+					slot.ExpIco.ImageTransparency = nd.Expanded and 0.08 or 0.25
+				else
+					slot.ExpIco.Image = App.Icon("exp_leaf")
+					slot.ExpIco.ImageTransparency = 0.62
+				end
 				slot.Icon.Position = UDim2.fromOffset(indent + 16, 4)
 				local spec = CLASS_ICON[nd.Class] or { "cls_service", Color3.fromRGB(165, 175, 195) }
 				slot.Icon.Image = App.Icon(spec[1])
@@ -2027,7 +2098,7 @@ do
 				slot.Name.Position = UDim2.fromOffset(indent + 34, 0)
 				slot.Name.Size = UDim2.new(1, -(indent + 38), 1, 0)
 				slot.Name.Text = nd.Name
-				slot.Row.BackgroundTransparency = ((not nd.IsNilRoot) and E.Selected == nd.Obj) and 0.78 or 1
+				slot.Row.BackgroundTransparency = ((not nd.IsNilRoot) and App.SameInst(E.Selected, nd.Obj)) and 0.78 or 1
 			else
 				slot.Node = nil
 				slot.Row.Visible = false
@@ -2214,7 +2285,7 @@ do
 					E.RebuildFlat()
 				end },
 				{ "act_trash", "Delete / Destroy", function()
-					if obj == game or obj == workspace or obj == Players then return end
+					if App.SameInst(obj, game) or App.SameInst(obj, workspace) or App.SameInst(obj, Players) then return end
 					pcall(function() obj:Destroy() end)
 					E.Selected = nil; updateSelectionHL(nil); E.RebuildFlat(); renderInspector()
 				end, Color3.fromRGB(248, 113, 113) },
