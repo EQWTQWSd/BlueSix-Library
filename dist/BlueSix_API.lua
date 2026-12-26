@@ -2125,7 +2125,7 @@ function Library:PlayIntro(o, onDone)
 		local x = (align == "Center") and -totalW / 2 or 0
 		local chars = {}
 		local idx = 0
-		local ff = Font.new(FONT_FAMILY, weight)
+		local ff = Font_(weight)
 		for _, item in ipairs(raw) do
 			if item.ch ~= " " then
 				idx += 1
@@ -5546,6 +5546,9 @@ do
 	local pendingEmoteId = nil
 	local emoteLoadSeq = 0
 	local marketRefreshGrid    -- forward-declared
+	local emoteRefreshGrid     -- forward-declared
+	local fetchMarket          -- forward-declared
+	local activeEmoteTrack = nil
 	local wearingRefresh       -- forward-declared
 	local schedulePreviewRefresh -- forward-declared
 	local refreshAvatarPreview -- forward-declared
@@ -6287,9 +6290,7 @@ do
 	end
 
 	-- Emote engine (free client playback of any Roblox Emote Animation)
-	local activeEmoteTrack = nil
 	local activeEmoteId = nil
-	local emoteRefreshGrid
 
 	local function stopEmote()
 		if activeEmoteTrack then
@@ -7260,7 +7261,7 @@ do
 		for k, b in pairs(marketCatBtns) do setPillActive(b, k == marketCat) end
 	end
 
-	local function fetchMarket(notifyNew)
+	fetchMarket = function(notifyNew)
 		marketSeq += 1
 		local mySeq = marketSeq
 		local reqQuery = marketQuery

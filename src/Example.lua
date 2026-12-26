@@ -2219,6 +2219,9 @@ do
 	local pendingEmoteId = nil
 	local emoteLoadSeq = 0
 	local marketRefreshGrid    -- forward-declared
+	local emoteRefreshGrid     -- forward-declared
+	local fetchMarket          -- forward-declared
+	local activeEmoteTrack = nil
 	local wearingRefresh       -- forward-declared
 	local schedulePreviewRefresh -- forward-declared
 	local refreshAvatarPreview -- forward-declared
@@ -2960,9 +2963,7 @@ do
 	end
 
 	-- Emote engine (free client playback of any Roblox Emote Animation)
-	local activeEmoteTrack = nil
 	local activeEmoteId = nil
-	local emoteRefreshGrid
 
 	local function stopEmote()
 		if activeEmoteTrack then
@@ -3933,7 +3934,7 @@ do
 		for k, b in pairs(marketCatBtns) do setPillActive(b, k == marketCat) end
 	end
 
-	local function fetchMarket(notifyNew)
+	fetchMarket = function(notifyNew)
 		marketSeq += 1
 		local mySeq = marketSeq
 		local reqQuery = marketQuery

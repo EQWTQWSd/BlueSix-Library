@@ -2117,7 +2117,7 @@ function Library:PlayIntro(o, onDone)
 		local x = (align == "Center") and -totalW / 2 or 0
 		local chars = {}
 		local idx = 0
-		local ff = Font.new(FONT_FAMILY, weight)
+		local ff = Font_(weight)
 		for _, item in ipairs(raw) do
 			if item.ch ~= " " then
 				idx += 1
