@@ -1378,7 +1378,7 @@ do
 end
 
 -- =========================================================================
--- Spy Dockable HUD Engine (Drag Out / Resize / Drag Back Like Music HUD)
+-- Spy Dockable HUD Engine (BlueSix-Library HUD Shell + Dynamic Animations)
 -- =========================================================================
 do
 	local hudGui = Instance.new("ScreenGui")
@@ -1386,7 +1386,7 @@ do
 	hudGui.IgnoreGuiInset = true
 	hudGui.ResetOnSpawn = false
 	hudGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-	hudGui.DisplayOrder = 100
+	hudGui.DisplayOrder = 9500
 	local guiParent = (App.Window and App.Window.Gui and App.Window.Gui.Parent) or Service("CoreGui") or (LocalPlayer and LocalPlayer:FindFirstChildOfClass("PlayerGui"))
 	pcall(function() hudGui.Parent = guiParent end)
 
@@ -1396,6 +1396,53 @@ do
 		Active = nil,
 		ZSeq = 4,
 	}
+
+	local function getGlassAlpha()
+		local okG, a = pcall(function() return UI:GetGlassTransparency() end)
+		return (okG and type(a) == "number") and a or (UI.Theme.GlassTransparency or 0.24)
+	end
+
+	local function getShadowAlpha()
+		return UI.Theme.ShadowTransparency or 0.30
+	end
+
+	local function uiTween(obj, dur, props, style, dir)
+		if not obj then return end
+		if TweenService then
+			local info = TweenInfo.new(dur or 0.2, style or Enum.EasingStyle.Quint, dir or Enum.EasingDirection.Out)
+			local ok = pcall(function() TweenService:Create(obj, info, props):Play() end)
+			if ok then return end
+		end
+		for k, v in pairs(props) do
+			pcall(function() obj[k] = v end)
+		end
+	end
+
+	local function attachDynamicFx(btn, idleT, hoverT, pressScale)
+		local sc = btn:FindFirstChildOfClass("UIScale")
+		if not sc then
+			sc = Instance.new("UIScale")
+			sc.Scale = 1
+			sc.Parent = btn
+		end
+		btn.MouseEnter:Connect(function()
+			uiTween(btn, 0.14, { BackgroundTransparency = hoverT }, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		end)
+		btn.MouseLeave:Connect(function()
+			uiTween(btn, 0.16, { BackgroundTransparency = idleT }, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+			uiTween(sc, 0.16, { Scale = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		end)
+		btn.InputBegan:Connect(function(inp)
+			if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+				uiTween(sc, 0.10, { Scale = pressScale or 0.90 }, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+			end
+		end)
+		btn.InputEnded:Connect(function(inp)
+			if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+				uiTween(sc, 0.20, { Scale = 1 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+			end
+		end)
+	end
 
 	local function getMousePos()
 		if UserInputService and UserInputService.GetMouseLocation then
@@ -1421,17 +1468,13 @@ do
 		return ut == Enum.UserInputType.MouseMovement or ut == Enum.UserInputType.Touch
 	end
 
-	local function syncShadow(ctrl)
-		local p, s = ctrl.Card.Position, ctrl.Card.Size
-		ctrl.Shadow.Position = UDim2.new(p.X.Scale, p.X.Offset - 4, p.Y.Scale, p.Y.Offset - 2)
-		ctrl.Shadow.Size = UDim2.new(s.X.Scale, s.X.Offset + 8, s.Y.Scale, s.Y.Offset + 10)
-	end
-
-	local function clampToViewport(x, y, w, h)
+	local function clampCenterToViewport(cx, cy, w, h)
 		local vp = getViewport()
-		local maxX = math.max(8, vp.X - w - 8)
-		local maxY = math.max(8, vp.Y - h - 8)
-		return math.clamp(x, 8, maxX), math.clamp(y, 8, maxY)
+		local minCX = w * 0.5 + 8
+		local maxCX = math.max(minCX, vp.X - w * 0.5 - 8)
+		local minCY = h * 0.5 + 8
+		local maxCY = math.max(minCY, vp.Y - h * 0.5 - 8)
+		return math.clamp(cx, minCX, maxCX), math.clamp(cy, minCY, maxCY)
 	end
 
 	local function isOverSlot(ctrl, pt)
@@ -1446,19 +1489,51 @@ do
 	end
 
 	local function setPlaceholderHL(ctrl, on)
+		if ctrl.PhHL == on then return end
+		ctrl.PhHL = on
 		if ctrl.Compact then
-			ctrl.Placeholder.BackgroundTransparency = on and 0.16 or 0.36
+			uiTween(ctrl.Placeholder, 0.14, { BackgroundTransparency = on and 0.16 or 0.36 }, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 			ctrl.PhTitle.Text = on and ("Release to dock " .. ctrl.Title) or (ctrl.Title .. " is outside")
 		else
-			ctrl.Placeholder.BackgroundTransparency = on and 0.18 or 0.38
+			uiTween(ctrl.Placeholder, 0.14, { BackgroundTransparency = on and 0.18 or 0.38 }, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 			ctrl.PhHint.Text = on and "Release mouse to dock back" or "Drag HUD back here to dock"
 		end
 	end
 
 	local function bringToFront(ctrl)
 		Dock.ZSeq += 2
-		ctrl.Shadow.ZIndex = Dock.ZSeq
-		ctrl.Card.ZIndex = Dock.ZSeq + 1
+		ctrl.Main.ZIndex = Dock.ZSeq
+	end
+
+	local function applyShadowTheme(ctrl)
+		if not ctrl.Shadow then return end
+		if ctrl.Shadow:IsA("ImageLabel") then
+			ctrl.Shadow.ImageColor3 = UI.Theme.Shadow or Color3.new(0, 0, 0)
+			ctrl.Shadow.ImageTransparency = getShadowAlpha()
+		else
+			ctrl.Shadow.BackgroundColor3 = UI.Theme.Shadow or Color3.new(0, 0, 0)
+		end
+	end
+
+	local function buildSheen(parent, radius)
+		local sh = Instance.new("Frame")
+		sh.Name = "Sheen"
+		sh.Size = UDim2.fromScale(1, 1)
+		sh.BackgroundColor3 = UI.Theme.Glow or Color3.new(1, 1, 1)
+		sh.BackgroundTransparency = 0.955
+		sh.BorderSizePixel = 0
+		sh.ZIndex = 0
+		sh.Parent = parent
+		App.Corner(sh, radius or 18)
+		local grad = Instance.new("UIGradient")
+		grad.Rotation = 120
+		grad.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0),
+			NumberSequenceKeypoint.new(0.4, 0.8),
+			NumberSequenceKeypoint.new(1, 1),
+		})
+		grad.Parent = sh
+		return sh
 	end
 
 	function Dock.Register(spec)
@@ -1474,10 +1549,9 @@ do
 		local radius = spec.radius or 12
 		local slotH = (spec.size.Y.Scale == 0 and spec.size.Y.Offset > 0) and spec.size.Y.Offset or 999
 		local layoutMode = spec.compact and "compact" or ((slotH <= 110) and "row" or "tall")
-		local compact = (layoutMode ~= "tall")
 		local baseT = spec.transp or 0.945
 
-		-- Smoked-glass placeholder shown inside Base UI when panel is detached
+		-- BlueSix frosted smoked-glass placeholder shown inside Base UI when detached
 		local ph = Instance.new("Frame")
 		ph.Name = "DetachedOverlay"
 		ph.BackgroundColor3 = UI.Theme.Background
@@ -1490,10 +1564,13 @@ do
 		ph.Parent = host
 		App.Corner(ph, radius)
 		table.insert(App.ThemeRefs.bgs, ph)
+		local phSheen = buildSheen(ph, radius)
+		phSheen.BackgroundTransparency = 0.96
+		local phScale = Instance.new("UIScale"); phScale.Scale = 1; phScale.Parent = ph
 
 		local phTitle, phHint, phDockPos, phDockSz
 		if layoutMode == "compact" then
-			App.MakeIconImg(ph, spec.icon or "act_live", UDim2.new(0, 10, 0.5, -7), 14, UI.Theme.SubText, 3, false, 0.15)
+			App.MakeIconImg(ph, spec.icon or "act_live", UDim2.new(0, 10, 0.5, -7), 14, UI.Theme.SubText, 3, false, 0.12)
 			phTitle = App.MakeLabel(ph, spec.title .. " is outside", 10.5, Enum.Font.GothamMedium, true, UDim2.fromOffset(30, 0), UDim2.new(1, -116, 1, 0), Enum.TextXAlignment.Left, 3)
 			phHint = phTitle
 			phDockPos, phDockSz = UDim2.new(1, -78, 0.5, -10), UDim2.fromOffset(70, 20)
@@ -1508,7 +1585,7 @@ do
 			icoWrap.Parent = ph
 			App.Corner(icoWrap, UDim.new(1, 0))
 			table.insert(App.ThemeRefs.surfaces, icoWrap)
-			App.MakeIconImg(icoWrap, spec.icon or "spy_tab", UDim2.fromOffset(8, 8), 16, UI.Theme.Text, 4, true, 0.08)
+			App.MakeIconImg(icoWrap, spec.icon or "spy_tab", UDim2.fromOffset(8, 8), 16, UI.Theme.Text, 4, true, 0.06)
 			phTitle = App.MakeLabel(ph, spec.title .. " is outside", 11.5, Enum.Font.GothamBold, false, UDim2.new(0, 56, 0.5, -15), UDim2.new(1, -152, 0, 16), Enum.TextXAlignment.Left, 3)
 			phHint = App.MakeLabel(ph, "Drag HUD back here to dock", 9.5, Enum.Font.Gotham, true, UDim2.new(0, 56, 0.5, 2), UDim2.new(1, -152, 0, 14), Enum.TextXAlignment.Left, 3)
 			phDockPos, phDockSz = UDim2.new(1, -86, 0.5, -12), UDim2.fromOffset(72, 24)
@@ -1524,7 +1601,7 @@ do
 			icoWrap.Parent = ph
 			App.Corner(icoWrap, UDim.new(1, 0))
 			table.insert(App.ThemeRefs.surfaces, icoWrap)
-			App.MakeIconImg(icoWrap, spec.icon or "spy_tab", UDim2.fromOffset(8, 8), 16, UI.Theme.Text, 4, true, 0.08)
+			App.MakeIconImg(icoWrap, spec.icon or "spy_tab", UDim2.fromOffset(8, 8), 16, UI.Theme.Text, 4, true, 0.06)
 			phTitle = App.MakeLabel(ph, spec.title .. " is outside", 11.5, Enum.Font.GothamBold, false, UDim2.new(0, 10, 0.5, -1), UDim2.new(1, -20, 0, 16), Enum.TextXAlignment.Center, 3)
 			phHint = App.MakeLabel(ph, "Drag HUD back here to dock", 9.5, Enum.Font.Gotham, true, UDim2.new(0, 10, 0.5, 14), UDim2.new(1, -20, 0, 14), Enum.TextXAlignment.Center, 3)
 			phDockPos, phDockSz = UDim2.new(0.5, -38, 0.5, 32), UDim2.fromOffset(76, 22)
@@ -1533,48 +1610,105 @@ do
 		local phDockBtn = App.MakePill(ph, "DockBackBtn", "Dock back", phDockPos, phDockSz,
 			function() Dock.Panels[spec.id].Dock() end, 0.84, 4)
 		phDockBtn.TextSize = 9.5
+		attachDynamicFx(phDockBtn, 0.84, 0.72, 0.90)
 
-		-- Shadow frame (lives in hudGui when detached, synced to Card)
-		local shadow = Instance.new("Frame")
-		shadow.Name = "Shadow_" .. spec.id
-		shadow.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-		shadow.BackgroundTransparency = 0.72
-		shadow.BorderSizePixel = 0
-		shadow.Visible = false
-		shadow.ZIndex = 3
-		shadow.Parent = hudGui
-		App.Corner(shadow, radius + 2)
+		-- BlueSix Floating HUD Outer Shell (matching BlueSixLib CreateWindow / makeFloatingHUD)
+		local main = Instance.new("Frame")
+		main.Name = "BlueSixHUD_" .. spec.id
+		main.Active = true
+		main.AnchorPoint = Vector2.new(0.5, 0.5)
+		main.Position = UDim2.fromScale(0.5, 0.5)
+		main.Size = UDim2.fromOffset((spec.defFloatSize and spec.defFloatSize.X) or 460, (spec.defFloatSize and spec.defFloatSize.Y) or 280)
+		main.BackgroundTransparency = 1
+		main.Visible = false
+		main.ZIndex = 4
+		main.Parent = hudGui
 
-		-- Card container (moves between Host and hudGui)
-		local card = Instance.new("Frame")
+		local mScale = Instance.new("UIScale")
+		mScale.Scale = 1
+		mScale.Parent = main
+
+		-- BlueSix 9-slice soft outer shadow (exact match to Window.Shadow: Pad=96, spread=44)
+		local shadow = nil
+		local shadowIcon = nil
+		pcall(function() shadowIcon = UI:GetIcon("shadow") end)
+		if shadowIcon and shadowIcon ~= "" then
+			local spread = 44
+			shadow = Instance.new("ImageLabel")
+			shadow.Name = "Shadow"
+			shadow.AnchorPoint = Vector2.new(0.5, 0.5)
+			shadow.Position = UDim2.fromScale(0.5, 0.5)
+			shadow.Size = UDim2.new(1, spread * 2, 1, spread * 2)
+			shadow.BackgroundTransparency = 1
+			shadow.Image = shadowIcon
+			shadow.ScaleType = Enum.ScaleType.Slice
+			shadow.SliceCenter = Rect.new(140, 140, 372, 372)
+			shadow.SliceScale = spread / 96
+			shadow.ImageColor3 = UI.Theme.Shadow or Color3.new(0, 0, 0)
+			shadow.ImageTransparency = getShadowAlpha()
+			shadow.ZIndex = 0
+			shadow.Parent = main
+		else
+			shadow = Instance.new("Frame")
+			shadow.Name = "Shadow"
+			shadow.AnchorPoint = Vector2.new(0.5, 0.5)
+			shadow.Position = UDim2.new(0.5, 0, 0.5, 3)
+			shadow.Size = UDim2.new(1, 10, 1, 12)
+			shadow.BackgroundColor3 = Color3.new(0, 0, 0)
+			shadow.BackgroundTransparency = 0.72
+			shadow.BorderSizePixel = 0
+			shadow.ZIndex = 0
+			shadow.Parent = main
+			App.Corner(shadow, 20)
+		end
+
+		-- CanvasGroup Card body (matches BlueSix Window.Body so all controls fade together smoothly)
+		local card = Instance.new("CanvasGroup")
 		card.Name = spec.id .. "Card"
 		card.BackgroundColor3 = UI.Theme.Surface
 		card.BackgroundTransparency = baseT
 		card.BorderSizePixel = 0
 		card.Size = UDim2.fromScale(1, 1)
 		card.ClipsDescendants = true
+		card.GroupTransparency = 0
 		card.ZIndex = spec.cardZ or 3
 		card.Parent = host
-		App.Corner(card, radius)
-		table.insert(App.ThemeRefs.surfaces, card)
+		local cardCorner = App.Corner(card, radius)
 
-		-- Floating header bar (visible ONLY when detached)
+		-- BlueSix frosted-glass sheen (shown when detached as floating HUD)
+		local sheen = buildSheen(card, 18)
+		sheen.Visible = false
+
+		-- BlueSix Floating HUD Header Bar (accent dot + icon + title + dynamic Dock button)
 		local floatBar = Instance.new("Frame")
 		floatBar.Name = "FloatBar"
-		floatBar.BackgroundColor3 = UI.Theme.Background
-		floatBar.BackgroundTransparency = 0.30
+		floatBar.Active = true
+		floatBar.BackgroundTransparency = 1
 		floatBar.BorderSizePixel = 0
-		floatBar.Size = UDim2.new(1, 0, 0, 26)
+		floatBar.Size = UDim2.new(1, 0, 0, 34)
 		floatBar.Visible = false
 		floatBar.ZIndex = 12
 		floatBar.Parent = card
-		table.insert(App.ThemeRefs.bgs, floatBar)
-		App.MakeIconImg(floatBar, spec.icon or "spy_tab", UDim2.fromOffset(8, 6), 14, UI.Theme.Text, 13, true, 0)
-		App.MakeLabel(floatBar, spec.title, 11, Enum.Font.GothamBold, false, UDim2.fromOffset(27, 0), UDim2.new(1, -92, 1, 0), Enum.TextXAlignment.Left, 13)
-		local floatDockBtn = App.MakePill(floatBar, "FloatDockBtn", "Dock", UDim2.new(1, -56, 0, 4), UDim2.fromOffset(48, 18), function()
+
+		local accentDot = Instance.new("Frame")
+		accentDot.AnchorPoint = Vector2.new(0, 0.5)
+		accentDot.Position = UDim2.new(0, 12, 0.5, 0)
+		accentDot.Size = UDim2.fromOffset(6, 6)
+		accentDot.BackgroundColor3 = UI.Theme.Accent
+		accentDot.BorderSizePixel = 0
+		accentDot.ZIndex = 13
+		accentDot.Parent = floatBar
+		App.Corner(accentDot, UDim.new(1, 0))
+		table.insert(App.ThemeRefs.accents, accentDot)
+
+		App.MakeIconImg(floatBar, spec.icon or "spy_tab", UDim2.new(0, 24, 0.5, -7), 14, UI.Theme.Text, 13, true, 0)
+		App.MakeLabel(floatBar, spec.title, 12, Enum.Font.GothamBold, false, UDim2.fromOffset(44, 0), UDim2.new(1, -108, 1, 0), Enum.TextXAlignment.Left, 13)
+
+		local floatDockBtn = App.MakePill(floatBar, "FloatDockBtn", "Dock", UDim2.new(1, -58, 0.5, -11), UDim2.fromOffset(48, 22), function()
 			Dock.Panels[spec.id].Dock()
-		end, 0.80, 14)
+		end, 0.86, 14)
 		floatDockBtn.TextSize = 9.5
+		attachDynamicFx(floatDockBtn, 0.86, 0.72, 0.90)
 
 		-- Body frame holding actual panel content
 		local body = Instance.new("Frame")
@@ -1585,7 +1719,7 @@ do
 		body.ZIndex = 3
 		body.Parent = card
 
-		-- Subtle drag-grip button shown when docked so users can grab & drag out easily
+		-- Subtle drag-grip button shown when docked
 		local gripSz = spec.gripSize or UDim2.fromOffset(18, 18)
 		local gripPos = spec.gripPos or UDim2.new(1, -22, 0, 5)
 		local gripBtn = Instance.new("TextButton")
@@ -1600,9 +1734,9 @@ do
 		gripBtn.ZIndex = 8
 		gripBtn.Parent = body
 		App.Corner(gripBtn, 6)
-		App.WireHover(gripBtn, 0.90, 0.72)
+		attachDynamicFx(gripBtn, 0.90, 0.72, 0.88)
 		table.insert(App.ThemeRefs.surfaces, gripBtn)
-		App.MakeIconImg(gripBtn, "act_grip", UDim2.new(0.5, -6, 0.5, -6), 12, UI.Theme.SubText, 9, false, 0.15)
+		App.MakeIconImg(gripBtn, "act_grip", UDim2.new(0.5, -6, 0.5, -6), 12, UI.Theme.SubText, 9, false, 0.12)
 
 		-- Bottom-right resize handle (visible ONLY when detached)
 		local resizeGrip = Instance.new("TextButton")
@@ -1612,25 +1746,30 @@ do
 		resizeGrip.BackgroundColor3 = UI.Theme.Surface
 		resizeGrip.BackgroundTransparency = 0.86
 		resizeGrip.BorderSizePixel = 0
-		resizeGrip.Position = UDim2.new(1, -18, 1, -18)
+		resizeGrip.Position = UDim2.new(1, -20, 1, -20)
 		resizeGrip.Size = UDim2.fromOffset(16, 16)
 		resizeGrip.Visible = false
 		resizeGrip.ZIndex = 16
 		resizeGrip.Parent = card
 		App.Corner(resizeGrip, 5)
+		attachDynamicFx(resizeGrip, 0.86, 0.68, 0.88)
 		table.insert(App.ThemeRefs.surfaces, resizeGrip)
 		local l1 = Instance.new("Frame")
-		l1.BackgroundColor3 = UI.Theme.SubText; l1.BackgroundTransparency = 0.25; l1.BorderSizePixel = 0
+		l1.BackgroundColor3 = UI.Theme.SubText; l1.BackgroundTransparency = 0.22; l1.BorderSizePixel = 0
 		l1.Position = UDim2.fromOffset(4, 11); l1.Size = UDim2.fromOffset(9, 1.5); l1.Rotation = -45; l1.ZIndex = 17; l1.Parent = resizeGrip
 		local l2 = Instance.new("Frame")
-		l2.BackgroundColor3 = UI.Theme.SubText; l2.BackgroundTransparency = 0.25; l2.BorderSizePixel = 0
+		l2.BackgroundColor3 = UI.Theme.SubText; l2.BackgroundTransparency = 0.22; l2.BorderSizePixel = 0
 		l2.Position = UDim2.fromOffset(8, 12); l2.Size = UDim2.fromOffset(5, 1.5); l2.Rotation = -45; l2.ZIndex = 17; l2.Parent = resizeGrip
 
 		local ctrl = {
 			Id = spec.id,
 			Title = spec.title,
 			Host = host,
+			Main = main,
+			Scale = mScale,
 			Card = card,
+			CardCorner = cardCorner,
+			Sheen = sheen,
 			Body = body,
 			Shadow = shadow,
 			FloatBar = floatBar,
@@ -1639,58 +1778,118 @@ do
 			Placeholder = ph,
 			PhTitle = phTitle,
 			PhHint = phHint,
+			PhScale = phScale,
+			PhSheen = phSheen,
+			PhHL = false,
 			Compact = (layoutMode == "compact"),
 			BaseTransp = baseT,
+			Radius = radius,
 			MinSize = spec.minSize or Vector2.new(260, 140),
 			FloatSize = spec.defFloatSize or Vector2.new(460, 280),
 			Docked = true,
+			AnimToken = 0,
 		}
 
 		function ctrl.Detach(screenPos)
 			if not ctrl.Docked then return end
+			ctrl.AnimToken += 1
 			ctrl.Docked = false
 			local vp = getViewport()
 			local w = math.clamp(ctrl.FloatSize.X, ctrl.MinSize.X, math.max(ctrl.MinSize.X, vp.X - 24))
 			local h = math.clamp(ctrl.FloatSize.Y, ctrl.MinSize.Y, math.max(ctrl.MinSize.Y, vp.Y - 24))
 			local mp = screenPos or getMousePos()
-			local px, py = clampToViewport(mp.X - w * 0.5, mp.Y - 14, w, h)
+			local cx, cy = clampCenterToViewport(mp.X, mp.Y + h * 0.5 - 18, w, h)
 
+			-- Animate smoked-glass placeholder in Base UI
 			ph.Visible = true
+			ph.BackgroundTransparency = 0.85
+			phScale.Scale = 0.96
+			ctrl.PhHL = false
 			setPlaceholderHL(ctrl, false)
+			uiTween(ph, 0.22, { BackgroundTransparency = 0.38 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+			uiTween(phScale, 0.24, { Scale = 1 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+
+			-- Switch card into BlueSix floating HUD shell with spring open animation
+			cardCorner.CornerRadius = UDim.new(0, 18)
+			sheen.Visible = true
 			floatBar.Visible = true
 			resizeGrip.Visible = true
 			gripBtn.Visible = false
-			card.Parent = hudGui
+			card.Parent = main
 			card.BackgroundColor3 = UI.Theme.Background
-			card.BackgroundTransparency = 0.14
-			card.Size = UDim2.fromOffset(w, h)
-			card.Position = UDim2.fromOffset(px, py)
-			body.Position = UDim2.fromOffset(0, 26)
-			body.Size = UDim2.new(1, 0, 1, -26)
-			shadow.Visible = true
+			card.BackgroundTransparency = getGlassAlpha()
+			card.Position = UDim2.fromOffset(0, 0)
+			card.Size = UDim2.fromScale(1, 1)
+			card.ZIndex = 1
+			body.Position = UDim2.fromOffset(0, 34)
+			body.Size = UDim2.new(1, 0, 1, -34)
+
+			main.Size = UDim2.fromOffset(w, h)
+			main.Position = UDim2.fromOffset(cx, cy)
+			main.Visible = true
 			bringToFront(ctrl)
-			syncShadow(ctrl)
+
+			-- Dynamic spring open (matches BlueSix Window / Floating HUD)
+			mScale.Scale = 0.86
+			card.GroupTransparency = 1
+			applyShadowTheme(ctrl)
+			if shadow:IsA("ImageLabel") then shadow.ImageTransparency = 1 else shadow.BackgroundTransparency = 1 end
+			uiTween(mScale, 0.28, { Scale = 1 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+			uiTween(card, 0.22, { GroupTransparency = 0 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+			if shadow:IsA("ImageLabel") then
+				uiTween(shadow, 0.26, { ImageTransparency = getShadowAlpha() }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+			else
+				uiTween(shadow, 0.26, { BackgroundTransparency = 0.72 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+			end
 			pcall(function() UI:PlaySFX("open", 1.08, 0.7) end)
 		end
 
-		function ctrl.Dock()
+		function ctrl.Dock(instant)
 			if ctrl.Docked then return end
+			ctrl.AnimToken += 1
+			local tok = ctrl.AnimToken
 			ctrl.Docked = true
-			shadow.Visible = false
-			floatBar.Visible = false
-			resizeGrip.Visible = false
-			ph.Visible = false
-			setPlaceholderHL(ctrl, false)
-			gripBtn.Visible = true
-			card.Parent = host
-			card.BackgroundColor3 = UI.Theme.Surface
-			card.BackgroundTransparency = baseT
-			card.Position = UDim2.fromOffset(0, 0)
-			card.Size = UDim2.fromScale(1, 1)
-			card.ZIndex = spec.cardZ or 3
-			body.Position = UDim2.fromOffset(0, 0)
-			body.Size = UDim2.fromScale(1, 1)
+
+			local function finishDock()
+				if ctrl.AnimToken ~= tok then return end
+				main.Visible = false
+				sheen.Visible = false
+				floatBar.Visible = false
+				resizeGrip.Visible = false
+				ph.Visible = false
+				ctrl.PhHL = false
+				gripBtn.Visible = true
+				cardCorner.CornerRadius = UDim.new(0, radius)
+				card.Parent = host
+				card.BackgroundColor3 = UI.Theme.Surface
+				card.BackgroundTransparency = baseT
+				card.Position = UDim2.fromOffset(0, 0)
+				card.Size = UDim2.fromScale(1, 1)
+				card.ZIndex = spec.cardZ or 3
+				body.Position = UDim2.fromOffset(0, 0)
+				body.Size = UDim2.fromScale(1, 1)
+				mScale.Scale = 1
+				if instant then
+					card.GroupTransparency = 0
+				else
+					card.GroupTransparency = 0.55
+					uiTween(card, 0.20, { GroupTransparency = 0 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+				end
+			end
+
 			pcall(function() UI:PlaySFX("toggle_on", 1.05, 0.75) end)
+			if instant or not TweenService then
+				finishDock()
+			else
+				uiTween(mScale, 0.17, { Scale = 0.90 }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+				uiTween(card, 0.16, { GroupTransparency = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+				if shadow:IsA("ImageLabel") then
+					uiTween(shadow, 0.16, { ImageTransparency = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+				else
+					uiTween(shadow, 0.16, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+				end
+				task.delay(0.18, finishDock)
+			end
 		end
 
 		local function beginMove(input)
@@ -1700,7 +1899,7 @@ do
 				ctrl = ctrl,
 				mode = "move",
 				startPos = input.Position,
-				startCardPos = ctrl.Card.Position,
+				startCenter = Vector2.new(main.Position.X.Offset, main.Position.Y.Offset),
 				startSize = ctrl.FloatSize,
 			}
 		end
@@ -1715,12 +1914,14 @@ do
 		resizeGrip.InputBegan:Connect(function(input)
 			if not ctrl.Docked and isPointerDownType(input.UserInputType) then
 				bringToFront(ctrl)
+				local sz = Vector2.new(main.Size.X.Offset, main.Size.Y.Offset)
+				local ctr = Vector2.new(main.Position.X.Offset, main.Position.Y.Offset)
 				Dock.Active = {
 					ctrl = ctrl,
 					mode = "resize",
 					startPos = input.Position,
-					startCardPos = ctrl.Card.Position,
-					startSize = Vector2.new(ctrl.Card.Size.X.Offset, ctrl.Card.Size.Y.Offset),
+					topLeft = Vector2.new(ctr.X - sz.X * 0.5, ctr.Y - sz.Y * 0.5),
+					startSize = sz,
 				}
 			end
 		end)
@@ -1729,9 +1930,9 @@ do
 		return ctrl
 	end
 
-	function Dock.DockAll()
+	function Dock.DockAll(instant)
 		for _, ctrl in pairs(Dock.Panels) do
-			if not ctrl.Docked then ctrl.Dock() end
+			if not ctrl.Docked then ctrl.Dock(instant) end
 		end
 	end
 
@@ -1740,6 +1941,25 @@ do
 		table.clear(Dock.Panels)
 		if hudGui then pcall(function() hudGui:Destroy() end) end
 	end
+
+	UI:OnThemeChanged(function()
+		pcall(function()
+			local glass = getGlassAlpha()
+			local glow = UI.Theme.Glow or Color3.new(1, 1, 1)
+			for _, ctrl in pairs(Dock.Panels) do
+				if ctrl.Sheen and ctrl.Sheen.Parent then ctrl.Sheen.BackgroundColor3 = glow end
+				if ctrl.PhSheen and ctrl.PhSheen.Parent then ctrl.PhSheen.BackgroundColor3 = glow end
+				applyShadowTheme(ctrl)
+				if not ctrl.Docked then
+					ctrl.Card.BackgroundColor3 = UI.Theme.Background
+					ctrl.Card.BackgroundTransparency = glass
+				else
+					ctrl.Card.BackgroundColor3 = UI.Theme.Surface
+					ctrl.Card.BackgroundTransparency = ctrl.BaseTransp
+				end
+			end
+		end)
+	end)
 
 	if UserInputService then
 		connectSafe(UserInputService.InputChanged, function(input)
@@ -1752,24 +1972,23 @@ do
 					if delta.Magnitude >= 12 then
 						ctrl.Detach(getMousePos())
 						act.startPos = input.Position
-						act.startCardPos = ctrl.Card.Position
+						act.startCenter = Vector2.new(ctrl.Main.Position.X.Offset, ctrl.Main.Position.Y.Offset)
 					end
 				else
-					local w, h = ctrl.Card.Size.X.Offset, ctrl.Card.Size.Y.Offset
-					local nx, ny = clampToViewport(act.startCardPos.X.Offset + delta.X, act.startCardPos.Y.Offset + delta.Y, w, h)
-					ctrl.Card.Position = UDim2.fromOffset(nx, ny)
-					syncShadow(ctrl)
+					local w, h = ctrl.Main.Size.X.Offset, ctrl.Main.Size.Y.Offset
+					local cx, cy = clampCenterToViewport(act.startCenter.X + delta.X, act.startCenter.Y + delta.Y, w, h)
+					ctrl.Main.Position = UDim2.fromOffset(cx, cy)
 					setPlaceholderHL(ctrl, isOverSlot(ctrl, getMousePos()))
 				end
 			elseif act.mode == "resize" and not ctrl.Docked then
 				local vp = getViewport()
-				local maxW = math.max(ctrl.MinSize.X, vp.X - ctrl.Card.Position.X.Offset - 8)
-				local maxH = math.max(ctrl.MinSize.Y, vp.Y - ctrl.Card.Position.Y.Offset - 8)
+				local maxW = math.max(ctrl.MinSize.X, vp.X - act.topLeft.X - 8)
+				local maxH = math.max(ctrl.MinSize.Y, vp.Y - act.topLeft.Y - 8)
 				local nw = math.clamp(act.startSize.X + delta.X, ctrl.MinSize.X, maxW)
 				local nh = math.clamp(act.startSize.Y + delta.Y, ctrl.MinSize.Y, maxH)
-				ctrl.Card.Size = UDim2.fromOffset(nw, nh)
+				ctrl.Main.Size = UDim2.fromOffset(nw, nh)
+				ctrl.Main.Position = UDim2.fromOffset(act.topLeft.X + nw * 0.5, act.topLeft.Y + nh * 0.5)
 				ctrl.FloatSize = Vector2.new(nw, nh)
-				syncShadow(ctrl)
 			end
 		end)
 		connectSafe(UserInputService.InputEnded, function(input)
