@@ -4286,6 +4286,7 @@ do
 	DynSec:AddSlider({ Name = "Opacity", Min = 0.15, Max = 1.0, Default = 0.95, Increment = 0.02, Flag = "Wing_Opacity" })
 	DynSec:AddSlider({ Name = "Neon glow", Min = 1.0, Max = 10.0, Default = 5.0, Increment = 0.1, Flag = "Wing_Brightness" })
 	DynSec:AddSlider({ Name = "Y offset", Min = -1.5, Max = 1.5, Default = 0.35, Increment = 0.05, Flag = "Wing_YOffset" })
+	DynSec:AddSlider({ Name = "Back offset", Min = -0.5, Max = 2.0, Default = 0.02, Increment = 0.02, Flag = "Wing_BackOffset" })
 
 	-- Continuous 16-segment cubic Bézier Beam ribbon per wing:
 	-- zero strip seams, zero z-fighting, real dynamic bending & HDR additive Neon!
@@ -4435,7 +4436,9 @@ do
 				local rightV = cf.RightVector
 				local upV = cf.UpVector
 				local backV = -cf.LookVector
-				local backDist = (torso.Size and torso.Size.Z or 1) * 0.5 + 0.02
+				local backOff = tonumber(BlueSix.Flags.Wing_BackOffset)
+				if backOff == nil then backOff = 0.02 end
+				local backDist = (torso.Size and torso.Size.Z or 1) * 0.5 + backOff
 				local anchor = cf.Position + backV * backDist + upV * yOff
 				local span = WING_SPAN * sc
 				local h = WING_HEIGHT * sc
