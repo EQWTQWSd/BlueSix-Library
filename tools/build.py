@@ -1,0 +1,332 @@
+"""
+BlueSix build pipeline
+----------------------
+1. Renders the monochrome tab icons (assets/svg/*.svg -> assets/icons/*.png, white on transparent)
+2. Prepares the logo (assets/logo.png) and the soft glass shadow (assets/shadow.png)
+3. Embeds every PNG as base64 into the library and writes:
+     dist/BlueSix.lua        -> library only   (return Library)
+     dist/BlueSix_Demo.lua   -> library + demo (paste straight into the executor)
+
+Usage:  python tools/build.py
+Requires: pip install pillow resvg-py
+"""
+import base64
+import hashlib
+import math
+import os
+import re
+import struct
+import sys
+import wave
+
+from PIL import Image, ImageDraw, ImageFilter
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ASSETS = os.path.join(ROOT, "assets")
+SVG_DIR = os.path.join(ASSETS, "svg")
+ICON_DIR = os.path.join(ASSETS, "icons")
+DIST = os.path.join(ROOT, "dist")
+SRC = os.path.join(ROOT, "src")
+LOGO_SRC = os.path.join(ROOT, "BlueSix icon.png")
+
+ICON_PX = 128
+
+
+# --------------------------------------------------------------------------
+# Icon sources (24x24 grid, 2px round strokes, white)
+# --------------------------------------------------------------------------
+def gear_path(cx=12.0, cy=12.0, teeth=8, r_out=9.5, r_in=7.3, tooth=0.40):
+    pts = []
+    step = 2 * math.pi / teeth
+    for i in range(teeth):
+        a = i * step - math.pi / 2
+        half = step * tooth / 2
+        # Gentler chamfered 8-tooth geometry paired with round linejoin for a Lucide-style cog
+        for ang, r in (
+            (a - half * 1.15, r_in),
+            (a - half * 0.65, r_out),
+            (a + half * 0.65, r_out),
+            (a + half * 1.15, r_in),
+        ):
+            pts.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
+    return "M" + " L".join(f"{x:.3f} {y:.3f}" for x, y in pts) + " Z"
+
+
+ICONS = {
+    "profile": """
+        <circle cx="12" cy="8" r="4"/>
+        <path d="M4.5 21v-.5A6.5 6.5 0 0 1 11 14h2a6.5 6.5 0 0 1 6.5 6.5v.5"/>""",
+    "home": """
+        <path d="M3 10.6 12 3.2l9 7.4"/>
+        <path d="M5.2 9v10.3c0 .9.7 1.7 1.7 1.7h3.4v-5.4c0-.6.5-1 1-1h1.4c.6 0 1 .4 1 1V21h3.4c1 0 1.7-.8 1.7-1.7V9"/>""",
+    "aim": """
+        <circle cx="12" cy="12" r="7.5"/>
+        <path d="M12 2v4.2M12 17.8V22M2 12h4.2M17.8 12H22"/>
+        <circle cx="12" cy="12" r="1.3" fill="#fff" stroke="none"/>""",
+    "vision": """
+        <path d="M2.2 12.4a1 1 0 0 1 0-.8C3.9 7.9 7.6 5.2 12 5.2s8.1 2.7 9.8 6.4a1 1 0 0 1 0 .8c-1.7 3.7-5.4 6.4-9.8 6.4s-8.1-2.7-9.8-6.4"/>
+        <circle cx="12" cy="12" r="3.1"/>""",
+    "movement": """
+        <path d="M12.5 5.5 19 12l-6.5 6.5"/>
+        <path d="M18.6 12H8.5"/>
+        <path d="M3 8h4M2 12h3M3 16h4"/>""",
+    "music": """
+        <path d="M9 18V5.6c0-.5.4-1 .9-1.1l9.5-1.8c.6-.1 1.1.4 1.1 1V16"/>
+        <path d="M9 9.2l11.5-2.2"/>
+        <circle cx="6" cy="18" r="3"/>
+        <circle cx="17.5" cy="16" r="3"/>""",
+    "playerlist": """
+        <circle cx="9" cy="7.5" r="3.8"/>
+        <path d="M2.5 21v-.6A5.9 5.9 0 0 1 8.4 14.5h1.2a5.9 5.9 0 0 1 5.9 5.9v.6"/>
+        <path d="M15.5 3.9a3.8 3.8 0 0 1 0 7.2"/>
+        <path d="M18.2 14.9a5.9 5.9 0 0 1 3.3 5.3v.8"/>""",
+    "logs": """
+        <path d="M14.5 2.8H7a2 2 0 0 0-2 2v14.4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7.3z"/>
+        <path d="M14.2 3v3.8c0 .6.5 1 1 1H19"/>
+        <path d="M8.7 12.5h6.6M8.7 16.5h6.6M8.7 8.5h2.4"/>""",
+    "serverlogs": """
+        <rect x="3" y="3" width="18" height="7.6" rx="2.2"/>
+        <rect x="3" y="13.4" width="18" height="7.6" rx="2.2"/>
+        <path d="M7 6.8h.01M7 17.2h.01" stroke-width="2.8"/>
+        <path d="M11.5 6.8h5.5M11.5 17.2h5.5"/>""",
+    "settings": f"""
+        <path d="{gear_path()}"/>
+        <circle cx="12" cy="12" r="3.1"/>""",
+}
+
+
+def svg_doc(body):
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" '
+        'fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">'
+        f"{body}</svg>"
+    )
+
+
+def render_icons():
+    import resvg_py
+
+    os.makedirs(SVG_DIR, exist_ok=True)
+    os.makedirs(ICON_DIR, exist_ok=True)
+    for name, body in ICONS.items():
+        svg_path = os.path.join(SVG_DIR, name + ".svg")
+        # Only write the default SVG if the user has not customised it.
+        if not os.path.exists(svg_path):
+            with open(svg_path, "w", encoding="utf-8") as f:
+                f.write(svg_doc(body))
+        with open(svg_path, encoding="utf-8") as f:
+            svg = f.read()
+        png = bytes(resvg_py.svg_to_bytes(svg_string=svg, width=ICON_PX, height=ICON_PX))
+        with open(os.path.join(ICON_DIR, name + ".png"), "wb") as f:
+            f.write(png)
+    print(f"  icons   : {len(ICONS)} rendered -> assets/icons")
+
+
+# --------------------------------------------------------------------------
+# Logo + shadow
+# --------------------------------------------------------------------------
+def build_logo():
+    im = Image.open(LOGO_SRC).convert("RGBA")
+    bbox = im.getchannel("A").getbbox()
+    im = im.crop(bbox)
+    side = max(im.size)
+    pad = int(side * 0.04)
+    canvas = Image.new("RGBA", (side + pad * 2, side + pad * 2), (0, 0, 0, 0))
+    canvas.paste(im, ((canvas.width - im.width) // 2, (canvas.height - im.height) // 2), im)
+    canvas = canvas.resize((256, 256), Image.LANCZOS)
+    canvas.save(os.path.join(ASSETS, "logo.png"), optimize=True)
+    print("  logo    : assets/logo.png (256x256)")
+
+
+def build_shadow():
+    # 512px 9-slice: rect 96..416, radius 35, blur sigma 16, hollow centre, white RGB + alpha.
+    # At spread=44 (SliceScale=44/96) corner radius matches WINDOW_RADIUS=16.
+    # Keep in sync with SHADOW = { Pad = 96, Slice = Rect.new(140,140,372,372) } in the library.
+    size, pad, radius, sigma = 512, 96, 35, 16
+    ss = 2  # supersample the masks
+    mask = Image.new("L", (size * ss, size * ss), 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        (pad * ss, pad * ss, (size - pad) * ss, (size - pad) * ss), radius=radius * ss, fill=255)
+    mask = mask.resize((size, size), Image.LANCZOS)
+    blurred = mask.filter(ImageFilter.GaussianBlur(sigma))
+    inner = Image.new("L", (size * ss, size * ss), 0)
+    ins = 2
+    ImageDraw.Draw(inner).rounded_rectangle(
+        ((pad + ins) * ss, (pad + ins) * ss, (size - pad - ins) * ss, (size - pad - ins) * ss),
+        radius=(radius - ins) * ss, fill=255)
+    inner = inner.resize((size, size), Image.LANCZOS)
+    alpha = blurred.copy()
+    px_a, px_i = alpha.load(), inner.load()
+    for y in range(size):
+        for x in range(size):
+            px_a[x, y] = int(px_a[x, y] * (1 - px_i[x, y] / 255))
+    out = Image.new("RGBA", (size, size), (255, 255, 255, 0))
+    out.putalpha(alpha)
+    out.save(os.path.join(ASSETS, "shadow.png"), optimize=True)
+    print("  shadow  : assets/shadow.png (9-slice)")
+
+
+def build_pill_shadow():
+    # 256px 9-slice pill halo: pad 56, radius 72 (full semicircle ends), sigma 12, white RGB + alpha.
+    # Keep in sync with PILL_SHADOW = { Pad = 56, Slice = Rect.new(124,124,132,132) } in the library.
+    size, pad, radius, sigma = 256, 56, 72, 12
+    ss = 2
+    mask = Image.new("L", (size * ss, size * ss), 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        (pad * ss, pad * ss, (size - pad) * ss, (size - pad) * ss), radius=radius * ss, fill=255)
+    mask = mask.resize((size, size), Image.LANCZOS)
+    alpha = mask.filter(ImageFilter.GaussianBlur(sigma))
+    out = Image.new("RGBA", (size, size), (255, 255, 255, 0))
+    out.putalpha(alpha)
+    out.save(os.path.join(ASSETS, "pill_shadow.png"), optimize=True)
+    print("  pill    : assets/pill_shadow.png (9-slice)")
+
+
+SFX_DIR = os.path.join(ASSETS, "sfx")
+SFX_RATE = 22050
+
+
+def _write_wav(path, samples):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with wave.open(path, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(SFX_RATE)
+        frames = bytearray()
+        for s in samples:
+            v = max(-1.0, min(1.0, s))
+            frames += struct.pack("<h", int(v * 32767))
+        wf.writeframes(bytes(frames))
+
+
+def _env(t, dur, attack=0.004, decay=6.0):
+    if t < attack:
+        return t / max(attack, 1e-6)
+    u = (t - attack) / max(dur - attack, 1e-6)
+    return math.exp(-decay * u) * (1.0 - min(1.0, max(0.0, (t - (dur - 0.006)) / 0.006)))
+
+
+def _sweep(dur, f0, f1, gain=0.4, attack=0.004, decay=5.5, harmonic=0.0):
+    n = int(SFX_RATE * dur)
+    out = []
+    phase = 0.0
+    for i in range(n):
+        t = i / SFX_RATE
+        u = t / dur
+        freq = f0 + (f1 - f0) * (1 - (1 - u) ** 2)
+        phase += 2 * math.pi * freq / SFX_RATE
+        w = math.sin(phase) + harmonic * math.sin(2 * phase)
+        out.append(w * _env(t, dur, attack, decay) * gain)
+    return out
+
+
+def _chime(notes, dur, gain=0.35, attack=0.004, decay=5.0):
+    n = int(SFX_RATE * dur)
+    out = [0.0] * n
+    for start, freq, amp in notes:
+        i0 = int(start * SFX_RATE)
+        local_dur = max(0.02, dur - start)
+        for i in range(i0, n):
+            t = (i - i0) / SFX_RATE
+            e = _env(t, local_dur, attack, decay)
+            w = math.sin(2 * math.pi * freq * t) + 0.18 * math.sin(4 * math.pi * freq * t)
+            out[i] += w * e * gain * amp
+    return out
+
+
+def build_sfx():
+    specs = {
+        "hover":      _sweep(0.035, 1650, 1420, gain=0.14, attack=0.002, decay=11.0),
+        "click":      _sweep(0.055, 880,  420,  gain=0.34, attack=0.002, decay=8.5, harmonic=0.15),
+        "toggle_on":  _chime([(0.0, 587.3, 0.8), (0.035, 880.0, 1.0)], 0.14, gain=0.28, decay=6.0),
+        "toggle_off": _chime([(0.0, 659.3, 0.8), (0.035, 440.0, 0.9)], 0.13, gain=0.26, decay=6.5),
+        "tab":        _sweep(0.070, 620,  940,  gain=0.20, attack=0.005, decay=7.0, harmonic=0.12),
+        "open":       _sweep(0.180, 260,  580,  gain=0.26, attack=0.014, decay=3.8, harmonic=0.20),
+        "close":      _sweep(0.170, 540,  220,  gain=0.24, attack=0.008, decay=4.2, harmonic=0.15),
+        "notify":     _chime([(0.0, 784.0, 0.85), (0.065, 1174.7, 1.0)], 0.24, gain=0.28, decay=5.2),
+        "ready":      _chime([(0.0, 523.3, 0.7), (0.06, 659.3, 0.85), (0.12, 784.0, 1.0), (0.18, 1046.5, 0.9)], 0.42, gain=0.30, decay=4.2),
+        "error":      _chime([(0.0, 240.0, 1.0), (0.075, 185.0, 0.9)], 0.18, gain=0.30, decay=6.0),
+    }
+    for name, samples in specs.items():
+        _write_wav(os.path.join(SFX_DIR, name + ".wav"), samples)
+    print(f"  sfx     : {len(specs)} synthesized -> assets/sfx")
+
+
+# --------------------------------------------------------------------------
+# Bundle
+# --------------------------------------------------------------------------
+def collect_assets():
+    files = {
+        "logo": os.path.join(ASSETS, "logo.png"),
+        "shadow": os.path.join(ASSETS, "shadow.png"),
+        "pill_shadow": os.path.join(ASSETS, "pill_shadow.png"),
+    }
+    for fn in sorted(os.listdir(ICON_DIR)):
+        if fn.lower().endswith(".png"):
+            files[os.path.splitext(fn)[0]] = os.path.join(ICON_DIR, fn)
+    data, h = {}, hashlib.sha1()
+    for name, path in files.items():
+        with open(path, "rb") as f:
+            raw = f.read()
+        h.update(name.encode()); h.update(raw)
+        data[name] = base64.b64encode(raw).decode("ascii")
+
+    sfx = {}
+    if os.path.isdir(SFX_DIR):
+        for fn in sorted(os.listdir(SFX_DIR)):
+            if fn.lower().endswith(".wav"):
+                name = os.path.splitext(fn)[0]
+                with open(os.path.join(SFX_DIR, fn), "rb") as f:
+                    raw = f.read()
+                h.update(b"sfx:"); h.update(name.encode()); h.update(raw)
+                sfx[name] = base64.b64encode(raw).decode("ascii")
+    return data, sfx, h.hexdigest()[:10]
+
+
+def bundle():
+    os.makedirs(DIST, exist_ok=True)
+    assets, sfx, version = collect_assets()
+    entries = ",\n".join(f'\t["{k}"] = "{v}"' for k, v in assets.items())
+    sfx_entries = ",\n".join(f'\t["{k}"] = "{v}"' for k, v in sfx.items())
+    asset_block = (
+        f'local EMBEDDED_ASSETS, ASSET_VERSION = {{\n{entries}\n}}, "{version}"\n'
+        f'local EMBEDDED_SOUNDS = {{\n{sfx_entries}\n}}'
+    )
+
+    with open(os.path.join(SRC, "BlueSixLib.lua"), encoding="utf-8") as f:
+        lib = f.read()
+    marker = re.compile(r"^local EMBEDDED_ASSETS, ASSET_VERSION = .*--@@BLUESIX_ASSETS@@$", re.M)
+    if not marker.search(lib):
+        sys.exit("asset marker not found in src/BlueSixLib.lua")
+    lib_built = marker.sub(lambda _: asset_block, lib, count=1)
+    with open(os.path.join(DIST, "BlueSix.lua"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(lib_built)
+
+    with open(os.path.join(SRC, "Example.lua"), encoding="utf-8") as f:
+        demo = f.read()
+    loader = re.compile(r"^local BlueSix = .*--@@LOAD_LIBRARY@@$", re.M)
+    if not loader.search(demo):
+        sys.exit("loader marker not found in src/Example.lua")
+    inline = "local BlueSix = (function()\n" + lib_built + "\nend)()"
+    demo_built = loader.sub(lambda _: inline, demo, count=1)
+    with open(os.path.join(DIST, "BlueSix_Demo.lua"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(demo_built)
+    with open(os.path.join(DIST, "BlueSix_API.lua"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(demo_built)
+
+    kb = lambda p: os.path.getsize(p) / 1024
+    print(f"  bundle  : dist/BlueSix.lua ({kb(os.path.join(DIST, 'BlueSix.lua')):.0f} KB), "
+          f"dist/BlueSix_Demo.lua ({kb(os.path.join(DIST, 'BlueSix_Demo.lua')):.0f} KB), "
+          f"dist/BlueSix_API.lua ({kb(os.path.join(DIST, 'BlueSix_API.lua')):.0f} KB), asset version {version}")
+
+
+if __name__ == "__main__":
+    print("BlueSix build")
+    render_icons()
+    build_logo()
+    build_shadow()
+    build_pill_shadow()
+    build_sfx()
+    if "--assets-only" not in sys.argv:
+        bundle()
+    print("done.")

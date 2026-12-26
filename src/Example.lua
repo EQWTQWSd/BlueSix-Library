@@ -1,0 +1,1702 @@
+--[[
+	BlueSix  -  UI demo / template
+	Pure UI only: every callback is a placeholder you can wire to your own core later.
+
+	In the bundled build (dist/BlueSix_Demo.lua) the line below is replaced by the
+	whole library, so the file can be pasted straight into an executor.
+]]
+local BlueSix = loadstring(readfile("BlueSix/BlueSix.lua"))() --@@LOAD_LIBRARY@@
+
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+
+local Window = BlueSix:CreateWindow({
+	Title     = "BlueSix",
+	Subtitle  = "Premium  •  v" .. BlueSix.Version,
+	Status    = "Ready",
+	ToggleKey = Enum.KeyCode.RightShift,
+	Blur      = true,
+	Intro     = {
+		Title     = "BlueSix",
+		Subtitle  = "Loading BlueSix...",
+		ReadyText = "Ready",
+		Duration  = 2.2,
+	},
+	-- Size   = Vector2.new(720, 470),
+	-- Theme  = "Midnight",            -- Midnight | BlueSix | Amethyst | Frost
+})
+
+local Tabs = {
+	Profile  = Window:AddTab({ Name = "Profile",     Icon = "profile",    Description = "Your account at a glance" }),
+	Home     = Window:AddTab({ Name = "Home",        Icon = "home",       Description = "Welcome back" }),
+	Aim      = Window:AddTab({ Name = "Aim",         Icon = "aim",        Description = "Aim assistance settings" }),
+	Vision   = Window:AddTab({ Name = "Vision",      Icon = "vision",     Description = "ESP & visual settings" }),
+	Movement = Window:AddTab({ Name = "Movement",    Icon = "movement",   Description = "Character movement" }),
+	Music    = Window:AddTab({ Name = "Music",       Icon = "music",      Description = "Play your own soundtrack" }),
+	Players  = Window:AddTab({ Name = "Players",     Icon = "playerlist", Description = "Everyone in this server" }),
+	Logs     = Window:AddTab({ Name = "Logs",        Icon = "logs",       Description = "Script activity", Columns = 1 }),
+	Server   = Window:AddTab({ Name = "Server Logs", Icon = "serverlogs", Description = "Joins, leaves and chat", Columns = 1 }),
+	Settings = Window:AddTab({ Name = "Settings",    Icon = "settings",   Description = "Customize BlueSix" }),
+}
+
+local function placeholder(name)
+	return function(value)
+		print(("[BlueSix] %s -> %s"):format(name, tostring(value)))
+	end
+end
+
+local function escapeRich(str)
+	return (tostring(str or ""):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
+end
+
+local function getProp(obj, prop, fallback)
+	local ok, val = pcall(function() return obj[prop] end)
+	if ok and val ~= nil then return val end
+	return fallback
+end
+
+local ProfileUI = {}
+local ScriptLog, ServerLog
+local CoreConns = {}
+local CoreCleanup = {}
+
+local function getServiceSafe(name)
+	local ok, svc = pcall(function() return game:GetService(name) end)
+	return ok and svc or nil
+end
+
+local function coreConnect(sig, fn)
+	if not sig then return nil end
+	local ok, c = pcall(function() return sig:Connect(fn) end)
+	if ok and c then
+		table.insert(CoreConns, c)
+		return c
+	end
+	return nil
+end
+
+local function logActivity(text, kind)
+	if ScriptLog and ScriptLog.Log then
+		pcall(function() ScriptLog:Log(text, kind or "info") end)
+	end
+end
+
+local function isMasterOn()
+	return BlueSix.Flags.Master ~= false
+end
+
+local function getCharParts(player)
+	local p = player or LocalPlayer
+	if not p then return nil, nil, nil end
+	local ok, char = pcall(function() return p.Character end)
+	if not ok or not char then return nil, nil, nil end
+	local hum, root
+	pcall(function() hum = char:FindFirstChildOfClass("Humanoid") end)
+	pcall(function() root = char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart end)
+	return char, hum, root
+end
+
+local function isTeammate(player)
+	if not player or player == LocalPlayer then return true end
+	local ok, same = pcall(function()
+		return LocalPlayer.Team ~= nil and player.Team == LocalPlayer.Team
+	end)
+	return ok and same or false
+end
+
+local function getGuiRoot()
+	local ok, hui = pcall(function() return typeof(gethui) == "function" and gethui() end)
+	if ok and hui then return hui end
+	local cg = getServiceSafe("CoreGui")
+	if cg then return cg end
+	local ok2, pg = pcall(function() return LocalPlayer:WaitForChild("PlayerGui") end)
+	return ok2 and pg or nil
+end
+
+local RunService       = getServiceSafe("RunService")
+local UserInputService = getServiceSafe("UserInputService")
+local Lighting         = getServiceSafe("Lighting")
+local SoundService     = getServiceSafe("SoundService")
+local GuiService       = getServiceSafe("GuiService")
+
+local function getMouseScreenPos()
+	if not UserInputService then return Vector2.zero end
+	local okM, m = pcall(function() return UserInputService:GetMouseLocation() end)
+	if not okM or typeof(m) ~= "Vector2" then return Vector2.zero end
+	return m
+end
+
+local function getGuiInsetVec()
+	if not GuiService then return Vector2.zero end
+	local ok, v = pcall(function() return GuiService:GetGuiInset() end)
+	return (ok and typeof(v) == "Vector2") and v or Vector2.zero
+end
+
+local mouseBindAliases = {
+	MouseButton1 = Enum.UserInputType.MouseButton1, MB1 = Enum.UserInputType.MouseButton1, LMB = Enum.UserInputType.MouseButton1,
+	MouseButton2 = Enum.UserInputType.MouseButton2, MB2 = Enum.UserInputType.MouseButton2, RMB = Enum.UserInputType.MouseButton2,
+	MouseButton3 = Enum.UserInputType.MouseButton3, MB3 = Enum.UserInputType.MouseButton3, MMB = Enum.UserInputType.MouseButton3,
+}
+
+local function toKeyEnum(k)
+	if typeof(k) == "EnumItem" then return k end
+	if type(k) == "string" and k ~= "" and k ~= "None" then
+		if mouseBindAliases[k] then return mouseBindAliases[k] end
+		local ok, v = pcall(function() return Enum.KeyCode[k] end)
+		return ok and v or nil
+	end
+	return nil
+end
+
+local function isKeyHeld(key)
+	local bind = toKeyEnum(key)
+	if not bind or not UserInputService then return false end
+	if bind.EnumType == Enum.UserInputType then
+		local ok, down = pcall(function() return UserInputService:IsMouseButtonPressed(bind) end)
+		return ok and down or false
+	end
+	local ok, down = pcall(function() return UserInputService:IsKeyDown(bind) end)
+	return ok and down or false
+end
+
+---------------------------------------------------------------------------
+-- Profile
+---------------------------------------------------------------------------
+do
+	local function playerCountText()
+		local count = #Players:GetPlayers()
+		local maxP = getProp(Players, "MaxPlayers", "?")
+		return ("%d / %s"):format(count, tostring(maxP))
+	end
+
+	-- LEFT: Game info --------------------------------------------------------
+	local GameSec = Tabs.Profile:AddSection({ Name = "Game Info", Side = "Left" })
+	local gameBanner = GameSec:AddImage({
+		Name = "GameBanner",
+		Image = ("rbxthumb://type=GameThumbnail&id=%d&w=768&h=432"):format(tonumber(game.PlaceId) or 0),
+		Height = 152,
+		ImageSize = UDim2.new(1, -12, 1, -12),
+		CornerRadius = 8,
+		ScaleType = Enum.ScaleType.Crop,
+	})
+	if tonumber(game.PlaceId) == 0 and tonumber(getProp(game, "GameId", 0)) > 0 then
+		gameBanner:Set(("rbxthumb://type=GameIcon&id=%d&w=150&h=150"):format(tonumber(game.GameId)))
+	end
+	local gameMeta = {
+		Name = "Loading...",
+		Creator = "Unknown",
+		Description = "",
+		Created = "-",
+		Updated = "-",
+	}
+	local gameParagraph = GameSec:AddParagraph({ Title = gameMeta.Name, Content = "" })
+	local function renderGameInfo()
+		local jobId = tostring(getProp(game, "JobId", ""))
+		local shortJob = jobId ~= "" and (string.sub(jobId, 1, 20) .. (#jobId > 20 and "..." or "")) or "N/A"
+		local lines = {
+			("Creator: %s"):format(escapeRich(gameMeta.Creator)),
+			("Place ID: %s"):format(tostring(getProp(game, "PlaceId", 0))),
+			("Universe ID: %s"):format(tostring(getProp(game, "GameId", 0))),
+			("Version: %s"):format(tostring(getProp(game, "PlaceVersion", 0))),
+			("Players: %s"):format(playerCountText()),
+			("Job ID: %s"):format(shortJob),
+			("Created: %s  •  Updated: %s"):format(gameMeta.Created, gameMeta.Updated),
+		}
+		if gameMeta.Description ~= "" then
+			table.insert(lines, "\n" .. escapeRich(gameMeta.Description))
+		end
+		gameParagraph:Set(gameMeta.Name, table.concat(lines, "\n"))
+	end
+	renderGameInfo()
+
+	GameSec:AddButton({ Name = "Copy Job ID", Description = "Copy current server Job ID", Callback = function()
+		if setclipboard then setclipboard(tostring(getProp(game, "JobId", ""))) end
+		BlueSix:Notify({ Title = "Copied", Content = "Job ID copied to clipboard", Duration = 2 })
+	end })
+
+	task.spawn(function()
+		local ok, info = pcall(function()
+			return game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId)
+		end)
+		if ok and type(info) == "table" then
+			gameMeta.Name = tostring(info.Name or ("Place " .. tostring(game.PlaceId)))
+			if type(info.Creator) == "table" then
+				gameMeta.Creator = ("%s (%s)"):format(tostring(info.Creator.Name or "Unknown"), tostring(info.Creator.CreatorType or "User"))
+			end
+			local desc = tostring(info.Description or ""):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+			if #desc > 140 then desc = string.sub(desc, 1, 137) .. "..." end
+			gameMeta.Description = desc
+			gameMeta.Created = tostring(info.Created or "-"):sub(1, 10)
+			gameMeta.Updated = tostring(info.Updated or "-"):sub(1, 10)
+		else
+			gameMeta.Name = "Place " .. tostring(getProp(game, "PlaceId", 0))
+		end
+		renderGameInfo()
+	end)
+
+	Players.PlayerAdded:Connect(function() renderGameInfo() end)
+	Players.PlayerRemoving:Connect(function() task.defer(renderGameInfo) end)
+
+	-- RIGHT: Avatar + Full account info --------------------------------------
+	local Account = Tabs.Profile:AddSection({ Name = "Account", Side = "Right" })
+	local userId = tonumber(getProp(LocalPlayer, "UserId", 0)) or 0
+	local avatar = Account:AddImage({
+		Name = "Avatar",
+		Image = ("rbxthumb://type=AvatarHeadShot&id=%d&w=420&h=420"):format(userId),
+		Height = 132,
+		ImageSize = UDim2.fromOffset(112, 112),
+		CornerRadius = UDim.new(1, 0),
+	})
+	task.spawn(function()
+		local ok, url = pcall(function()
+			return Players:GetUserThumbnailAsync(userId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size420x420)
+		end)
+		if ok and url and url ~= "" then
+			if ProfileUI.SetRealAvatar then ProfileUI.SetRealAvatar(url) end
+		end
+	end)
+
+	local accountAge = tonumber(getProp(LocalPlayer, "AccountAge", 0)) or 0
+	local createdEst = os.date("%Y-%m-%d", os.time() - accountAge * 86400)
+	local membership = getProp(LocalPlayer, "MembershipType", nil)
+	local membershipText = (membership and membership.Name) or "None"
+	local verified = getProp(LocalPlayer, "HasVerifiedBadge", false) and "Yes" or "No"
+	local locale = tostring(getProp(LocalPlayer, "LocaleId", "Unknown"))
+	local teamObj = getProp(LocalPlayer, "Team", nil)
+	local teamText = (teamObj and teamObj.Name) or "None"
+
+	local accountParagraph = Account:AddParagraph({
+		Title = "",
+		Content = "",
+	})
+	local realAvatarUrl = ("rbxthumb://type=AvatarHeadShot&id=%d&w=420&h=420"):format(userId)
+	local realDisplayName = escapeRich(getProp(LocalPlayer, "DisplayName", LocalPlayer.Name))
+	local realUsername = escapeRich(LocalPlayer.Name)
+	local function renderAccount(hideName, hideAvatar)
+		avatar:Set(hideAvatar and "" or realAvatarUrl)
+		accountParagraph:Set(
+			hideName and "Hidden" or realDisplayName,
+			(
+				"Username: %s\n" ..
+				"User ID: %s\n" ..
+				"Account age: %d days (~%s)\n" ..
+				"Membership: %s\n" ..
+				"Verified badge: %s\n" ..
+				"Locale: %s\n" ..
+				"Team: %s\n" ..
+				"Profile: %s"
+			):format(
+				hideName and "@hidden" or ("@" .. realUsername),
+				hideName and "Hidden" or tostring(userId),
+				accountAge, createdEst,
+				escapeRich(membershipText),
+				verified,
+				escapeRich(locale),
+				escapeRich(teamText),
+				hideName and "Hidden" or ("roblox.com/users/" .. tostring(userId) .. "/profile")
+			)
+		)
+	end
+	renderAccount(false, false)
+
+	Account:AddButton({ Name = "Copy User ID", Description = "Copy to clipboard", Callback = function()
+		if setclipboard then setclipboard(tostring(userId)) end
+		BlueSix:Notify({ Title = "Copied", Content = "User ID copied to clipboard", Duration = 2 })
+	end })
+	Account:AddButton({ Name = "Copy Username", Description = "Copy @username", Callback = function()
+		if setclipboard then setclipboard("@" .. tostring(LocalPlayer.Name)) end
+		BlueSix:Notify({ Title = "Copied", Content = "Username copied to clipboard", Duration = 2 })
+	end })
+
+	-- Save helpers for Hide system in Settings
+	ProfileUI.RenderAccount = renderAccount
+	ProfileUI.SetRealAvatar = function(url)
+		realAvatarUrl = url
+		if not (BlueSix.Flags.Hide_Avatar == true) then avatar:Set(url) end
+	end
+end
+
+---------------------------------------------------------------------------
+-- Home
+---------------------------------------------------------------------------
+do
+	local Welcome = Tabs.Home:AddSection({ Name = "Welcome", Side = "Left" })
+	local welcomeParagraph = Welcome:AddParagraph({ Title = "Hello, " .. LocalPlayer.DisplayName, Content = "BlueSix UI library preview. Every control on these pages is pure UI - plug your own features into the callbacks." })
+	ProfileUI.RenderWelcome = function(hideName)
+		welcomeParagraph:SetTitle("Hello, " .. (hideName and "Hidden" or LocalPlayer.DisplayName))
+	end
+	Welcome:AddButton({ Name = "Send a notification", Callback = function()
+		BlueSix:Notify({ Title = "BlueSix", Content = "This is a glass toast notification.", Duration = 4 })
+	end })
+	Welcome:AddButton({ Name = "Hide to status bar", Description = "Morphs the window into the island", Callback = function()
+		Window:Close()
+	end })
+	Welcome:AddButton({ Name = "Test island alert", Description = "Hides the UI and sends a status alert", Callback = function()
+		Window:Close()
+		task.delay(1.6, function()
+			BlueSix:Notify({ Title = "Island Alert", Content = "Dynamic status bar notification!", Duration = 3.5 })
+		end)
+	end })
+
+	local Quick = Tabs.Home:AddSection({ Name = "Quick toggles", Side = "Right" })
+	Quick:AddToggle({ Name = "Master switch", Default = true, Flag = "Master", Callback = function(v)
+		logActivity("Master switch -> " .. (v and "ON" or "OFF"), v and "success" or "warn")
+	end })
+	Quick:AddToggle({ Name = "Anti AFK", Flag = "AntiAFK", Callback = function(v)
+		logActivity("Anti AFK -> " .. (v and "ON" or "OFF"), v and "success" or "info")
+	end })
+
+	-- Anti-AFK core
+	local VirtualUser = getServiceSafe("VirtualUser")
+	local okIdled, idledSig = pcall(function() return LocalPlayer.Idled end)
+	if okIdled and idledSig then
+		coreConnect(idledSig, function()
+			if BlueSix.Flags.AntiAFK and VirtualUser then
+				pcall(function()
+					VirtualUser:CaptureController()
+					VirtualUser:ClickButton2(Vector2.zero)
+				end)
+				logActivity("Anti AFK prevented idle kick", "info")
+			end
+		end)
+	end
+
+	-- Panic key disables active gameplay features immediately
+	Quick:AddKeybind({ Name = "Panic key", Default = Enum.KeyCode.End, ShowMode = false, Flag = "PanicKey", OnPress = function()
+		local resetFlags = {
+			"Aim_Enabled", "ESP_Box", "ESP_Name", "ESP_Health", "ESP_Tracer",
+			"Fullbright", "InfJump", "Noclip", "Fly", "HighlightTarget",
+		}
+		for _, f in ipairs(resetFlags) do
+			if BlueSix.Options[f] then BlueSix.Options[f]:Set(false) end
+		end
+		if BlueSix.Options.WalkSpeed then BlueSix.Options.WalkSpeed:Set(16) end
+		if BlueSix.Options.JumpPower then BlueSix.Options.JumpPower:Set(50) end
+		if BlueSix.Options.CamFOV then BlueSix.Options.CamFOV:Set(70) end
+		if CoreCleanup.StopMusic then CoreCleanup.StopMusic() end
+		if CoreCleanup.StopSpectate then CoreCleanup.StopSpectate() end
+		logActivity("PANIC KEY triggered - all features disabled", "error")
+		BlueSix:Notify({ Title = "Panic", Content = "All features disabled", Duration = 2.5, Sound = "error" })
+	end })
+end
+
+---------------------------------------------------------------------------
+-- Aim
+---------------------------------------------------------------------------
+do
+	local General = Tabs.Aim:AddSection({ Name = "General", Side = "Left" })
+	General:AddToggle({ Name = "Enabled", Flag = "Aim_Enabled", Callback = function(v)
+		logActivity("Aim -> " .. (v and "ON" or "OFF"), v and "success" or "info")
+	end })
+	local AimKey = General:AddKeybind({ Name = "Aim key", Default = "E", Mode = "Hold", Flag = "Aim_Key" })
+	General:AddDropdown({ Name = "Target part", Options = { "Head", "Torso", "Random" }, Default = "Head", Flag = "Aim_Part" })
+	General:AddToggle({ Name = "Team check", Default = true, Flag = "Aim_Team" })
+
+	local Tuning = Tabs.Aim:AddSection({ Name = "Tuning", Side = "Right" })
+	Tuning:AddSlider({ Name = "FOV", Min = 10, Max = 500, Default = 120, Suffix = "px", Flag = "Aim_FOV" })
+	Tuning:AddSlider({ Name = "Smoothness", Min = 0, Max = 1, Default = 0.35, Increment = 0.01, Flag = "Aim_Smooth" })
+	Tuning:AddToggle({ Name = "Show FOV circle", Flag = "Aim_ShowFOV" })
+
+	-- ScreenGui FOV Circle (works on every executor without Drawing API)
+	local fovGui = Instance.new("ScreenGui")
+	fovGui.Name = "BlueSixFOV"
+	fovGui.IgnoreGuiInset = true
+	fovGui.ResetOnSpawn = false
+	fovGui.DisplayOrder = 9000
+	local fovCircle = Instance.new("Frame")
+	fovCircle.Name = "FOV"
+	fovCircle.AnchorPoint = Vector2.new(0.5, 0.5)
+	fovCircle.BackgroundTransparency = 1
+	fovCircle.Visible = false
+	fovCircle.Parent = fovGui
+	local fovCorner = Instance.new("UICorner")
+	fovCorner.CornerRadius = UDim.new(1, 0)
+	fovCorner.Parent = fovCircle
+	local fovStroke = Instance.new("UIStroke")
+	fovStroke.Thickness = 1.5
+	fovStroke.Transparency = 0.35
+	fovStroke.Color = Color3.fromRGB(255, 255, 255)
+	fovStroke.Parent = fovCircle
+	local rootGui = getGuiRoot()
+	if rootGui then pcall(function() fovGui.Parent = rootGui end) end
+	CoreCleanup.FovGui = fovGui
+
+	local aimPartsRandom = { "Head", "UpperTorso", "Torso", "HumanoidRootPart" }
+	local currentRandPart = "Head"
+	local lastRandTick = 0
+
+	local function getAimPart(char)
+		local choice = BlueSix.Flags.Aim_Part or "Head"
+		if choice == "Random" then
+			if os.clock() - lastRandTick > 0.35 then
+				lastRandTick = os.clock()
+				currentRandPart = aimPartsRandom[math.random(1, #aimPartsRandom)]
+			end
+			choice = currentRandPart
+		elseif choice == "Torso" then
+			local ok, p = pcall(function()
+				return char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or char:FindFirstChild("HumanoidRootPart")
+			end)
+			return ok and p or nil
+		end
+		local ok, p = pcall(function()
+			return char:FindFirstChild(choice) or char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
+		end)
+		return ok and p or nil
+	end
+
+	local function getClosestTarget(cam, fovRadius, mousePos)
+		local bestPart, bestDist = nil, fovRadius
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= LocalPlayer and (not BlueSix.Flags.Aim_Team or not isTeammate(plr)) then
+				local char, hum = getCharParts(plr)
+				if char and hum and (hum.Health == nil or hum.Health > 0) then
+					local part = getAimPart(char)
+					if part then
+						local okW, sp, onScreen = pcall(function() return cam:WorldToViewportPoint(part.Position) end)
+						if okW and onScreen and sp.Z > 0 then
+							local dist = (Vector2.new(sp.X, sp.Y) - mousePos).Magnitude
+							if dist < bestDist then
+								bestDist = dist
+								bestPart = part
+							end
+						end
+					end
+				end
+			end
+		end
+		return bestPart
+	end
+
+	if RunService then
+		coreConnect(RunService.RenderStepped, function()
+			if BlueSix.Unloaded then return end
+			local cam = workspace.CurrentCamera
+			local mouse = getMouseScreenPos()
+			local fov = tonumber(BlueSix.Flags.Aim_FOV) or 120
+			local master = isMasterOn()
+			local show = master and BlueSix.Flags.Aim_ShowFOV == true
+			fovCircle.Visible = show
+			if show then
+				fovCircle.Position = UDim2.fromOffset(mouse.X, mouse.Y)
+				fovCircle.Size = UDim2.fromOffset(fov * 2, fov * 2)
+				fovStroke.Color = (typeof(BlueSix.Flags.ESP_Color) == "Color3") and BlueSix.Flags.ESP_Color or BlueSix.Theme.Accent
+			end
+			if not (master and BlueSix.Flags.Aim_Enabled and cam) then return end
+			if BlueSix._ListeningKey then return end
+			if not AimKey:GetState() then return end
+			local target = getClosestTarget(cam, fov, mouse)
+			if target then
+				local smooth = math.clamp(tonumber(BlueSix.Flags.Aim_Smooth) or 0.35, 0, 1)
+				local alpha = math.clamp(1 - smooth * 0.92, 0.08, 1)
+				pcall(function()
+					local goal = CFrame.lookAt(cam.CFrame.Position, target.Position)
+					cam.CFrame = cam.CFrame:Lerp(goal, alpha)
+				end)
+			end
+		end)
+	end
+end
+
+---------------------------------------------------------------------------
+-- Vision
+---------------------------------------------------------------------------
+do
+	local Esp = Tabs.Vision:AddSection({ Name = "ESP", Side = "Left" })
+	Esp:AddToggle({ Name = "Boxes", Flag = "ESP_Box" })
+	Esp:AddToggle({ Name = "Names", Flag = "ESP_Name" })
+	Esp:AddToggle({ Name = "Health bar", Flag = "ESP_Health" })
+	Esp:AddToggle({ Name = "Tracers", Flag = "ESP_Tracer" })
+	Esp:AddColorPicker({ Name = "ESP color", Default = Color3.fromRGB(120, 165, 255), Flag = "ESP_Color" })
+	Esp:AddDropdown({ Name = "Elements", Multi = true, Options = { "Distance", "Weapon", "Chams", "Skeleton" }, Default = { "Distance" }, Flag = "ESP_Extra" })
+
+	-- Save original Lighting / Camera FOV for clean restore
+	local origLighting = {}
+	if Lighting then
+		pcall(function()
+			origLighting = {
+				Brightness     = Lighting.Brightness,
+				ClockTime      = Lighting.ClockTime,
+				FogEnd         = Lighting.FogEnd,
+				GlobalShadows  = Lighting.GlobalShadows,
+				Ambient        = Lighting.Ambient,
+				OutdoorAmbient = Lighting.OutdoorAmbient,
+			}
+		end)
+	end
+	local origCamFOV = 70
+	pcall(function()
+		if workspace.CurrentCamera then origCamFOV = workspace.CurrentCamera.FieldOfView end
+	end)
+
+	local function applyFullbright(on)
+		if not Lighting then return end
+		pcall(function()
+			if on then
+				Lighting.Brightness     = 2
+				Lighting.ClockTime      = 14
+				Lighting.FogEnd         = 1e5
+				Lighting.GlobalShadows  = false
+				Lighting.Ambient        = Color3.fromRGB(178, 178, 178)
+				Lighting.OutdoorAmbient = Color3.fromRGB(178, 178, 178)
+			else
+				for k, v in pairs(origLighting) do Lighting[k] = v end
+			end
+		end)
+	end
+
+	local World = Tabs.Vision:AddSection({ Name = "World", Side = "Right" })
+	World:AddToggle({ Name = "Fullbright", Flag = "Fullbright", Callback = function(v)
+		applyFullbright(v)
+		logActivity("Fullbright -> " .. (v and "ON" or "OFF"), v and "success" or "info")
+	end })
+	World:AddSlider({ Name = "Field of view", Min = 30, Max = 120, Default = 70, Suffix = "°", Flag = "CamFOV", Callback = function(v)
+		pcall(function()
+			if workspace.CurrentCamera then workspace.CurrentCamera.FieldOfView = v end
+		end)
+	end })
+	World:AddSlider({ Name = "Max distance", Min = 50, Max = 5000, Default = 1500, Increment = 50, Suffix = " studs", Flag = "ESP_Dist" })
+
+	CoreCleanup.RestoreWorld = function()
+		applyFullbright(false)
+		pcall(function()
+			if workspace.CurrentCamera then workspace.CurrentCamera.FieldOfView = origCamFOV end
+		end)
+	end
+
+	-- ScreenGui-based ESP (Box, Name/Distance/Weapon, Health bar, Tracer, Skeleton) + Highlight Chams
+	local espGui = Instance.new("ScreenGui")
+	espGui.Name = "BlueSixESP"
+	espGui.IgnoreGuiInset = true
+	espGui.ResetOnSpawn = false
+	espGui.DisplayOrder = 8999
+	local rootGui = getGuiRoot()
+	if rootGui then pcall(function() espGui.Parent = rootGui end) end
+	CoreCleanup.EspGui = espGui
+
+	local R15_BONES = {
+		{ "Head", "UpperTorso" }, { "UpperTorso", "LowerTorso" },
+		{ "UpperTorso", "LeftUpperArm" }, { "LeftUpperArm", "LeftLowerArm" }, { "LeftLowerArm", "LeftHand" },
+		{ "UpperTorso", "RightUpperArm" }, { "RightUpperArm", "RightLowerArm" }, { "RightLowerArm", "RightHand" },
+		{ "LowerTorso", "LeftUpperLeg" }, { "LeftUpperLeg", "LeftLowerLeg" }, { "LeftLowerLeg", "LeftFoot" },
+		{ "LowerTorso", "RightUpperLeg" }, { "RightUpperLeg", "RightLowerLeg" }, { "RightLowerLeg", "RightFoot" },
+	}
+	local R6_BONES = {
+		{ "Head", "Torso" }, { "Torso", "Left Arm" }, { "Torso", "Right Arm" },
+		{ "Torso", "Left Leg" }, { "Torso", "Right Leg" },
+	}
+	local espCache = {}
+
+	local function makeLine(parent)
+		local f = Instance.new("Frame")
+		f.AnchorPoint = Vector2.new(0.5, 0.5)
+		f.BorderSizePixel = 0
+		f.Visible = false
+		f.Parent = parent
+		return f
+	end
+
+	local function setLine(f, p1, p2, col, thickness)
+		local dx, dy = p2.X - p1.X, p2.Y - p1.Y
+		local len = math.sqrt(dx * dx + dy * dy)
+		if len < 1 then f.Visible = false return end
+		f.Visible = true
+		f.Position = UDim2.fromOffset((p1.X + p2.X) * 0.5, (p1.Y + p2.Y) * 0.5)
+		f.Size = UDim2.fromOffset(len, thickness or 1.2)
+		f.Rotation = math.deg(math.atan2(dy, dx))
+		f.BackgroundColor3 = col
+	end
+
+	local function getEntry(plr)
+		local e = espCache[plr]
+		if e then return e end
+		local box = Instance.new("Frame")
+		box.BackgroundTransparency = 1
+		box.Visible = false
+		box.Parent = espGui
+		local stroke = Instance.new("UIStroke")
+		stroke.Thickness = 1.4
+		stroke.Parent = box
+
+		local nameLbl = Instance.new("TextLabel")
+		nameLbl.BackgroundTransparency = 1
+		nameLbl.AnchorPoint = Vector2.new(0.5, 1)
+		nameLbl.Size = UDim2.fromOffset(220, 16)
+		nameLbl.TextSize = 12
+		nameLbl.Font = Enum.Font.GothamBold
+		nameLbl.TextStrokeTransparency = 0.45
+		nameLbl.Visible = false
+		nameLbl.Parent = espGui
+
+		local hpBg = Instance.new("Frame")
+		hpBg.BorderSizePixel = 0
+		hpBg.BackgroundColor3 = Color3.fromRGB(16, 16, 20)
+		hpBg.BackgroundTransparency = 0.35
+		hpBg.Visible = false
+		hpBg.Parent = espGui
+		local hpFill = Instance.new("Frame")
+		hpFill.BorderSizePixel = 0
+		hpFill.AnchorPoint = Vector2.new(0, 1)
+		hpFill.Position = UDim2.fromScale(0, 1)
+		hpFill.Size = UDim2.fromScale(1, 1)
+		hpFill.Parent = hpBg
+
+		local tracer = makeLine(espGui)
+		local bones = {}
+		for i = 1, 14 do bones[i] = makeLine(espGui) end
+
+		e = { Box = box, Stroke = stroke, Name = nameLbl, HpBg = hpBg, HpFill = hpFill, Tracer = tracer, Bones = bones, Cham = nil }
+		espCache[plr] = e
+		return e
+	end
+
+	local function hideEntry(e)
+		e.Box.Visible = false
+		e.Name.Visible = false
+		e.HpBg.Visible = false
+		e.Tracer.Visible = false
+		for _, ln in ipairs(e.Bones) do ln.Visible = false end
+		if e.Cham then e.Cham.Enabled = false end
+	end
+
+	local function destroyEntry(plr)
+		local e = espCache[plr]
+		if not e then return end
+		pcall(function() e.Box:Destroy() end)
+		pcall(function() e.Name:Destroy() end)
+		pcall(function() e.HpBg:Destroy() end)
+		pcall(function() e.Tracer:Destroy() end)
+		for _, ln in ipairs(e.Bones) do pcall(function() ln:Destroy() end) end
+		if e.Cham then pcall(function() e.Cham:Destroy() end) end
+		espCache[plr] = nil
+	end
+
+	coreConnect(Players.PlayerRemoving, destroyEntry)
+	CoreCleanup.ClearESP = function()
+		for plr in pairs(espCache) do destroyEntry(plr) end
+	end
+
+	if RunService then
+		coreConnect(RunService.RenderStepped, function()
+			if BlueSix.Unloaded then return end
+			local cam = workspace.CurrentCamera
+			local master = isMasterOn()
+			local showBox = master and BlueSix.Flags.ESP_Box == true
+			local showName = master and BlueSix.Flags.ESP_Name == true
+			local showHP = master and BlueSix.Flags.ESP_Health == true
+			local showTracer = master and BlueSix.Flags.ESP_Tracer == true
+			local extra = (type(BlueSix.Flags.ESP_Extra) == "table") and BlueSix.Flags.ESP_Extra or {}
+			local showDist = extra.Distance == true
+			local showWeapon = extra.Weapon == true
+			local showChams = master and extra.Chams == true
+			local showSkel = master and extra.Skeleton == true
+			local anyESP = showBox or showName or showHP or showTracer or showChams or showSkel
+			if not anyESP or not cam then
+				for _, e in pairs(espCache) do hideEntry(e) end
+				return
+			end
+
+			local col = (typeof(BlueSix.Flags.ESP_Color) == "Color3") and BlueSix.Flags.ESP_Color or Color3.fromRGB(120, 165, 255)
+			local maxDist = tonumber(BlueSix.Flags.ESP_Dist) or 1500
+			local vp = cam.ViewportSize or Vector2.new(1280, 720)
+			local origin = Vector2.new(vp.X * 0.5, vp.Y)
+
+			-- Keep FOV slider active if game resets it
+			if BlueSix.Flags.CamFOV then
+				pcall(function()
+					if math.abs(cam.FieldOfView - BlueSix.Flags.CamFOV) > 0.5 then
+						cam.FieldOfView = BlueSix.Flags.CamFOV
+					end
+				end)
+			end
+
+			for _, plr in ipairs(Players:GetPlayers()) do
+				if plr ~= LocalPlayer then
+					local e = getEntry(plr)
+					local char, hum, root = getCharParts(plr)
+					if not (char and hum and root and (hum.Health == nil or hum.Health > 0)) then
+						hideEntry(e)
+					else
+						local okD, dist = pcall(function() return (root.Position - cam.CFrame.Position).Magnitude end)
+						dist = okD and dist or 0
+						if dist > maxDist then
+							hideEntry(e)
+						else
+							-- Chams
+							if showChams then
+								pcall(function()
+									if not e.Cham or e.Cham.Parent ~= char then
+										if e.Cham then e.Cham:Destroy() end
+										local hl = Instance.new("Highlight")
+										hl.Name = "BlueSixCham"
+										hl.FillTransparency = 0.65
+										hl.OutlineTransparency = 0.1
+										hl.Parent = char
+										e.Cham = hl
+									end
+									e.Cham.FillColor = col
+									e.Cham.OutlineColor = col
+									e.Cham.Enabled = true
+								end)
+							elseif e.Cham then
+								e.Cham.Enabled = false
+							end
+
+							-- Project top & bottom of character
+							local okT, topP, onTop = pcall(function() return cam:WorldToViewportPoint(root.Position + Vector3.new(0, 2.8, 0)) end)
+							local okB, botP, onBot = pcall(function() return cam:WorldToViewportPoint(root.Position - Vector3.new(0, 3.2, 0)) end)
+							if okT and okB and (onTop or onBot) and topP.Z > 0 and botP.Z > 0 then
+								local h = math.max(12, math.abs(botP.Y - topP.Y))
+								local w = h * 0.58
+								local cx = (topP.X + botP.X) * 0.5
+								local yTop = math.min(topP.Y, botP.Y)
+
+								if showBox then
+									e.Box.Visible = true
+									e.Box.Position = UDim2.fromOffset(cx - w * 0.5, yTop)
+									e.Box.Size = UDim2.fromOffset(w, h)
+									e.Stroke.Color = col
+								else
+									e.Box.Visible = false
+								end
+
+								if showName then
+									local txt = plr.DisplayName or plr.Name
+									if showDist then txt = txt .. ("  [%dm]"):format(math.floor(dist)) end
+									if showWeapon then
+										local okTool, tool = pcall(function() return char:FindFirstChildOfClass("Tool") end)
+										if okTool and tool then txt = txt .. "  • " .. tool.Name end
+									end
+									e.Name.Visible = true
+									e.Name.Position = UDim2.fromOffset(cx, yTop - 3)
+									e.Name.Text = txt
+									e.Name.TextColor3 = col
+								else
+									e.Name.Visible = false
+								end
+
+								if showHP then
+									local maxH = (hum.MaxHealth and hum.MaxHealth > 0) and hum.MaxHealth or 100
+									local pct = math.clamp((hum.Health or maxH) / maxH, 0, 1)
+									e.HpBg.Visible = true
+									e.HpBg.Position = UDim2.fromOffset(cx - w * 0.5 - 6, yTop)
+									e.HpBg.Size = UDim2.fromOffset(3, h)
+									e.HpFill.Size = UDim2.fromScale(1, pct)
+									e.HpFill.BackgroundColor3 = Color3.fromRGB(math.floor(255 * (1 - pct)), math.floor(220 * pct), 80)
+								else
+									e.HpBg.Visible = false
+								end
+
+								if showTracer then
+									setLine(e.Tracer, origin, Vector2.new(cx, yTop + h), col, 1.2)
+								else
+									e.Tracer.Visible = false
+								end
+
+								if showSkel then
+									local bones = char:FindFirstChild("UpperTorso") and R15_BONES or R6_BONES
+									for i = 1, 14 do
+										local pair = bones[i]
+										local ln = e.Bones[i]
+										if pair then
+											local pA, pB = char:FindFirstChild(pair[1]), char:FindFirstChild(pair[2])
+											if pA and pB then
+												local ok1, s1, o1 = pcall(function() return cam:WorldToViewportPoint(pA.Position) end)
+												local ok2, s2, o2 = pcall(function() return cam:WorldToViewportPoint(pB.Position) end)
+												if ok1 and ok2 and o1 and o2 and s1.Z > 0 and s2.Z > 0 then
+													setLine(ln, Vector2.new(s1.X, s1.Y), Vector2.new(s2.X, s2.Y), col, 1.2)
+												else
+													ln.Visible = false
+												end
+											else
+												ln.Visible = false
+											end
+										else
+											ln.Visible = false
+										end
+									end
+								else
+									for _, ln in ipairs(e.Bones) do ln.Visible = false end
+								end
+							else
+								e.Box.Visible = false
+								e.Name.Visible = false
+								e.HpBg.Visible = false
+								e.Tracer.Visible = false
+								for _, ln in ipairs(e.Bones) do ln.Visible = false end
+							end
+						end
+					end
+				end
+			end
+		end)
+	end
+end
+
+---------------------------------------------------------------------------
+-- Movement
+---------------------------------------------------------------------------
+do
+	local origWalk, origJump = 16, 50
+	local savedCanCollide = setmetatable({}, { __mode = "k" })
+	local flyBV, flyBG
+
+	local function stopFly()
+		if flyBV then pcall(function() flyBV:Destroy() end); flyBV = nil end
+		if flyBG then pcall(function() flyBG:Destroy() end); flyBG = nil end
+		local _, hum = getCharParts(LocalPlayer)
+		if hum then pcall(function() hum.PlatformStand = false end) end
+	end
+
+	local function restoreCollisions()
+		for part, orig in pairs(savedCanCollide) do
+			pcall(function() if part and part.Parent then part.CanCollide = orig end end)
+		end
+		table.clear(savedCanCollide)
+	end
+
+	local function applySpeedJump()
+		local _, hum = getCharParts(LocalPlayer)
+		if not hum then return end
+		pcall(function()
+			local ws = tonumber(BlueSix.Flags.WalkSpeed)
+			if ws then hum.WalkSpeed = ws end
+			local jp = tonumber(BlueSix.Flags.JumpPower)
+			if jp then
+				hum.UseJumpPower = true
+				hum.JumpPower = jp
+			end
+		end)
+	end
+
+	local Char = Tabs.Movement:AddSection({ Name = "Character", Side = "Left" })
+	Char:AddSlider({ Name = "WalkSpeed", Min = 16, Max = 200, Default = 16, Flag = "WalkSpeed", Callback = function(v)
+		local _, hum = getCharParts(LocalPlayer)
+		if hum then pcall(function() hum.WalkSpeed = v end) end
+	end })
+	Char:AddSlider({ Name = "JumpPower", Min = 50, Max = 300, Default = 50, Flag = "JumpPower", Callback = function(v)
+		local _, hum = getCharParts(LocalPlayer)
+		if hum then pcall(function() hum.UseJumpPower = true; hum.JumpPower = v end) end
+	end })
+	Char:AddToggle({ Name = "Infinite jump", Flag = "InfJump", Callback = function(v)
+		logActivity("Infinite jump -> " .. (v and "ON" or "OFF"), v and "success" or "info")
+	end })
+	Char:AddToggle({ Name = "Noclip", Flag = "Noclip", Callback = function(v)
+		if not v then restoreCollisions() end
+		logActivity("Noclip -> " .. (v and "ON" or "OFF"), v and "success" or "info")
+	end })
+
+	local Fly = Tabs.Movement:AddSection({ Name = "Fly", Side = "Right" })
+	local FlyToggle = Fly:AddToggle({ Name = "Fly", Flag = "Fly", Callback = function(v)
+		if not v then stopFly() end
+		logActivity("Fly -> " .. (v and "ON" or "OFF"), v and "success" or "info")
+	end })
+	Fly:AddKeybind({ Name = "Fly key", Default = "F", Mode = "Toggle", Flag = "FlyKey", OnState = function(on)
+		if not BlueSix._ListeningKey then FlyToggle:Set(on) end
+	end })
+	Fly:AddSlider({ Name = "Fly speed", Min = 10, Max = 300, Default = 60, Flag = "FlySpeed" })
+	Fly:AddButton({ Name = "Teleport to spawn", Callback = function()
+		local _, _, root = getCharParts(LocalPlayer)
+		if not root then
+			BlueSix:Notify({ Title = "Teleport", Content = "Character not found", Duration = 2 })
+			return
+		end
+		local spawnCF = CFrame.new(0, 10, 0)
+		pcall(function()
+			for _, inst in ipairs(workspace:GetDescendants()) do
+				if inst:IsA("SpawnLocation") then
+					spawnCF = inst.CFrame + Vector3.new(0, 4, 0)
+					break
+				end
+			end
+		end)
+		pcall(function() root.CFrame = spawnCF end)
+		logActivity("Teleported to spawn", "success")
+		BlueSix:Notify({ Title = "Teleport", Content = "Teleported to spawn", Duration = 2 })
+	end })
+
+	-- Re-apply speed/jump on respawn
+	local okCA, caSig = pcall(function() return LocalPlayer.CharacterAdded end)
+	if okCA and caSig then
+		coreConnect(caSig, function()
+			stopFly()
+			table.clear(savedCanCollide)
+			task.wait(0.2)
+			applySpeedJump()
+		end)
+	end
+
+	-- Infinite jump
+	if UserInputService then
+		local okJR, jrSig = pcall(function() return UserInputService.JumpRequest end)
+		if okJR and jrSig then
+			coreConnect(jrSig, function()
+				if isMasterOn() and BlueSix.Flags.InfJump then
+					local _, hum = getCharParts(LocalPlayer)
+					if hum then pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end) end
+				end
+			end)
+		end
+	end
+
+	-- Noclip & Fly loop
+	if RunService then
+		local okSt, stSig = pcall(function() return RunService.Stepped end)
+		if okSt and stSig then
+			coreConnect(stSig, function()
+				if BlueSix.Unloaded then return end
+				local char, hum, root = getCharParts(LocalPlayer)
+				if not (char and hum and root) then return end
+				local master = isMasterOn()
+				if master and BlueSix.Flags.Noclip then
+					pcall(function()
+						for _, part in ipairs(char:GetDescendants()) do
+							if part:IsA("BasePart") then
+								if savedCanCollide[part] == nil then savedCanCollide[part] = part.CanCollide end
+								part.CanCollide = false
+							end
+						end
+					end)
+				end
+				if master and BlueSix.Flags.Fly then
+					local cam = workspace.CurrentCamera
+					if cam then
+						pcall(function()
+							if not flyBV or flyBV.Parent ~= root then
+								if flyBV then flyBV:Destroy() end
+								flyBV = Instance.new("BodyVelocity")
+								flyBV.MaxForce = Vector3.new(9e9, 9e9, 9e9)
+								flyBV.Velocity = Vector3.zero
+								flyBV.Parent = root
+							end
+							if not flyBG or flyBG.Parent ~= root then
+								if flyBG then flyBG:Destroy() end
+								flyBG = Instance.new("BodyGyro")
+								flyBG.MaxTorque = Vector3.new(9e9, 9e9, 9e9)
+								flyBG.P = 9e4
+								flyBG.Parent = root
+							end
+							hum.PlatformStand = true
+							local dir = Vector3.zero
+							local cf = cam.CFrame
+							if isKeyHeld(Enum.KeyCode.W) then dir += cf.LookVector end
+							if isKeyHeld(Enum.KeyCode.S) then dir -= cf.LookVector end
+							if isKeyHeld(Enum.KeyCode.D) then dir += cf.RightVector end
+							if isKeyHeld(Enum.KeyCode.A) then dir -= cf.RightVector end
+							if isKeyHeld(Enum.KeyCode.Space) or isKeyHeld(Enum.KeyCode.E) then dir += Vector3.new(0, 1, 0) end
+							if isKeyHeld(Enum.KeyCode.LeftControl) or isKeyHeld(Enum.KeyCode.Q) then dir -= Vector3.new(0, 1, 0) end
+							local spd = tonumber(BlueSix.Flags.FlySpeed) or 60
+							flyBV.Velocity = (dir.Magnitude > 0) and (dir.Unit * spd) or Vector3.zero
+							flyBG.CFrame = cf
+						end)
+					end
+				elseif flyBV or flyBG then
+					stopFly()
+				end
+			end)
+		end
+	end
+
+	CoreCleanup.RestoreMovement = function()
+		stopFly()
+		restoreCollisions()
+		local _, hum = getCharParts(LocalPlayer)
+		if hum then
+			pcall(function()
+				hum.WalkSpeed = origWalk
+				hum.JumpPower = origJump
+			end)
+		end
+	end
+end
+
+---------------------------------------------------------------------------
+-- Music
+---------------------------------------------------------------------------
+do
+	local musicSound = Instance.new("Sound")
+	musicSound.Name = "BlueSixMusic"
+	musicSound.Volume = 2
+	musicSound.PlaybackSpeed = 1
+	musicSound.Looped = true
+	if SoundService then pcall(function() musicSound.Parent = SoundService end) end
+	CoreCleanup.MusicSound = musicSound
+	CoreCleanup.StopMusic = function()
+		pcall(function() musicSound:Stop() end)
+	end
+
+	local Player = Tabs.Music:AddSection({ Name = "Player", Side = "Left" })
+	Player:AddInput({ Name = "Sound ID", Placeholder = "rbxassetid://", Numeric = true, Flag = "Music_ID" })
+	Player:AddButton({ Name = "Play", Callback = function()
+		local raw = tostring(BlueSix.Flags.Music_ID or ""):gsub("%D", "")
+		if raw == "" then
+			BlueSix:Notify({ Title = "Music", Content = "Enter a valid Sound ID first", Duration = 2.5, Sound = "error" })
+			return
+		end
+		pcall(function()
+			musicSound:Stop()
+			musicSound.SoundId = "rbxassetid://" .. raw
+			musicSound.Volume = tonumber(BlueSix.Flags.Music_Volume) or 2
+			musicSound.PlaybackSpeed = tonumber(BlueSix.Flags.Music_Pitch) or 1
+			musicSound.Looped = BlueSix.Flags.Music_Loop ~= false
+			musicSound:Play()
+		end)
+		logActivity("Music playing: rbxassetid://" .. raw, "success")
+		BlueSix:Notify({ Title = "Music", Content = "Playing ID " .. raw, Duration = 2.5 })
+	end })
+	Player:AddButton({ Name = "Stop", Callback = function()
+		CoreCleanup.StopMusic()
+		logActivity("Music stopped", "info")
+		BlueSix:Notify({ Title = "Music", Content = "Stopped", Duration = 2 })
+	end })
+
+	local Mix = Tabs.Music:AddSection({ Name = "Mixer", Side = "Right" })
+	Mix:AddSlider({ Name = "Volume", Min = 0, Max = 10, Default = 2, Increment = 0.1, Flag = "Music_Volume", Callback = function(v)
+		pcall(function() musicSound.Volume = v end)
+	end })
+	Mix:AddSlider({ Name = "Pitch", Min = 0.5, Max = 2, Default = 1, Increment = 0.05, Flag = "Music_Pitch", Callback = function(v)
+		pcall(function() musicSound.PlaybackSpeed = v end)
+	end })
+	Mix:AddToggle({ Name = "Loop", Default = true, Flag = "Music_Loop", Callback = function(v)
+		pcall(function() musicSound.Looped = v end)
+	end })
+end
+
+---------------------------------------------------------------------------
+-- Players
+---------------------------------------------------------------------------
+do
+	local function names()
+		local t = {}
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p ~= LocalPlayer then table.insert(t, p.Name) end
+		end
+		table.sort(t)
+		return t
+	end
+
+	local function getSelectedPlayer()
+		local name = BlueSix.Flags.Target
+		if type(name) ~= "string" or name == "" then return nil end
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p.Name == name then return p end
+		end
+		return nil
+	end
+
+	local targetHL
+	local function updateTargetHighlight()
+		local on = BlueSix.Flags.HighlightTarget == true
+		local plr = on and getSelectedPlayer() or nil
+		local char = plr and getCharParts(plr) or nil
+		if not (on and char) then
+			if targetHL then pcall(function() targetHL:Destroy() end); targetHL = nil end
+			return
+		end
+		pcall(function()
+			if not targetHL or targetHL.Parent ~= char then
+				if targetHL then targetHL:Destroy() end
+				targetHL = Instance.new("Highlight")
+				targetHL.Name = "BlueSixTarget"
+				targetHL.FillColor = Color3.fromRGB(78, 120, 255)
+				targetHL.OutlineColor = Color3.fromRGB(255, 255, 255)
+				targetHL.FillTransparency = 0.55
+				targetHL.Parent = char
+			end
+		end)
+	end
+
+	local spectating = false
+	local spectateBtn
+	local function stopSpectate()
+		spectating = false
+		if spectateBtn then spectateBtn:SetText("Spectate") end
+		pcall(function()
+			local _, hum = getCharParts(LocalPlayer)
+			if workspace.CurrentCamera and hum then
+				workspace.CurrentCamera.CameraSubject = hum
+			end
+		end)
+	end
+	CoreCleanup.StopSpectate = stopSpectate
+	CoreCleanup.ClearTargetHL = function()
+		if targetHL then pcall(function() targetHL:Destroy() end); targetHL = nil end
+	end
+
+	local List = Tabs.Players:AddSection({ Name = "Server", Side = "Left" })
+	local Target = List:AddDropdown({ Name = "Player", Options = names(), Flag = "Target", Callback = function()
+		updateTargetHighlight()
+		if spectating then
+			local plr = getSelectedPlayer()
+			if plr then
+				local _, hum = getCharParts(plr)
+				if hum and workspace.CurrentCamera then
+					pcall(function() workspace.CurrentCamera.CameraSubject = hum end)
+					return
+				end
+			end
+			stopSpectate()
+		end
+	end })
+	List:AddButton({ Name = "Refresh list", Callback = function()
+		Target:Refresh(names(), true)
+		logActivity("Player list refreshed", "info")
+	end })
+
+	local Actions = Tabs.Players:AddSection({ Name = "Actions", Side = "Right" })
+	spectateBtn = Actions:AddButton({ Name = "Spectate", Callback = function()
+		if spectating then
+			stopSpectate()
+			logActivity("Stopped spectating", "info")
+			return
+		end
+		local plr = getSelectedPlayer()
+		if not plr then
+			BlueSix:Notify({ Title = "Spectate", Content = "Select a player first", Duration = 2.5 })
+			return
+		end
+		local _, hum = getCharParts(plr)
+		if not (hum and workspace.CurrentCamera) then
+			BlueSix:Notify({ Title = "Spectate", Content = plr.Name .. " has no active character", Duration = 2.5 })
+			return
+		end
+		spectating = true
+		spectateBtn:SetText("Stop spectating")
+		pcall(function() workspace.CurrentCamera.CameraSubject = hum end)
+		logActivity("Spectating " .. plr.Name, "info")
+	end })
+	Actions:AddButton({ Name = "Teleport to", Callback = function()
+		local plr = getSelectedPlayer()
+		if not plr then
+			BlueSix:Notify({ Title = "Teleport", Content = "Select a player first", Duration = 2.5 })
+			return
+		end
+		local _, _, tRoot = getCharParts(plr)
+		local _, _, myRoot = getCharParts(LocalPlayer)
+		if not (tRoot and myRoot) then
+			BlueSix:Notify({ Title = "Teleport", Content = "Active character not found", Duration = 2.5 })
+			return
+		end
+		pcall(function() myRoot.CFrame = tRoot.CFrame * CFrame.new(0, 2, 3) end)
+		logActivity("Teleported to " .. plr.Name, "success")
+		BlueSix:Notify({ Title = "Teleport", Content = "Teleported to " .. plr.Name, Duration = 2 })
+	end })
+	Actions:AddToggle({ Name = "Highlight target", Flag = "HighlightTarget", Callback = function()
+		updateTargetHighlight()
+	end })
+
+	coreConnect(Players.PlayerAdded, function() Target:Refresh(names(), true) end)
+	coreConnect(Players.PlayerRemoving, function(p)
+		if spectating and p.Name == BlueSix.Flags.Target then stopSpectate() end
+		if targetHL and p.Name == BlueSix.Flags.Target then CoreCleanup.ClearTargetHL() end
+		task.defer(function() Target:Refresh(names(), true) end)
+	end)
+end
+
+---------------------------------------------------------------------------
+-- Logs / Server logs
+---------------------------------------------------------------------------
+do
+	local HttpService = game:GetService("HttpService")
+	local genv = (typeof(getgenv) == "function" and getgenv()) or _G
+	local startTime = os.clock()
+
+	local function recordRun()
+		local statsPath = BlueSix.Folder .. "/stats.json"
+		local placeKey = tostring(game.PlaceId)
+		local stats = { TotalRuns = 0, Places = {}, LastRun = "Never" }
+		local hasFs = typeof(readfile) == "function" and typeof(writefile) == "function"
+			and typeof(isfile) == "function" and typeof(isfolder) == "function" and typeof(makefolder) == "function"
+		if hasFs then
+			pcall(function()
+				if not isfolder(BlueSix.Folder) then makefolder(BlueSix.Folder) end
+				if isfile(statsPath) then
+					local decoded = HttpService:JSONDecode(readfile(statsPath))
+					if type(decoded) == "table" then stats = decoded end
+				end
+			end)
+		elseif type(genv.BlueSixRunStats) == "table" then
+			stats = genv.BlueSixRunStats
+		end
+		stats.TotalRuns = (tonumber(stats.TotalRuns) or 0) + 1
+		if type(stats.Places) ~= "table" then stats.Places = {} end
+		stats.Places[placeKey] = (tonumber(stats.Places[placeKey]) or 0) + 1
+		local previousRun = stats.LastRun or "First run"
+		stats.LastRun = os.date("%Y-%m-%d %H:%M:%S")
+		if hasFs then
+			pcall(writefile, statsPath, HttpService:JSONEncode(stats))
+		end
+		genv.BlueSixRunStats = stats
+		return stats.TotalRuns, stats.Places[placeKey], previousRun, stats.LastRun
+	end
+
+	local totalRuns, placeRuns, previousRun, currentRun = recordRun()
+	local executorName = "Unknown"
+	pcall(function()
+		if typeof(identifyexecutor) == "function" then
+			local n, v = identifyexecutor()
+			executorName = n and (v and (n .. " " .. v) or tostring(n)) or executorName
+		elseif typeof(getexecutorname) == "function" then
+			executorName = tostring(getexecutorname())
+		end
+	end)
+
+	local function fmtUptime(sec)
+		sec = math.max(0, math.floor(sec))
+		local h, m, s = math.floor(sec / 3600), math.floor((sec % 3600) / 60), sec % 60
+		return string.format("%02d:%02d:%02d", h, m, s)
+	end
+
+	local Runs = Tabs.Logs:AddSection({ Name = "Executions" })
+	local runParagraph = Runs:AddParagraph({
+		Title = ("Executed %d time%s"):format(totalRuns, totalRuns == 1 and "" or "s"),
+		Content = (
+			"Total runs: %d\n" ..
+			"Runs in this game: %d\n" ..
+			"Current run: %s\n" ..
+			"Previous run: %s\n" ..
+			"Executor: %s\n" ..
+			"Session uptime: %s"
+		):format(totalRuns, placeRuns, currentRun, previousRun, escapeRich(executorName), "00:00:00"),
+	})
+
+	local lastUptime = 0
+	local uptimeConn
+	uptimeConn = game:GetService("RunService").RenderStepped:Connect(function()
+		if BlueSix.Unloaded then
+			uptimeConn:Disconnect()
+			return
+		end
+		local now = os.clock()
+		if now - lastUptime >= 1 then
+			lastUptime = now
+			runParagraph:SetContent((
+				"Total runs: %d\n" ..
+				"Runs in this game: %d\n" ..
+				"Current run: %s\n" ..
+				"Previous run: %s\n" ..
+				"Executor: %s\n" ..
+				"Session uptime: %s"
+			):format(totalRuns, placeRuns, currentRun, previousRun, escapeRich(executorName), fmtUptime(now - startTime)))
+		end
+	end)
+
+	local Activity = Tabs.Logs:AddSection({ Name = "Activity" })
+	ScriptLog = Activity:AddConsole({ Height = 200 })
+	Activity:AddButton({ Name = "Clear", Callback = function() ScriptLog:Clear() end })
+	ScriptLog:Log("BlueSix UI loaded", "success")
+	ScriptLog:Log(("Run #%d (this game: %d)  •  %s"):format(totalRuns, placeRuns, executorName), "info")
+	ScriptLog:Log("Core systems active (Aim, Vision, Movement, Music, Players, Hide)", "success")
+
+	local Feed = Tabs.Server:AddSection({ Name = "Live feed" })
+	ServerLog = Feed:AddConsole({ Height = 250 })
+	Feed:AddButton({ Name = "Clear", Callback = function() ServerLog:Clear() end })
+	ServerLog:Log(("Joined server with %d players"):format(#Players:GetPlayers()))
+	Players.PlayerAdded:Connect(function(p) ServerLog:Log(p.Name .. " joined", "success") end)
+	Players.PlayerRemoving:Connect(function(p) ServerLog:Log(p.Name .. " left", "error") end)
+end
+
+---------------------------------------------------------------------------
+-- Settings
+---------------------------------------------------------------------------
+do
+	local Look = Tabs.Settings:AddSection({ Name = "Appearance", Side = "Left" })
+	Look:AddDropdown({ Name = "Theme", Options = { "Midnight", "BlueSix", "Amethyst", "Frost" }, Default = "Midnight", Flag = "UI_Theme", Callback = function(v)
+		BlueSix:SetTheme(v)
+	end })
+	Look:AddColorPicker({ Name = "Accent color", Default = Color3.fromRGB(255, 255, 255), Flag = "UI_Accent", Callback = function(c)
+		BlueSix:SetTheme({ Accent = c, Glow = c })
+	end })
+	Look:AddToggle({ Name = "Acrylic blur", Description = "Needs graphics quality 8+", Default = BlueSix.BlurEnabled, Flag = "UI_Blur", Callback = function(v)
+		BlueSix:SetBlur(v)
+	end })
+	Look:AddSlider({ Name = "Glass opacity", Min = 0, Max = 100, Default = math.floor((1 - BlueSix.Theme.GlassTransparency) * 100), Suffix = "%", Flag = "UI_Opacity", Callback = function(v)
+		BlueSix:SetTheme({ GlassTransparency = 1 - v / 100 })
+	end })
+	Look:AddKeybind({ Name = "Toggle UI", Default = BlueSix.ToggleKey, ShowMode = false, Flag = "UI_ToggleKey", Callback = function(k)
+		BlueSix.ToggleKey = k
+	end })
+	Look:AddInput({ Name = "Nickname", Placeholder = "Shown in the status bar", Flag = "Nickname", Callback = function(v)
+		Window:SetStatus(v ~= "" and v or "Ready")
+	end })
+	Look:AddToggle({ Name = "UI sounds", Description = "Glass SFX feedback", Default = BlueSix.SFXEnabled, Flag = "UI_SFX", Callback = function(v)
+		BlueSix:SetSFX(v)
+	end })
+	Look:AddSlider({ Name = "SFX volume", Min = 0, Max = 100, Default = math.floor(BlueSix.SFXVolume * 100), Suffix = "%", Flag = "UI_SFXVol", Callback = function(v)
+		BlueSix:SetSFX(nil, v / 100)
+	end })
+
+	local Config = Tabs.Settings:AddSection({ Name = "Config", Side = "Right" })
+	Config:AddToggle({ Name = "Auto save", Description = "Remember toggles, colors & settings", Default = true, Flag = "UI_AutoSave", Callback = function(v)
+		BlueSix:SetAutoSave(v)
+		if not v then BlueSix:SaveConfig(BlueSix.AutoSaveName or "autosave") end
+	end })
+	local ConfigName = Config:AddInput({ Name = "Config name", Placeholder = "default", Default = "default" })
+	Config:AddButton({ Name = "Save config", Callback = function()
+		local ok, err = BlueSix:SaveConfig(ConfigName.Value ~= "" and ConfigName.Value or "default")
+		BlueSix:Notify({ Title = ok and "Config saved" or "Save failed", Content = ok and ConfigName.Value or tostring(err), Duration = 3 })
+	end })
+	Config:AddButton({ Name = "Load config", Callback = function()
+		local ok, err = BlueSix:LoadConfig(ConfigName.Value ~= "" and ConfigName.Value or "default")
+		BlueSix:Notify({ Title = ok and "Config loaded" or "Load failed", Content = ok and ConfigName.Value or tostring(err), Duration = 3 })
+	end })
+
+	local Danger = Tabs.Settings:AddSection({ Name = "Script", Side = "Right" })
+	Danger:AddButton({ Name = "Unload BlueSix", Description = "Removes the UI completely", Callback = function()
+		BlueSix:Unload()
+	end })
+
+	-- Privacy / Hide system (both disabled by default) ----------------------
+	local HideSec = Tabs.Settings:AddSection({ Name = "Hide", Side = "Right" })
+	local hideNameOn, hideAvatarOn = false, false
+	local nameConns, avatarConns = {}, {}
+	local savedTexts = setmetatable({}, { __mode = "k" })
+	local savedHumanoids = setmetatable({}, { __mode = "k" })
+	local savedParts = setmetatable({}, { __mode = "k" })
+	local savedDecals = setmetatable({}, { __mode = "k" })
+	local savedBodyColors = setmetatable({}, { __mode = "k" })
+	local savedRemoved = {}
+	local savedRemovedSet = setmetatable({}, { __mode = "k" })
+	local masking = false
+	local PLAIN_COLOR = Color3.fromRGB(163, 162, 165)
+	local myName = tostring(LocalPlayer.Name or "")
+	local myDisplay = tostring(LocalPlayer.DisplayName or "")
+
+	local function disconnectAll(list)
+		for _, c in ipairs(list) do pcall(function() c:Disconnect() end) end
+		table.clear(list)
+	end
+
+	local function replacePlain(s, find, repl)
+		if find == "" then return s end
+		local out, pos = {}, 1
+		while true do
+			local a, b = string.find(s, find, pos, true)
+			if not a then
+				table.insert(out, string.sub(s, pos))
+				break
+			end
+			table.insert(out, string.sub(s, pos, a - 1))
+			table.insert(out, repl)
+			pos = b + 1
+		end
+		return table.concat(out)
+	end
+
+	local function maskText(str)
+		if type(str) ~= "string" or str == "" then return str end
+		local out = str
+		if myDisplay ~= "" and myDisplay ~= myName then
+			out = replacePlain(out, myDisplay, "Hidden")
+		end
+		if myName ~= "" then
+			out = replacePlain(out, myName, "Hidden")
+		end
+		return out
+	end
+
+	local function refreshHideUI()
+		if ProfileUI.RenderAccount then ProfileUI.RenderAccount(hideNameOn, hideAvatarOn) end
+		if ProfileUI.RenderWelcome then ProfileUI.RenderWelcome(hideNameOn) end
+	end
+
+	local function processTextObj(obj)
+		if not hideNameOn or masking then return end
+		local okCls, isText = pcall(function()
+			return obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox")
+		end)
+		if not okCls or not isText then return end
+		local okT, txt = pcall(function() return obj.Text end)
+		if not okT or type(txt) ~= "string" then return end
+		local masked = maskText(txt)
+		if masked ~= txt then
+			if savedTexts[obj] == nil then savedTexts[obj] = txt end
+			masking = true
+			pcall(function() obj.Text = masked end)
+			masking = false
+		end
+	end
+
+	local function watchTextObj(obj)
+		local okCls, isText = pcall(function()
+			return obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox")
+		end)
+		if not okCls or not isText then return end
+		processTextObj(obj)
+		local okSig, sig = pcall(function() return obj:GetPropertyChangedSignal("Text") end)
+		if okSig and sig then
+			table.insert(nameConns, sig:Connect(function()
+				if hideNameOn and not masking then processTextObj(obj) end
+			end))
+		end
+	end
+
+	local function applyHumanoidName(char)
+		if not char then return end
+		local okH, hum = pcall(function() return char:FindFirstChildOfClass("Humanoid") end)
+		if okH and hum then
+			if savedHumanoids[hum] == nil then
+				savedHumanoids[hum] = getProp(hum, "DisplayName", "")
+			end
+			pcall(function() hum.DisplayName = "Hidden" end)
+		end
+	end
+
+	local function setHideName(state)
+		hideNameOn = state and true or false
+		disconnectAll(nameConns)
+		if hideNameOn then
+			local roots = {}
+			pcall(function() table.insert(roots, game:GetService("CoreGui")) end)
+			pcall(function()
+				local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+				if pg then table.insert(roots, pg) end
+			end)
+			pcall(function() table.insert(roots, workspace) end)
+			for _, root in ipairs(roots) do
+				local okD, list = pcall(function() return root:GetDescendants() end)
+				if okD and list then
+					for _, inst in ipairs(list) do watchTextObj(inst) end
+				end
+				pcall(function()
+					table.insert(nameConns, root.DescendantAdded:Connect(function(inst)
+						if hideNameOn then watchTextObj(inst) end
+					end))
+				end)
+			end
+			pcall(function() applyHumanoidName(LocalPlayer.Character) end)
+			pcall(function()
+				table.insert(nameConns, LocalPlayer.CharacterAdded:Connect(function(char)
+					if hideNameOn then
+						task.wait(0.2)
+						applyHumanoidName(char)
+					end
+				end))
+			end)
+		else
+			masking = true
+			for inst, orig in pairs(savedTexts) do
+				pcall(function() if inst and inst.Parent then inst.Text = orig end end)
+			end
+			table.clear(savedTexts)
+			for hum, orig in pairs(savedHumanoids) do
+				pcall(function() if hum and hum.Parent then hum.DisplayName = orig end end)
+			end
+			table.clear(savedHumanoids)
+			masking = false
+		end
+		refreshHideUI()
+	end
+
+	local function isInAccessory(inst, char)
+		local p = inst.Parent
+		while p and p ~= char do
+			local ok, yes = pcall(function()
+				return p:IsA("Accessory") or p:IsA("Hat") or p:IsA("Accoutrement")
+			end)
+			if ok and yes then return true end
+			p = p.Parent
+		end
+		return false
+	end
+
+	local function stashInstance(inst)
+		if savedRemovedSet[inst] or inst.Parent == nil then return end
+		savedRemovedSet[inst] = true
+		table.insert(savedRemoved, { inst = inst, parent = inst.Parent })
+		inst.Parent = nil
+	end
+
+	local function hideAvatarInst(inst, char, hasBodyColors)
+		if not inst then return end
+		pcall(function()
+			if inst:IsA("Shirt") or inst:IsA("Pants") or inst:IsA("ShirtGraphic")
+				or inst:IsA("CharacterMesh") or inst:IsA("SurfaceAppearance") then
+				stashInstance(inst)
+			elseif inst:IsA("BodyColors") then
+				if savedBodyColors[inst] == nil then
+					savedBodyColors[inst] = {
+						HeadColor3 = inst.HeadColor3, LeftArmColor3 = inst.LeftArmColor3,
+						LeftLegColor3 = inst.LeftLegColor3, RightArmColor3 = inst.RightArmColor3,
+						RightLegColor3 = inst.RightLegColor3, TorsoColor3 = inst.TorsoColor3,
+					}
+				end
+				inst.HeadColor3 = PLAIN_COLOR
+				inst.LeftArmColor3 = PLAIN_COLOR
+				inst.LeftLegColor3 = PLAIN_COLOR
+				inst.RightArmColor3 = PLAIN_COLOR
+				inst.RightLegColor3 = PLAIN_COLOR
+				inst.TorsoColor3 = PLAIN_COLOR
+			elseif inst:IsA("Decal") or inst:IsA("Texture") then
+				if (inst.Parent and inst.Parent.Name == "Head") or isInAccessory(inst, char) then
+					if savedDecals[inst] == nil then savedDecals[inst] = inst.Transparency end
+					inst.Transparency = 1
+				end
+			elseif inst:IsA("BasePart") then
+				if isInAccessory(inst, char) then
+					if savedParts[inst] == nil then
+						savedParts[inst] = {
+							Transparency = inst.Transparency,
+							LocalTransparencyModifier = inst.LocalTransparencyModifier,
+						}
+					end
+					inst.Transparency = 1
+					inst.LocalTransparencyModifier = 1
+				elseif not hasBodyColors then
+					local rec = savedParts[inst] or {}
+					if rec.Color == nil then rec.Color = inst.Color end
+					savedParts[inst] = rec
+					inst.Color = PLAIN_COLOR
+				end
+			end
+		end)
+	end
+
+	local function applyHideAvatar(char)
+		if not char then return end
+		local okD, list = pcall(function() return char:GetDescendants() end)
+		if not okD or not list then return end
+		local hasBodyColors = false
+		pcall(function() hasBodyColors = char:FindFirstChildOfClass("BodyColors") ~= nil end)
+		-- Snapshot body part colors BEFORE modifying BodyColors so real skin color is preserved
+		for _, inst in ipairs(list) do
+			pcall(function()
+				if inst:IsA("BasePart") and not isInAccessory(inst, char) then
+					local rec = savedParts[inst] or {}
+					if rec.Color == nil then rec.Color = inst.Color end
+					savedParts[inst] = rec
+				end
+			end)
+		end
+		for _, inst in ipairs(list) do
+			hideAvatarInst(inst, char, hasBodyColors)
+		end
+		pcall(function()
+			table.insert(avatarConns, char.DescendantAdded:Connect(function(inst)
+				if hideAvatarOn then
+					local hasBC = false
+					pcall(function() hasBC = char:FindFirstChildOfClass("BodyColors") ~= nil end)
+					hideAvatarInst(inst, char, hasBC)
+				end
+			end))
+		end)
+	end
+
+	local function restoreAvatar()
+		for _, rec in ipairs(savedRemoved) do
+			pcall(function()
+				if rec.inst and rec.parent and rec.parent.Parent then
+					rec.inst.Parent = rec.parent
+				end
+			end)
+		end
+		table.clear(savedRemoved)
+		table.clear(savedRemovedSet)
+
+		for part, rec in pairs(savedParts) do
+			pcall(function()
+				if part and part.Parent then
+					if rec.Transparency ~= nil then part.Transparency = rec.Transparency end
+					if rec.LocalTransparencyModifier ~= nil then part.LocalTransparencyModifier = rec.LocalTransparencyModifier end
+					if rec.Color ~= nil then part.Color = rec.Color end
+				end
+			end)
+		end
+		table.clear(savedParts)
+
+		for bc, rec in pairs(savedBodyColors) do
+			pcall(function()
+				if bc and bc.Parent then
+					local p = bc.Parent
+					for k, col in pairs(rec) do bc[k] = col end
+					-- Re-parent once so Humanoid immediately re-bakes body skin & clothes
+					bc.Parent = nil
+					bc.Parent = p
+				end
+			end)
+		end
+		table.clear(savedBodyColors)
+
+		for d, tr in pairs(savedDecals) do
+			pcall(function() if d and d.Parent then d.Transparency = tr end end)
+		end
+		table.clear(savedDecals)
+	end
+
+	local function setHideAvatar(state)
+		hideAvatarOn = state and true or false
+		disconnectAll(avatarConns)
+		if hideAvatarOn then
+			pcall(function() applyHideAvatar(LocalPlayer.Character) end)
+			pcall(function()
+				table.insert(avatarConns, LocalPlayer.CharacterAdded:Connect(function(char)
+					if hideAvatarOn then
+						task.wait(0.25)
+						applyHideAvatar(char)
+					end
+				end))
+			end)
+		else
+			restoreAvatar()
+		end
+		refreshHideUI()
+	end
+
+	HideSec:AddToggle({
+		Name = "Hide name",
+		Description = "Masks your username in UI & game",
+		Default = false,
+		Flag = "Hide_Name",
+		Callback = setHideName,
+	})
+	HideSec:AddToggle({
+		Name = "Hide avatar",
+		Description = "Strips clothes & accessories locally",
+		Default = false,
+		Flag = "Hide_Avatar",
+		Callback = setHideAvatar,
+	})
+
+	local prevUnload = BlueSix.OnUnload
+	BlueSix.OnUnload = function()
+		for _, c in ipairs(CoreConns) do pcall(function() c:Disconnect() end) end
+		table.clear(CoreConns)
+		if CoreCleanup.RestoreWorld then pcall(CoreCleanup.RestoreWorld) end
+		if CoreCleanup.RestoreMovement then pcall(CoreCleanup.RestoreMovement) end
+		if CoreCleanup.StopMusic then pcall(CoreCleanup.StopMusic) end
+		if CoreCleanup.StopSpectate then pcall(CoreCleanup.StopSpectate) end
+		if CoreCleanup.ClearESP then pcall(CoreCleanup.ClearESP) end
+		if CoreCleanup.ClearTargetHL then pcall(CoreCleanup.ClearTargetHL) end
+		if CoreCleanup.FovGui then pcall(function() CoreCleanup.FovGui:Destroy() end) end
+		if CoreCleanup.EspGui then pcall(function() CoreCleanup.EspGui:Destroy() end) end
+		if CoreCleanup.MusicSound then pcall(function() CoreCleanup.MusicSound:Destroy() end) end
+		setHideName(false)
+		setHideAvatar(false)
+		if type(prevUnload) == "function" then pcall(prevUnload) end
+	end
+end
+
+-- Load last saved toggles, colors, keybinds & settings, and keep auto-saving changes
+local loadedAutosave = BlueSix:EnableAutoSave("autosave")
+if loadedAutosave then
+	logActivity("Restored latest saved settings (autosave)", "success")
+end
+
+Window:SelectTab(Tabs.Home)
+task.delay(3.0, function()
+	if not BlueSix.Unloaded then
+		BlueSix:Notify({ Title = "BlueSix loaded", Content = "Press " .. BlueSix.ToggleKey.Name .. " to hide / show the UI", Duration = 5 })
+	end
+end)
+
+-- Expose full API so users can extend tabs, sections, features & hooks outside loadstring
+BlueSix.Window = Window
+BlueSix.Tabs = Tabs
+BlueSix.Core = {
+	GetCharParts = getCharParts,
+	IsMasterOn = isMasterOn,
+	Log = logActivity,
+	StopMusic = CoreCleanup.StopMusic,
+	StopSpectate = CoreCleanup.StopSpectate,
+}
+return BlueSix
