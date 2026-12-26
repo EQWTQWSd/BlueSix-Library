@@ -440,6 +440,146 @@ def collect_assets():
     return data, sfx, h.hexdigest()[:10]
 
 
+def _long_bracket_open(src, pos):
+    if pos >= len(src) or src[pos] != "[":
+        return None
+    j = pos + 1
+    while j < len(src) and src[j] == "=":
+        j += 1
+    if j < len(src) and src[j] == "[":
+        return j - pos - 1  # number of '='
+    return None
+
+
+def _is_heading_line(lines, idx, text):
+    """Return clean '-- Title' if full-line comment is a section/category heading, else None."""
+    s = text.strip()
+    # Rule line itself (-- ---- or -- ====)
+    if re.match(r"^--[-=\s]{3,}$", s):
+        return None
+    # Preceded by a rule line (-- --- / -- ===)
+    prev_rule = idx > 0 and bool(re.match(r"^--[-=\s]{3,}$", lines[idx - 1].strip()))
+    next_rule = idx + 1 < len(lines) and bool(re.match(r"^--[-=\s]{3,}$", lines[idx + 1].strip()))
+    if prev_rule or next_rule:
+        title = s[2:].strip(" -=")
+        return f"-- {title}" if title else None
+    # Single-line decorative header: '-- === Title ===' or '-- Title ---'
+    m = re.match(r"^--\s*={2,}\s*(.+?)\s*={2,}\s*$", s)
+    if m:
+        return f"-- {m.group(1).strip()}"
+    m = re.match(r"^--\s*(.+?)\s*-{3,}\s*$", s)
+    if m and m.group(1).strip():
+        return f"-- {m.group(1).strip()}"
+    return None
+
+
+def strip_comments_keep_headings(src):
+    """Strip all Luau comments except section/category heading comments, preserving strings verbatim."""
+    lines = src.splitlines()
+    # Compute byte/char offsets for each line start to query heading context safely
+    out = []
+    i, n = 0, len(src)
+    line_idx = 0
+    at_line_start = True
+
+    while i < n:
+        ch = src[i]
+        # Short string literals
+        if ch in ('"', "'"):
+            q = ch
+            j = i + 1
+            while j < n:
+                c = src[j]
+                if c == "\\":
+                    j += 2
+                    continue
+                if c == q:
+                    j += 1
+                    break
+                if c == "\n":
+                    line_idx += 1
+                j += 1
+            out.append(src[i:j])
+            i = j
+            at_line_start = False
+            continue
+
+        # Long string literals [=[ ... ]=]
+        if ch == "[":
+            eq = _long_bracket_open(src, i)
+            if eq is not None:
+                close = "]" + ("=" * eq) + "]"
+                end = src.find(close, i + eq + 2)
+                end = n if end == -1 else end + len(close)
+                chunk = src[i:end]
+                out.append(chunk)
+                line_idx += chunk.count("\n")
+                i = end
+                at_line_start = False
+                continue
+
+        # Comments
+        if ch == "-" and i + 1 < n and src[i + 1] == "-":
+            eq = _long_bracket_open(src, i + 2)
+            if eq is not None:
+                close = "]" + ("=" * eq) + "]"
+                end = src.find(close, i + 2 + eq + 2)
+                end = n if end == -1 else end + len(close)
+                chunk = src[i:end]
+                line_idx += chunk.count("\n")
+                i = end
+                if at_line_start:
+                    # Drop the trailing newline if the whole line was just the block comment
+                    if i < n and src[i] == "\n":
+                        i += 1
+                        line_idx += 1
+                continue
+            # Single-line comment
+            nl = src.find("\n", i)
+            end = n if nl == -1 else nl
+            text = src[i:end]
+            if at_line_start:
+                heading = _is_heading_line(lines, line_idx, text)
+                if heading is not None:
+                    out.append(heading)
+                    if nl != -1:
+                        out.append("\n")
+                        line_idx += 1
+                    i = end + (1 if nl != -1 else 0)
+                else:
+                    # Remove leading indent added on this line before the dropped comment
+                    while out and out[-1] in (" ", "\t"):
+                        out.pop()
+                    # Also strip trailing whitespace in last emitted chunk if it ended with line start spaces
+                    if out and out[-1] and out[-1][-1] in (" ", "\t") and "\n" not in out[-1]:
+                        out[-1] = out[-1].rstrip(" \t")
+                    i = end + (1 if nl != -1 else 0)
+                    if nl != -1:
+                        line_idx += 1
+                at_line_start = True
+            else:
+                # Trailing inline comment: drop comment and trailing horizontal whitespace
+                if out:
+                    out[-1] = out[-1].rstrip(" \t")
+                i = end
+                at_line_start = False
+            continue
+
+        out.append(ch)
+        if ch == "\n":
+            line_idx += 1
+            at_line_start = True
+        elif ch not in (" ", "\t", "\r"):
+            at_line_start = False
+        i += 1
+
+    cleaned = "".join(out)
+    # Trim trailing whitespace on lines and collapse excessive blank lines
+    cleaned = "\n".join(ln.rstrip(" \t") for ln in cleaned.split("\n"))
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip("\n") + "\n"
+    return cleaned
+
+
 def bundle():
     os.makedirs(DIST, exist_ok=True)
     assets, sfx, version = collect_assets()
@@ -468,8 +608,9 @@ def bundle():
     demo_built = loader.sub(lambda _: inline, demo, count=1)
     with open(os.path.join(DIST, "BlueSix_Demo.lua"), "w", encoding="utf-8", newline="\n") as f:
         f.write(demo_built)
+    api_built = strip_comments_keep_headings(demo_built)
     with open(os.path.join(DIST, "BlueSix_API.lua"), "w", encoding="utf-8", newline="\n") as f:
-        f.write(demo_built)
+        f.write(api_built)
 
     kb = lambda p: os.path.getsize(p) / 1024
     print(f"  bundle  : dist/BlueSix.lua ({kb(os.path.join(DIST, 'BlueSix.lua')):.0f} KB), "
