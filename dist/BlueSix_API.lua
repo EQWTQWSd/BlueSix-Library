@@ -4516,124 +4516,137 @@ do
 
 	local spectating = false
 	local spectateBtn
-	local specSeq = 0
-	local specConn = nil
-	local specSavedType = nil
-	local specSavedFov = nil
+	local GLIDE_BIND = "BlueSixSpectateGlide"
+	local glideSeq = 0
+	local glideBound = false
+	local savedCamType = nil
+	local savedCamFov = nil
 
-	local function cancelSpectateGlide(restoreType)
-		specSeq += 1
-		if specConn then
-			pcall(function() specConn:Disconnect() end)
-			specConn = nil
+	local function cancelSpectateGlide(restoreDefaults)
+		glideSeq += 1
+		if glideBound and RunService then
+			pcall(function() RunService:UnbindFromRenderStep(GLIDE_BIND) end)
+			glideBound = false
 		end
-		local cam = workspace.CurrentCamera
-		if cam and restoreType then
+		if restoreDefaults and workspace.CurrentCamera then
+			local cam = workspace.CurrentCamera
 			pcall(function()
-				if specSavedType then cam.CameraType = specSavedType end
-				if specSavedFov then cam.FieldOfView = specSavedFov end
+				cam.CameraType = savedCamType or Enum.CameraType.Custom
+				if savedCamFov then cam.FieldOfView = savedCamFov end
 			end)
-			specSavedType = nil
-			specSavedFov = nil
+			savedCamType = nil
+			savedCamFov = nil
 		end
 	end
 
-	local function smoothSpectateTo(targetHum, targetChar, instant)
+	local function glideCameraTo(targetPlr, instant)
+		local _, targetHum, targetRoot = getCharParts(targetPlr)
 		local cam = workspace.CurrentCamera
-		if not (cam and targetHum) then return end
-		if instant or not RunService then
+		if not (cam and targetHum) then
+			cancelSpectateGlide(true)
+			return false
+		end
+		if instant or BlueSix.Unloaded or not (RunService and targetRoot) then
 			cancelSpectateGlide(true)
 			pcall(function() cam.CameraSubject = targetHum end)
-			return
+			return true
 		end
-		local prevType = specSavedType or cam.CameraType
-		local prevFov = specSavedFov or cam.FieldOfView
+
+		local prevType = savedCamType
+		if not prevType then
+			local okT, ct = pcall(function() return cam.CameraType end)
+			prevType = (okT and ct and ct ~= Enum.CameraType.Scriptable) and ct or Enum.CameraType.Custom
+		end
+		local baseFov = savedCamFov
+		if not baseFov then
+			local okF, fv = pcall(function() return cam.FieldOfView end)
+			baseFov = (okF and tonumber(fv)) or 70
+		end
+
 		cancelSpectateGlide(false)
-		specSavedType = prevType
-		specSavedFov = prevFov
-		specSeq += 1
-		local mySeq = specSeq
+		savedCamType = prevType
+		savedCamFov = baseFov
+		glideSeq += 1
+		local mySeq = glideSeq
 
-		local startCF = cam.CFrame
-		local startPos = startCF.Position
-		local okRoot, initRoot = pcall(function()
-			return targetChar and (targetChar:FindFirstChild("HumanoidRootPart") or targetChar:FindFirstChild("Head")) or targetHum.Parent and targetHum.Parent:FindFirstChild("HumanoidRootPart")
+		local startCF, startPos, startFocus, orbitOff
+		local okStart = pcall(function()
+			startCF = cam.CFrame
+			startPos = startCF.Position
+			startFocus = cam.Focus and cam.Focus.Position or (startPos + startCF.LookVector * 10)
+			orbitOff = startPos - startFocus
+			if orbitOff.Magnitude < 4 then
+				orbitOff = (-startCF.LookVector * 10) + Vector3.new(0, 2.5, 0)
+			elseif orbitOff.Magnitude > 22 then
+				orbitOff = orbitOff.Unit * 22
+			end
 		end)
-		if not (okRoot and initRoot) then
+		if not (okStart and startPos and startFocus and orbitOff) then
 			cancelSpectateGlide(true)
 			pcall(function() cam.CameraSubject = targetHum end)
-			return
+			return true
 		end
 
-		local dist = (initRoot.Position - startPos).Magnitude
-		local duration = math.clamp(0.45 + dist * 0.0022, 0.48, 0.90)
-		local arcHeight = math.clamp(dist * 0.14, 0.8, 14)
-		local fovBoost = math.clamp(dist * 0.08, 2.5, 9)
-		local lookDir = startCF.LookVector
-		local horizDir = Vector3.new(lookDir.X, 0, lookDir.Z)
-		if horizDir.Magnitude < 0.01 then horizDir = Vector3.new(0, 0, -1) else horizDir = horizDir.Unit end
-		local endOffset = -horizDir * 12 + Vector3.new(0, 3.8, 0)
+		local lastFocus = targetRoot.Position + Vector3.new(0, 1.5, 0)
+		local dist = (lastFocus - startFocus).Magnitude
+		local dur = math.clamp(0.45 + math.log10(math.max(dist, 1)) * 0.22, 0.50, 1.15)
+		local arcH = math.clamp(dist * 0.09, 0.6, 16)
+		local fovBoost = math.clamp(dist * 0.04, 2, 7)
+		local t0 = os.clock()
 
 		pcall(function() cam.CameraType = Enum.CameraType.Scriptable end)
-		local elapsed = 0
-		specConn = RunService.RenderStepped:Connect(function(dt)
-			if specSeq ~= mySeq or BlueSix.Unloaded or not workspace.CurrentCamera then
-				if specConn then pcall(function() specConn:Disconnect() end); specConn = nil end
-				return
-			end
-			elapsed += tonumber(dt) or 0.016
-			local rawT = math.clamp(elapsed / duration, 0, 1)
-			-- Quint ease-in-out for buttery acceleration & deceleration
-			local ease = (rawT < 0.5)
-				and (16 * rawT * rawT * rawT * rawT * rawT)
-				or (1 - ((-2 * rawT + 2) ^ 5) / 2)
+		local okBind = pcall(function()
+			RunService:BindToRenderStep(GLIDE_BIND, Enum.RenderPriority.Camera.Value + 1, function()
+				local curCam = workspace.CurrentCamera
+				if mySeq ~= glideSeq or BlueSix.Unloaded or not curCam then
+					cancelSpectateGlide(true)
+					return
+				end
+				local t = math.clamp((os.clock() - t0) / dur, 0, 1)
+				local ease = (t < 0.5) and (16 * t * t * t * t * t) or (1 - ((-2 * t + 2) ^ 5) / 2)
 
-			local focusPart = targetChar and (targetChar:FindFirstChild("Head") or targetChar:FindFirstChild("HumanoidRootPart")) or initRoot
-			if not (focusPart and focusPart.Parent) then
-				cancelSpectateGlide(true)
-				pcall(function() workspace.CurrentCamera.CameraSubject = targetHum end)
-				return
-			end
+				local _, lHum, lRoot = getCharParts(targetPlr)
+				if lRoot then lastFocus = lRoot.Position + Vector3.new(0, 1.5, 0) end
+				if lHum then targetHum = lHum end
 
-			local focusPos = focusPart.Position + Vector3.new(0, 1.2, 0)
-			local goalPos = focusPart.Position + endOffset
-			local goalCF = CFrame.lookAt(goalPos, focusPos)
-			local arcY = math.sin(rawT * math.pi) * arcHeight
-			local curCF = startCF:Lerp(goalCF, ease) + Vector3.new(0, arcY, 0)
-
-			local curCam = workspace.CurrentCamera
-			pcall(function()
-				curCam.CFrame = curCF
-				curCam.FieldOfView = prevFov + math.sin(rawT * math.pi) * fovBoost
-			end)
-
-			if rawT >= 1 then
-				if specConn then pcall(function() specConn:Disconnect() end); specConn = nil end
 				pcall(function()
-					curCam.FieldOfView = prevFov
-					curCam.CameraSubject = targetHum
-					curCam.CameraType = prevType
-					curCam.CFrame = goalCF
+					local curFocus = startFocus:Lerp(lastFocus, ease)
+					local goalPos = lastFocus + orbitOff
+					local curPos = startPos:Lerp(goalPos, ease) + Vector3.new(0, math.sin(math.pi * ease) * arcH, 0)
+					curCam.CFrame = CFrame.lookAt(curPos, curFocus)
+					curCam.Focus = CFrame.new(curFocus)
+					curCam.FieldOfView = baseFov + math.sin(math.pi * t) * fovBoost
 				end)
-				specSavedType = nil
-				specSavedFov = nil
-			end
+
+				if t >= 1 then
+					cancelSpectateGlide(false)
+					pcall(function()
+						curCam.FieldOfView = baseFov
+						curCam.CameraSubject = targetHum
+						curCam.CameraType = savedCamType or Enum.CameraType.Custom
+					end)
+					savedCamType = nil
+					savedCamFov = nil
+				end
+			end)
 		end)
+		if okBind then
+			glideBound = true
+		else
+			cancelSpectateGlide(true)
+			pcall(function() cam.CameraSubject = targetHum end)
+		end
+		return true
 	end
 
 	local function stopSpectate(instant)
 		spectating = false
 		if spectateBtn then spectateBtn:SetText("Spectate") end
-		pcall(function()
-			local char, hum = getCharParts(LocalPlayer)
-			if workspace.CurrentCamera and hum then
-				smoothSpectateTo(hum, char, instant)
-			else
-				cancelSpectateGlide(true)
-			end
-		end)
+		if not glideCameraTo(LocalPlayer, instant or BlueSix.Unloaded) then
+			cancelSpectateGlide(true)
+		end
 	end
-	CoreCleanup.StopSpectate = function() stopSpectate(true) end
+	CoreCleanup.StopSpectate = stopSpectate
 	CoreCleanup.ClearTargetHL = function()
 		if targetHL then pcall(function() targetHL:Destroy() end); targetHL = nil end
 	end
@@ -4643,14 +4656,10 @@ do
 		updateTargetHighlight()
 		if spectating then
 			local plr = getSelectedPlayer()
-			if plr then
-				local char, hum = getCharParts(plr)
-				if hum and workspace.CurrentCamera then
-					smoothSpectateTo(hum, char, false)
-					return
-				end
+			if plr and glideCameraTo(plr, false) then
+				return
 			end
-			stopSpectate(false)
+			stopSpectate()
 		end
 	end })
 	List:AddButton({ Name = "Refresh list", Callback = function()
@@ -4661,7 +4670,7 @@ do
 	local Actions = Tabs.Players:AddSection({ Name = "Actions", Side = "Right" })
 	spectateBtn = Actions:AddButton({ Name = "Spectate", Callback = function()
 		if spectating then
-			stopSpectate(false)
+			stopSpectate()
 			logActivity("Stopped spectating", "info")
 			return
 		end
@@ -4670,14 +4679,15 @@ do
 			BlueSix:Notify({ Title = "Spectate", Content = "Select a player first", Duration = 2.5 })
 			return
 		end
-		local char, hum = getCharParts(plr)
+		local _, hum = getCharParts(plr)
 		if not (hum and workspace.CurrentCamera) then
 			BlueSix:Notify({ Title = "Spectate", Content = plr.Name .. " has no active character", Duration = 2.5 })
 			return
 		end
 		spectating = true
 		spectateBtn:SetText("Stop spectating")
-		smoothSpectateTo(hum, char, false)
+		glideCameraTo(plr, false)
+		BlueSix:PlaySFX("open", 1.15, 0.7)
 		logActivity("Spectating " .. plr.Name, "info")
 	end })
 	Actions:AddButton({ Name = "Teleport to", Callback = function()
