@@ -3849,6 +3849,7 @@ do
 	Esp:AddToggle({ Name = "Health bar", Flag = "ESP_Health" })
 	Esp:AddToggle({ Name = "Tracers", Flag = "ESP_Tracer" })
 	Esp:AddColorPicker({ Name = "ESP color", Default = Color3.fromRGB(120, 165, 255), Flag = "ESP_Color" })
+	Esp:AddDropdown({ Name = "Box style", Options = { "Corner", "Full", "Rounded" }, Default = "Corner", Flag = "ESP_BoxStyle" })
 	Esp:AddDropdown({ Name = "Elements", Multi = true, Options = { "Distance", "Weapon", "Chams", "Skeleton" }, Default = { "Distance" }, Flag = "ESP_Extra" })
 
 	-- Save original Lighting / Camera FOV for clean restore
@@ -4218,65 +4219,200 @@ do
 		return f
 	end
 
-	local function setLine(f, p1, p2, col, thickness)
+	local function setLine(f, p1, p2, col, thickness, transparency)
 		local dx, dy = p2.X - p1.X, p2.Y - p1.Y
 		local len = math.sqrt(dx * dx + dy * dy)
 		if len < 1 then f.Visible = false return end
 		f.Visible = true
 		f.Position = UDim2.fromOffset((p1.X + p2.X) * 0.5, (p1.Y + p2.Y) * 0.5)
-		f.Size = UDim2.fromOffset(len, thickness or 1.2)
+		f.Size = UDim2.fromOffset(len, thickness or 1.3)
 		f.Rotation = math.deg(math.atan2(dy, dx))
 		f.BackgroundColor3 = col
+		f.BackgroundTransparency = transparency or 0
+	end
+
+	local function setCornerBar(bar, x, y, w, h, col)
+		bar.Shadow.Visible = true
+		bar.Shadow.Position = UDim2.fromOffset(x - 1, y - 1)
+		bar.Shadow.Size = UDim2.fromOffset(w + 2, h + 2)
+		bar.Fill.Visible = true
+		bar.Fill.Position = UDim2.fromOffset(x, y)
+		bar.Fill.Size = UDim2.fromOffset(w, h)
+		bar.Fill.BackgroundColor3 = col
+	end
+
+	local function makeDot(parent, sz)
+		local d = Instance.new("Frame")
+		d.AnchorPoint = Vector2.new(0.5, 0.5)
+		d.Size = UDim2.fromOffset(sz, sz)
+		d.BorderSizePixel = 0
+		d.Visible = false
+		d.ZIndex = 4
+		d.Parent = parent
+		local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(1, 0); c.Parent = d
+		local s = Instance.new("UIStroke"); s.Thickness = 1; s.Color = Color3.fromRGB(10, 10, 14); s.Transparency = 0.35; s.Parent = d
+		return d
 	end
 
 	local function getEntry(plr)
 		local e = espCache[plr]
 		if e then return e end
-		local box = Instance.new("Frame")
-		box.BackgroundTransparency = 1
-		box.Visible = false
-		box.Parent = espGui
-		local stroke = Instance.new("UIStroke")
-		stroke.Thickness = 1.4
-		stroke.Parent = box
 
+		-- Translucent interior gradient fill + outer dark shadow box + Full/Rounded stroke
+		local boxShadow = Instance.new("Frame")
+		boxShadow.BackgroundTransparency = 1
+		boxShadow.BorderSizePixel = 0
+		boxShadow.Visible = false
+		boxShadow.ZIndex = 1
+		boxShadow.Parent = espGui
+		local boxShadowStroke = Instance.new("UIStroke")
+		boxShadowStroke.Thickness = 2.8
+		boxShadowStroke.Color = Color3.fromRGB(8, 10, 14)
+		boxShadowStroke.Transparency = 0.55
+		boxShadowStroke.Parent = boxShadow
+		local boxShadowCorner = Instance.new("UICorner")
+		boxShadowCorner.CornerRadius = UDim.new(0, 0)
+		boxShadowCorner.Parent = boxShadow
+
+		local boxFill = Instance.new("Frame")
+		boxFill.BorderSizePixel = 0
+		boxFill.BackgroundTransparency = 0.90
+		boxFill.Visible = false
+		boxFill.ZIndex = 2
+		boxFill.Parent = espGui
+		local fillGrad = Instance.new("UIGradient")
+		fillGrad.Rotation = 90
+		fillGrad.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.45),
+			NumberSequenceKeypoint.new(1, 0.95),
+		})
+		fillGrad.Parent = boxFill
+		local boxFillCorner = Instance.new("UICorner")
+		boxFillCorner.CornerRadius = UDim.new(0, 0)
+		boxFillCorner.Parent = boxFill
+		local fullStroke = Instance.new("UIStroke")
+		fullStroke.Thickness = 1.4
+		fullStroke.Transparency = 0.05
+		fullStroke.Parent = boxFill
+
+		-- 8 tactical corner bracket bars (shadow + colored fill)
+		local corners = {}
+		for i = 1, 8 do
+			local sh = Instance.new("Frame")
+			sh.BorderSizePixel = 0
+			sh.BackgroundColor3 = Color3.fromRGB(8, 10, 14)
+			sh.BackgroundTransparency = 0.45
+			sh.Visible = false
+			sh.ZIndex = 2
+			sh.Parent = espGui
+			local fl = Instance.new("Frame")
+			fl.BorderSizePixel = 0
+			fl.Visible = false
+			fl.ZIndex = 3
+			fl.Parent = espGui
+			corners[i] = { Shadow = sh, Fill = fl }
+		end
+
+		-- Frosted mini glass name pill + subtle distance tag
+		local namePill = Instance.new("Frame")
+		namePill.AnchorPoint = Vector2.new(0.5, 1)
+		namePill.BackgroundColor3 = Color3.fromRGB(11, 12, 16)
+		namePill.BackgroundTransparency = 0.35
+		namePill.BorderSizePixel = 0
+		namePill.Size = UDim2.fromOffset(80, 18)
+		namePill.AutomaticSize = Enum.AutomaticSize.X
+		namePill.Visible = false
+		namePill.ZIndex = 5
+		namePill.Parent = espGui
+		local npc = Instance.new("UICorner"); npc.CornerRadius = UDim.new(0, 6); npc.Parent = namePill
+		local npp = Instance.new("UIPadding")
+		npp.PaddingLeft = UDim.new(0, 6); npp.PaddingRight = UDim.new(0, 6)
+		npp.Parent = namePill
 		local nameLbl = Instance.new("TextLabel")
 		nameLbl.BackgroundTransparency = 1
-		nameLbl.AnchorPoint = Vector2.new(0.5, 1)
-		nameLbl.Size = UDim2.fromOffset(220, 16)
-		nameLbl.TextSize = 12
+		nameLbl.Size = UDim2.fromOffset(0, 18)
+		nameLbl.AutomaticSize = Enum.AutomaticSize.X
+		nameLbl.TextSize = 11
 		nameLbl.Font = Enum.Font.GothamBold
-		nameLbl.TextStrokeTransparency = 0.45
-		nameLbl.Visible = false
-		nameLbl.Parent = espGui
+		nameLbl.RichText = true
+		nameLbl.TextColor3 = Color3.fromRGB(245, 246, 250)
+		nameLbl.TextStrokeTransparency = 0.65
+		nameLbl.ZIndex = 6
+		nameLbl.Parent = namePill
 
+		-- Separate bottom weapon/tool badge
+		local weaponLbl = Instance.new("TextLabel")
+		weaponLbl.BackgroundTransparency = 1
+		weaponLbl.AnchorPoint = Vector2.new(0.5, 0)
+		weaponLbl.Size = UDim2.fromOffset(180, 14)
+		weaponLbl.TextSize = 10
+		weaponLbl.Font = Enum.Font.GothamMedium
+		weaponLbl.TextStrokeTransparency = 0.45
+		weaponLbl.Visible = false
+		weaponLbl.ZIndex = 5
+		weaponLbl.Parent = espGui
+
+		-- Smooth rounded dark glass health bar + numeric HP label
 		local hpBg = Instance.new("Frame")
 		hpBg.BorderSizePixel = 0
-		hpBg.BackgroundColor3 = Color3.fromRGB(16, 16, 20)
-		hpBg.BackgroundTransparency = 0.35
+		hpBg.BackgroundColor3 = Color3.fromRGB(12, 14, 18)
+		hpBg.BackgroundTransparency = 0.25
 		hpBg.Visible = false
+		hpBg.ZIndex = 4
 		hpBg.Parent = espGui
+		local hbc = Instance.new("UICorner"); hbc.CornerRadius = UDim.new(1, 0); hbc.Parent = hpBg
+		local hbs = Instance.new("UIStroke"); hbs.Thickness = 1; hbs.Color = Color3.fromRGB(6, 7, 10); hbs.Transparency = 0.35; hbs.Parent = hpBg
 		local hpFill = Instance.new("Frame")
 		hpFill.BorderSizePixel = 0
 		hpFill.AnchorPoint = Vector2.new(0, 1)
 		hpFill.Position = UDim2.fromScale(0, 1)
 		hpFill.Size = UDim2.fromScale(1, 1)
+		hpFill.ZIndex = 5
 		hpFill.Parent = hpBg
+		local hfc = Instance.new("UICorner"); hfc.CornerRadius = UDim.new(1, 0); hfc.Parent = hpFill
+
+		local hpText = Instance.new("TextLabel")
+		hpText.BackgroundTransparency = 1
+		hpText.AnchorPoint = Vector2.new(1, 0.5)
+		hpText.Size = UDim2.fromOffset(28, 12)
+		hpText.TextSize = 9
+		hpText.Font = Enum.Font.GothamBold
+		hpText.TextXAlignment = Enum.TextXAlignment.Right
+		hpText.TextColor3 = Color3.fromRGB(245, 246, 250)
+		hpText.TextStrokeTransparency = 0.35
+		hpText.Visible = false
+		hpText.ZIndex = 6
+		hpText.Parent = espGui
 
 		local tracer = makeLine(espGui)
+		local tracerDot = makeDot(espGui, 4)
+		local headDot = makeDot(espGui, 5)
 		local bones = {}
 		for i = 1, 14 do bones[i] = makeLine(espGui) end
 
-		e = { Box = box, Stroke = stroke, Name = nameLbl, HpBg = hpBg, HpFill = hpFill, Tracer = tracer, Bones = bones, Cham = nil }
+		e = {
+			BoxShadow = boxShadow, BoxShadowStroke = boxShadowStroke, BoxShadowCorner = boxShadowCorner,
+			BoxFill = boxFill, BoxFillCorner = boxFillCorner, FullStroke = fullStroke,
+			Corners = corners, NamePill = namePill, Name = nameLbl, WeaponLbl = weaponLbl,
+			HpBg = hpBg, HpFill = hpFill, HpText = hpText, SmoothHp = 1,
+			Tracer = tracer, TracerDot = tracerDot, HeadDot = headDot,
+			Bones = bones, Cham = nil,
+		}
 		espCache[plr] = e
 		return e
 	end
 
 	local function hideEntry(e)
-		e.Box.Visible = false
-		e.Name.Visible = false
+		e.BoxShadow.Visible = false
+		e.BoxFill.Visible = false
+		for _, c in ipairs(e.Corners) do c.Shadow.Visible = false; c.Fill.Visible = false end
+		e.NamePill.Visible = false
+		e.WeaponLbl.Visible = false
 		e.HpBg.Visible = false
+		e.HpText.Visible = false
 		e.Tracer.Visible = false
+		e.TracerDot.Visible = false
+		e.HeadDot.Visible = false
 		for _, ln in ipairs(e.Bones) do ln.Visible = false end
 		if e.Cham then e.Cham.Enabled = false end
 	end
@@ -4284,10 +4420,19 @@ do
 	local function destroyEntry(plr)
 		local e = espCache[plr]
 		if not e then return end
-		pcall(function() e.Box:Destroy() end)
-		pcall(function() e.Name:Destroy() end)
+		pcall(function() e.BoxShadow:Destroy() end)
+		pcall(function() e.BoxFill:Destroy() end)
+		for _, c in ipairs(e.Corners) do
+			pcall(function() c.Shadow:Destroy() end)
+			pcall(function() c.Fill:Destroy() end)
+		end
+		pcall(function() e.NamePill:Destroy() end)
+		pcall(function() e.WeaponLbl:Destroy() end)
 		pcall(function() e.HpBg:Destroy() end)
+		pcall(function() e.HpText:Destroy() end)
 		pcall(function() e.Tracer:Destroy() end)
+		pcall(function() e.TracerDot:Destroy() end)
+		pcall(function() e.HeadDot:Destroy() end)
 		for _, ln in ipairs(e.Bones) do pcall(function() ln:Destroy() end) end
 		if e.Cham then pcall(function() e.Cham:Destroy() end) end
 		espCache[plr] = nil
@@ -4298,15 +4443,28 @@ do
 		for plr in pairs(espCache) do destroyEntry(plr) end
 	end
 
+	local HP_GREEN = Color3.fromRGB(52, 211, 153)
+	local HP_AMBER = Color3.fromRGB(251, 191, 36)
+	local HP_RED = Color3.fromRGB(248, 113, 113)
+	local function escEspText(s)
+		return (tostring(s or ""):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
+	end
+
 	if RunService then
+		local espLastT = os.clock()
 		coreConnect(RunService.RenderStepped, function()
 			if BlueSix.Unloaded then return end
+			local nowT = os.clock()
+			local dt = math.clamp(nowT - espLastT, 1 / 240, 0.08)
+			espLastT = nowT
+
 			local cam = workspace.CurrentCamera
 			local master = isMasterOn()
 			local showBox = master and BlueSix.Flags.ESP_Box == true
 			local showName = master and BlueSix.Flags.ESP_Name == true
 			local showHP = master and BlueSix.Flags.ESP_Health == true
 			local showTracer = master and BlueSix.Flags.ESP_Tracer == true
+			local boxStyle = tostring(BlueSix.Flags.ESP_BoxStyle or "Corner")
 			local extra = (type(BlueSix.Flags.ESP_Extra) == "table") and BlueSix.Flags.ESP_Extra or {}
 			local showDist = extra.Distance == true
 			local showWeapon = extra.Weapon == true
@@ -4319,9 +4477,11 @@ do
 			end
 
 			local col = (typeof(BlueSix.Flags.ESP_Color) == "Color3") and BlueSix.Flags.ESP_Color or Color3.fromRGB(120, 165, 255)
+			local skelCol = col:Lerp(Color3.new(1, 1, 1), 0.22)
 			local maxDist = tonumber(BlueSix.Flags.ESP_Dist) or 1500
 			local vp = cam.ViewportSize or Vector2.new(1280, 720)
-			local origin = Vector2.new(vp.X * 0.5, vp.Y)
+			local origin = Vector2.new(vp.X * 0.5, vp.Y - 4)
+			local hpAlpha = 1 - math.exp(-12 * dt)
 
 			-- Keep FOV slider active if game resets it
 			if BlueSix.Flags.CamFOV then
@@ -4344,20 +4504,20 @@ do
 						if dist > maxDist then
 							hideEntry(e)
 						else
-							-- Chams
+							-- Chams: luminous glass rim
 							if showChams then
 								pcall(function()
 									if not e.Cham or e.Cham.Parent ~= char then
 										if e.Cham then e.Cham:Destroy() end
 										local hl = Instance.new("Highlight")
 										hl.Name = "BlueSixCham"
-										hl.FillTransparency = 0.65
-										hl.OutlineTransparency = 0.1
 										hl.Parent = char
 										e.Cham = hl
 									end
 									e.Cham.FillColor = col
-									e.Cham.OutlineColor = col
+									e.Cham.FillTransparency = 0.72
+									e.Cham.OutlineColor = col:Lerp(Color3.new(1, 1, 1), 0.35)
+									e.Cham.OutlineTransparency = 0.05
 									e.Cham.Enabled = true
 								end)
 							elseif e.Cham then
@@ -4368,54 +4528,125 @@ do
 							local okT, topP, onTop = pcall(function() return cam:WorldToViewportPoint(root.Position + Vector3.new(0, 2.8, 0)) end)
 							local okB, botP, onBot = pcall(function() return cam:WorldToViewportPoint(root.Position - Vector3.new(0, 3.2, 0)) end)
 							if okT and okB and (onTop or onBot) and topP.Z > 0 and botP.Z > 0 then
-								local h = math.max(12, math.abs(botP.Y - topP.Y))
+								local h = math.max(14, math.abs(botP.Y - topP.Y))
 								local w = h * 0.58
 								local cx = (topP.X + botP.X) * 0.5
 								local yTop = math.min(topP.Y, botP.Y)
+								local xL = cx - w * 0.5
+								local xR = cx + w * 0.5
+								local yBot = yTop + h
 
 								if showBox then
-									e.Box.Visible = true
-									e.Box.Position = UDim2.fromOffset(cx - w * 0.5, yTop)
-									e.Box.Size = UDim2.fromOffset(w, h)
-									e.Stroke.Color = col
+									e.BoxFill.Visible = true
+									e.BoxFill.Position = UDim2.fromOffset(xL, yTop)
+									e.BoxFill.Size = UDim2.fromOffset(w, h)
+									e.BoxFill.BackgroundColor3 = col
+									local isCorner = (boxStyle == "Corner")
+									local radius = (boxStyle == "Rounded") and math.clamp(math.floor(w * 0.14), 4, 10) or 0
+									e.BoxFillCorner.CornerRadius = UDim.new(0, radius)
+									e.BoxShadowCorner.CornerRadius = UDim.new(0, radius)
+									e.FullStroke.Enabled = not isCorner
+									e.FullStroke.Color = col
+									e.BoxShadow.Visible = not isCorner
+									e.BoxShadow.Position = UDim2.fromOffset(xL, yTop)
+									e.BoxShadow.Size = UDim2.fromOffset(w, h)
+									if isCorner then
+										local cw = math.max(5, math.floor(w * 0.28))
+										local ch = math.max(5, math.floor(h * 0.20))
+										local tk = 1.6
+										setCornerBar(e.Corners[1], xL, yTop, cw, tk, col)
+										setCornerBar(e.Corners[2], xL, yTop, tk, ch, col)
+										setCornerBar(e.Corners[3], xR - cw, yTop, cw, tk, col)
+										setCornerBar(e.Corners[4], xR - tk, yTop, tk, ch, col)
+										setCornerBar(e.Corners[5], xL, yBot - tk, cw, tk, col)
+										setCornerBar(e.Corners[6], xL, yBot - ch, tk, ch, col)
+										setCornerBar(e.Corners[7], xR - cw, yBot - tk, cw, tk, col)
+										setCornerBar(e.Corners[8], xR - tk, yBot - ch, tk, ch, col)
+									else
+										for _, c in ipairs(e.Corners) do c.Shadow.Visible = false; c.Fill.Visible = false end
+									end
 								else
-									e.Box.Visible = false
+									e.BoxFill.Visible = false
+									e.BoxShadow.Visible = false
+									for _, c in ipairs(e.Corners) do c.Shadow.Visible = false; c.Fill.Visible = false end
 								end
 
 								if showName then
-									local txt = plr.DisplayName or plr.Name
-									if showDist then txt = txt .. ("  [%dm]"):format(math.floor(dist)) end
-									if showWeapon then
-										local okTool, tool = pcall(function() return char:FindFirstChildOfClass("Tool") end)
-										if okTool and tool then txt = txt .. "  • " .. tool.Name end
+									local txt = escEspText(plr.DisplayName or plr.Name)
+									if showDist then
+										txt = txt .. ('  <font color="#9CA3AF">%dm</font>'):format(math.floor(dist))
 									end
-									e.Name.Visible = true
-									e.Name.Position = UDim2.fromOffset(cx, yTop - 3)
+									e.NamePill.Visible = true
+									e.NamePill.Position = UDim2.fromOffset(cx, yTop - 5)
 									e.Name.Text = txt
-									e.Name.TextColor3 = col
 								else
-									e.Name.Visible = false
+									e.NamePill.Visible = false
+								end
+
+								if showWeapon then
+									local okTool, tool = pcall(function() return char:FindFirstChildOfClass("Tool") end)
+									if okTool and tool then
+										e.WeaponLbl.Visible = true
+										e.WeaponLbl.Position = UDim2.fromOffset(cx, yBot + 4)
+										e.WeaponLbl.Text = tool.Name
+										e.WeaponLbl.TextColor3 = col:Lerp(Color3.new(1, 1, 1), 0.35)
+									else
+										e.WeaponLbl.Visible = false
+									end
+								else
+									e.WeaponLbl.Visible = false
 								end
 
 								if showHP then
 									local maxH = (hum.MaxHealth and hum.MaxHealth > 0) and hum.MaxHealth or 100
-									local pct = math.clamp((hum.Health or maxH) / maxH, 0, 1)
+									local curH = hum.Health or maxH
+									local pct = math.clamp(curH / maxH, 0, 1)
+									e.SmoothHp = e.SmoothHp + (pct - e.SmoothHp) * hpAlpha
+									local barCol = (e.SmoothHp >= 0.5)
+										and HP_AMBER:Lerp(HP_GREEN, (e.SmoothHp - 0.5) * 2)
+										or HP_RED:Lerp(HP_AMBER, e.SmoothHp * 2)
 									e.HpBg.Visible = true
-									e.HpBg.Position = UDim2.fromOffset(cx - w * 0.5 - 6, yTop)
-									e.HpBg.Size = UDim2.fromOffset(3, h)
-									e.HpFill.Size = UDim2.fromScale(1, pct)
-									e.HpFill.BackgroundColor3 = Color3.fromRGB(math.floor(255 * (1 - pct)), math.floor(220 * pct), 80)
+									e.HpBg.Position = UDim2.fromOffset(xL - 8, yTop)
+									e.HpBg.Size = UDim2.fromOffset(4, h)
+									e.HpFill.Size = UDim2.fromScale(1, math.max(0.02, e.SmoothHp))
+									e.HpFill.BackgroundColor3 = barCol
+									if pct < 0.99 then
+										e.HpText.Visible = true
+										e.HpText.Text = tostring(math.floor(curH + 0.5))
+										e.HpText.Position = UDim2.fromOffset(xL - 11, yBot - h * e.SmoothHp)
+									else
+										e.HpText.Visible = false
+									end
 								else
 									e.HpBg.Visible = false
+									e.HpText.Visible = false
 								end
 
 								if showTracer then
-									setLine(e.Tracer, origin, Vector2.new(cx, yTop + h), col, 1.2)
+									local trAlpha = math.clamp(0.22 + (dist / maxDist) * 0.45, 0.22, 0.65)
+									setLine(e.Tracer, origin, Vector2.new(cx, yBot), col, 1.3, trAlpha)
+									e.TracerDot.Visible = true
+									e.TracerDot.Position = UDim2.fromOffset(cx, yBot)
+									e.TracerDot.BackgroundColor3 = col
 								else
 									e.Tracer.Visible = false
+									e.TracerDot.Visible = false
 								end
 
 								if showSkel then
+									local headPart = char:FindFirstChild("Head")
+									if headPart then
+										local okH, sH, oH = pcall(function() return cam:WorldToViewportPoint(headPart.Position) end)
+										if okH and oH and sH.Z > 0 then
+											e.HeadDot.Visible = true
+											e.HeadDot.Position = UDim2.fromOffset(sH.X, sH.Y)
+											e.HeadDot.BackgroundColor3 = skelCol
+										else
+											e.HeadDot.Visible = false
+										end
+									else
+										e.HeadDot.Visible = false
+									end
 									local bones = char:FindFirstChild("UpperTorso") and R15_BONES or R6_BONES
 									for i = 1, 14 do
 										local pair = bones[i]
@@ -4426,7 +4657,7 @@ do
 												local ok1, s1, o1 = pcall(function() return cam:WorldToViewportPoint(pA.Position) end)
 												local ok2, s2, o2 = pcall(function() return cam:WorldToViewportPoint(pB.Position) end)
 												if ok1 and ok2 and o1 and o2 and s1.Z > 0 and s2.Z > 0 then
-													setLine(ln, Vector2.new(s1.X, s1.Y), Vector2.new(s2.X, s2.Y), col, 1.2)
+													setLine(ln, Vector2.new(s1.X, s1.Y), Vector2.new(s2.X, s2.Y), skelCol, 1.5, 0.08)
 												else
 													ln.Visible = false
 												end
@@ -4438,14 +4669,11 @@ do
 										end
 									end
 								else
+									e.HeadDot.Visible = false
 									for _, ln in ipairs(e.Bones) do ln.Visible = false end
 								end
 							else
-								e.Box.Visible = false
-								e.Name.Visible = false
-								e.HpBg.Visible = false
-								e.Tracer.Visible = false
-								for _, ln in ipairs(e.Bones) do ln.Visible = false end
+								hideEntry(e)
 							end
 						end
 					end
@@ -4462,12 +4690,25 @@ do
 	local origWalk, origJump = 16, 50
 	local savedCanCollide = setmetatable({}, { __mode = "k" })
 	local flyBV, flyBG
+	local flyVel = Vector3.zero
+	local flyLookCF = nil
+	local flyBank = 0
+	local flyPitch = 0
+	local flyLastTime = os.clock()
 
 	local function stopFly()
+		local char, hum, root = getCharParts(LocalPlayer)
+		if root and flyVel.Magnitude > 1 then
+			pcall(function() root.AssemblyLinearVelocity = flyVel * 0.35 end)
+		end
+		flyVel = Vector3.zero
+		flyLookCF = nil
+		flyBank = 0
+		flyPitch = 0
 		if flyBV then pcall(function() flyBV:Destroy() end); flyBV = nil end
 		if flyBG then pcall(function() flyBG:Destroy() end); flyBG = nil end
-		local _, hum = getCharParts(LocalPlayer)
 		if hum then pcall(function() hum.PlatformStand = false end) end
+		local _ = char
 	end
 
 	local function restoreCollisions()
@@ -4517,6 +4758,7 @@ do
 		if not BlueSix._ListeningKey then FlyToggle:Set(on) end
 	end })
 	Fly:AddSlider({ Name = "Fly speed", Min = 10, Max = 300, Default = 60, Flag = "FlySpeed" })
+	Fly:AddSlider({ Name = "Fly smooth", Min = 2, Max = 20, Default = 8, Increment = 1, Flag = "FlySmooth" })
 	Fly:AddButton({ Name = "Teleport to spawn", Callback = function()
 		local _, _, root = getCharParts(LocalPlayer)
 		if not root then
@@ -4584,10 +4826,15 @@ do
 					local cam = workspace.CurrentCamera
 					if cam then
 						pcall(function()
+							local now = os.clock()
+							local dt = math.clamp(now - flyLastTime, 1 / 240, 0.05)
+							flyLastTime = now
+
 							if not flyBV or flyBV.Parent ~= root then
 								if flyBV then flyBV:Destroy() end
 								flyBV = Instance.new("BodyVelocity")
 								flyBV.MaxForce = Vector3.new(9e9, 9e9, 9e9)
+								flyBV.P = 8000
 								flyBV.Velocity = Vector3.zero
 								flyBV.Parent = root
 							end
@@ -4595,7 +4842,8 @@ do
 								if flyBG then flyBG:Destroy() end
 								flyBG = Instance.new("BodyGyro")
 								flyBG.MaxTorque = Vector3.new(9e9, 9e9, 9e9)
-								flyBG.P = 9e4
+								flyBG.P = 18000
+								flyBG.D = 900
 								flyBG.Parent = root
 							end
 							hum.PlatformStand = true
@@ -4607,9 +4855,25 @@ do
 							if isKeyHeld(Enum.KeyCode.A) then dir -= cf.RightVector end
 							if isKeyHeld(Enum.KeyCode.Space) or isKeyHeld(Enum.KeyCode.E) then dir += Vector3.new(0, 1, 0) end
 							if isKeyHeld(Enum.KeyCode.LeftControl) or isKeyHeld(Enum.KeyCode.Q) then dir -= Vector3.new(0, 1, 0) end
+
 							local spd = tonumber(BlueSix.Flags.FlySpeed) or 60
-							flyBV.Velocity = (dir.Magnitude > 0) and (dir.Unit * spd) or Vector3.zero
-							flyBG.CFrame = cf
+							local targetVel = (dir.Magnitude > 0) and (dir.Unit * spd) or Vector3.zero
+							local smooth = tonumber(BlueSix.Flags.FlySmooth) or 8
+							local useRate = (targetVel.Magnitude > flyVel.Magnitude) and smooth or (smooth * 0.72)
+							flyVel = flyVel:Lerp(targetVel, 1 - math.exp(-useRate * dt))
+
+							local hoverBob = (targetVel.Magnitude < 0.1 and flyVel.Magnitude < 2)
+								and Vector3.new(0, math.sin(now * 2.4) * 0.35, 0) or Vector3.zero
+							flyBV.Velocity = flyVel + hoverBob
+
+							local fwdRatio = math.clamp(flyVel:Dot(cf.LookVector) / math.max(spd, 1), -1, 1)
+							local rightRatio = math.clamp(flyVel:Dot(cf.RightVector) / math.max(spd, 1), -1, 1)
+							local tiltAlpha = 1 - math.exp(-10 * dt)
+							flyPitch = flyPitch + (-fwdRatio * math.rad(13) - flyPitch) * tiltAlpha
+							flyBank = flyBank + (-rightRatio * math.rad(15) - flyBank) * tiltAlpha
+							local targetCF = CFrame.lookAt(Vector3.zero, cf.LookVector) * CFrame.Angles(flyPitch, 0, flyBank)
+							flyLookCF = flyLookCF and flyLookCF:Lerp(targetCF, 1 - math.exp(-12 * dt)) or targetCF
+							flyBG.CFrame = flyLookCF
 						end)
 					end
 				elseif flyBV or flyBG then
@@ -4643,18 +4907,23 @@ do
 	musicSound.Looped = true
 	if SoundService then pcall(function() musicSound.Parent = SoundService end) end
 	CoreCleanup.MusicSound = musicSound
+	local MarketplaceService = getServiceSafe("MarketplaceService")
+	CoreCleanup.MusicState = { Id = "", Title = "No track playing", Artist = "Paste Sound ID or use Music HUD" }
 	CoreCleanup.StopMusic = function()
 		pcall(function() musicSound:Stop() end)
+		if CoreCleanup.OnMusicChanged then pcall(CoreCleanup.OnMusicChanged, CoreCleanup.MusicState) end
 	end
-
-	local Player = Tabs.Music:AddSection({ Name = "Player", Side = "Left" })
-	Player:AddInput({ Name = "Sound ID", Placeholder = "rbxassetid://", Numeric = true, Flag = "Music_ID" })
-	Player:AddButton({ Name = "Play", Callback = function()
-		local raw = tostring(BlueSix.Flags.Music_ID or ""):gsub("%D", "")
+	CoreCleanup.PlayMusicId = function(rawId, customTitle, customArtist)
+		local raw = tostring(rawId or ""):gsub("%D", "")
 		if raw == "" then
 			BlueSix:Notify({ Title = "Music", Content = "Enter a valid Sound ID first", Duration = 2.5, Sound = "error" })
-			return
+			return false
 		end
+		CoreCleanup.MusicState = {
+			Id = raw,
+			Title = customTitle or ("Audio #" .. raw),
+			Artist = customArtist or "Loading track info...",
+		}
 		pcall(function()
 			musicSound:Stop()
 			musicSound.SoundId = "rbxassetid://" .. raw
@@ -4663,13 +4932,37 @@ do
 			musicSound.Looped = BlueSix.Flags.Music_Loop ~= false
 			musicSound:Play()
 		end)
+		if CoreCleanup.OnMusicChanged then pcall(CoreCleanup.OnMusicChanged, CoreCleanup.MusicState) end
+		if MarketplaceService and not customTitle then
+			task.spawn(function()
+				local numId = tonumber(raw)
+				if not numId then return end
+				local okI, info = pcall(function() return MarketplaceService:GetProductInfo(numId) end)
+				if okI and type(info) == "table" and CoreCleanup.MusicState.Id == raw then
+					CoreCleanup.MusicState.Title = tostring(info.Name or CoreCleanup.MusicState.Title)
+					CoreCleanup.MusicState.Artist = tostring(info.Creator and info.Creator.Name or "Roblox Audio")
+					if CoreCleanup.OnMusicChanged then pcall(CoreCleanup.OnMusicChanged, CoreCleanup.MusicState) end
+				end
+			end)
+		end
 		logActivity("Music playing: rbxassetid://" .. raw, "success")
 		BlueSix:Notify({ Title = "Music", Content = "Playing ID " .. raw, Duration = 2.5 })
+		return true
+	end
+
+	local Player = Tabs.Music:AddSection({ Name = "Player", Side = "Left" })
+	Player:AddInput({ Name = "Sound ID", Placeholder = "rbxassetid://", Numeric = true, Flag = "Music_ID" })
+	Player:AddButton({ Name = "Play", Callback = function()
+		CoreCleanup.PlayMusicId(BlueSix.Flags.Music_ID)
 	end })
 	Player:AddButton({ Name = "Stop", Callback = function()
 		CoreCleanup.StopMusic()
 		logActivity("Music stopped", "info")
 		BlueSix:Notify({ Title = "Music", Content = "Stopped", Duration = 2 })
+	end })
+	Player:AddButton({ Name = "Open Music HUD", Callback = function()
+		if BlueSix.Options.HUD_Music then BlueSix.Options.HUD_Music:Set(true) end
+		if CoreCleanup.SetMusicHud then CoreCleanup.SetMusicHud(true) end
 	end })
 
 	local Mix = Tabs.Music:AddSection({ Name = "Mixer", Side = "Right" })
@@ -7830,14 +8123,803 @@ do
 		end
 	end
 
-	-- Realtime polling every 90s + smooth 3D auto-spin
+	-- =====================================================================
+	-- Music HUD (adapted from BlueSix-Client SpotifyHudWidget + LRCLIB)
+	-- =====================================================================
+	local MusicHudRef = {}
+	local WebHudRef = {}
+	do
+	local PLAYLIST_PATH = BlueSix.Folder .. "/playlist.json"
+	local playlist = {}
+	local playlistIdx = 0
+	local function loadPlaylist()
+		if not hasFs then return playlist end
+		pcall(function()
+			if not isfolder(BlueSix.Folder) then makefolder(BlueSix.Folder) end
+			if isfile(PLAYLIST_PATH) then
+				local d = HttpService:JSONDecode(readfile(PLAYLIST_PATH))
+				if type(d) == "table" then playlist = d end
+			end
+		end)
+		return playlist
+	end
+	local function savePlaylist()
+		if not hasFs then return end
+		pcall(function()
+			if not isfolder(BlueSix.Folder) then makefolder(BlueSix.Folder) end
+			writefile(PLAYLIST_PATH, HttpService:JSONEncode(playlist))
+		end)
+	end
+	loadPlaylist()
+
+	local function fmtClock(sec)
+		sec = math.max(0, math.floor(tonumber(sec) or 0))
+		return string.format("%d:%02d", math.floor(sec / 60), sec % 60)
+	end
+
+	local function parseLrc(lrcText)
+		local lines = {}
+		if type(lrcText) ~= "string" then return lines end
+		for row in (lrcText .. "\n"):gmatch("([^\r\n]+)") do
+			local mm, ss, cs, txt = row:match("%[(%d+):(%d+)%.?(%d*)%]%s*(.*)$")
+			if mm and ss and txt and txt ~= "" then
+				local frac = (#cs > 0) and (tonumber("0." .. cs) or 0) or 0
+				local t = (tonumber(mm) or 0) * 60 + (tonumber(ss) or 0) + frac
+				table.insert(lines, { time = t, text = txt })
+			end
+		end
+		table.sort(lines, function(a, b) return a.time < b.time end)
+		return lines
+	end
+
+	local musicHudGui, musicHudMain, setMusicHudOpen = makeFloatingHUD("BlueSixMusicHUD", "Music Player", 344, 248, UDim2.new(0.20, 0, 0.78, 0), function()
+		if BlueSix.Options.HUD_Music then BlueSix.Options.HUD_Music:Set(false) end
+	end)
+
+	-- Cover art + glow border
+	local coverWrap = Instance.new("Frame")
+	coverWrap.BackgroundColor3 = BlueSix.Theme.Surface
+	coverWrap.BackgroundTransparency = 0.88
+	coverWrap.Position = UDim2.fromOffset(12, 48)
+	coverWrap.Size = UDim2.fromOffset(56, 56)
+	coverWrap.ZIndex = 3
+	coverWrap.Parent = musicHudMain
+	local cwCorner = Instance.new("UICorner"); cwCorner.CornerRadius = UDim.new(0, 12); cwCorner.Parent = coverWrap
+	local coverImg = Instance.new("ImageLabel")
+	coverImg.BackgroundTransparency = 1
+	coverImg.Size = UDim2.fromScale(1, 1)
+	coverImg.ScaleType = Enum.ScaleType.Crop
+	coverImg.Image = BlueSix:GetIcon("music") or ""
+	coverImg.ZIndex = 4
+	coverImg.Parent = coverWrap
+	local ciCorner = Instance.new("UICorner"); ciCorner.CornerRadius = UDim.new(0, 12); ciCorner.Parent = coverImg
+
+	-- Title + Artist with marquee scroll clip
+	local infoClip = Instance.new("Frame")
+	infoClip.BackgroundTransparency = 1
+	infoClip.ClipsDescendants = true
+	infoClip.Position = UDim2.fromOffset(78, 52)
+	infoClip.Size = UDim2.new(1, -158, 0, 44)
+	infoClip.ZIndex = 3
+	infoClip.Parent = musicHudMain
+
+	local mTitle = Instance.new("TextLabel")
+	mTitle.BackgroundTransparency = 1
+	mTitle.Position = UDim2.fromOffset(0, 0)
+	mTitle.Size = UDim2.new(0, 320, 0, 22)
+	mTitle.Font = Enum.Font.GothamBold
+	mTitle.TextSize = 13
+	mTitle.TextXAlignment = Enum.TextXAlignment.Left
+	mTitle.TextColor3 = BlueSix.Theme.Text
+	mTitle.Text = "No track playing"
+	mTitle.ZIndex = 4
+	mTitle.Parent = infoClip
+
+	local mArtist = Instance.new("TextLabel")
+	mArtist.BackgroundTransparency = 1
+	mArtist.Position = UDim2.fromOffset(0, 22)
+	mArtist.Size = UDim2.new(0, 320, 0, 18)
+	mArtist.Font = Enum.Font.Gotham
+	mArtist.TextSize = 11
+	mArtist.TextXAlignment = Enum.TextXAlignment.Left
+	mArtist.TextColor3 = BlueSix.Theme.SubText
+	mArtist.Text = "Paste Sound ID or Add to queue"
+	mArtist.ZIndex = 4
+	mArtist.Parent = infoClip
+
+	-- 8 live Audio Spectrum Visualizer Bars
+	local vizWrap = Instance.new("Frame")
+	vizWrap.BackgroundTransparency = 1
+	vizWrap.Position = UDim2.new(1, -72, 0, 56)
+	vizWrap.Size = UDim2.fromOffset(60, 36)
+	vizWrap.ZIndex = 3
+	vizWrap.Parent = musicHudMain
+	local vizBars = {}
+	for i = 1, 8 do
+		local bar = Instance.new("Frame")
+		bar.AnchorPoint = Vector2.new(0, 1)
+		bar.Position = UDim2.new(0, (i - 1) * 7.5, 1, 0)
+		bar.Size = UDim2.fromOffset(4, 4)
+		bar.BackgroundColor3 = BlueSix.Theme.Accent
+		bar.BorderSizePixel = 0
+		bar.ZIndex = 4
+		bar.Parent = vizWrap
+		local bc = Instance.new("UICorner"); bc.CornerRadius = UDim.new(1, 0); bc.Parent = bar
+		vizBars[i] = bar
+	end
+
+	-- Interactive scrubbable timeline bar
+	local scrubBtn = Instance.new("TextButton")
+	scrubBtn.AutoButtonColor = false
+	scrubBtn.Text = ""
+	scrubBtn.BackgroundColor3 = BlueSix.Theme.Surface
+	scrubBtn.BackgroundTransparency = 0.86
+	scrubBtn.Position = UDim2.fromOffset(12, 114)
+	scrubBtn.Size = UDim2.new(1, -24, 0, 8)
+	scrubBtn.ZIndex = 3
+	scrubBtn.Parent = musicHudMain
+	local sbCorner = Instance.new("UICorner"); sbCorner.CornerRadius = UDim.new(1, 0); sbCorner.Parent = scrubBtn
+	local scrubFill = Instance.new("Frame")
+	scrubFill.BackgroundColor3 = BlueSix.Theme.Accent
+	scrubFill.Size = UDim2.fromScale(0, 1)
+	scrubFill.BorderSizePixel = 0
+	scrubFill.ZIndex = 4
+	scrubFill.Parent = scrubBtn
+	local sfCorner = Instance.new("UICorner"); sfCorner.CornerRadius = UDim.new(1, 0); sfCorner.Parent = scrubFill
+
+	scrubBtn.Activated:Connect(function()
+		local snd = CoreCleanup.MusicSound
+		if not snd then return end
+		pcall(function()
+			local len = tonumber(snd.TimeLength) or 0
+			if len > 0 then
+				local mx = getMouseScreenPos().X
+				local ax, aw = scrubBtn.AbsolutePosition.X, math.max(scrubBtn.AbsoluteSize.X, 1)
+				local pct = math.clamp((mx - ax) / aw, 0, 1)
+				snd.TimePosition = len * pct
+			end
+		end)
+	end)
+
+	local timeL = Instance.new("TextLabel")
+	timeL.BackgroundTransparency = 1
+	timeL.Position = UDim2.fromOffset(12, 125)
+	timeL.Size = UDim2.fromOffset(60, 14)
+	timeL.Font = Enum.Font.RobotoMono
+	timeL.TextSize = 10
+	timeL.TextXAlignment = Enum.TextXAlignment.Left
+	timeL.TextColor3 = BlueSix.Theme.SubText
+	timeL.Text = "0:00"
+	timeL.ZIndex = 3
+	timeL.Parent = musicHudMain
+
+	local timeR = Instance.new("TextLabel")
+	timeR.BackgroundTransparency = 1
+	timeR.Position = UDim2.new(1, -72, 0, 125)
+	timeR.Size = UDim2.fromOffset(60, 14)
+	timeR.Font = Enum.Font.RobotoMono
+	timeR.TextSize = 10
+	timeR.TextXAlignment = Enum.TextXAlignment.Right
+	timeR.TextColor3 = BlueSix.Theme.SubText
+	timeR.Text = "0:00"
+	timeR.ZIndex = 3
+	timeR.Parent = musicHudMain
+
+	-- Synced Lyrics Drawer (LRCLIB karaoke)
+	local lyricsOn = true
+	local lyricsLines = {}
+	local lyricsPlain = nil
+	local lyricsSeq = 0
+	local lyricsBox = Instance.new("Frame")
+	lyricsBox.BackgroundColor3 = BlueSix.Theme.Surface
+	lyricsBox.BackgroundTransparency = 0.94
+	lyricsBox.Position = UDim2.fromOffset(12, 142)
+	lyricsBox.Size = UDim2.new(1, -24, 0, 38)
+	lyricsBox.ClipsDescendants = true
+	lyricsBox.ZIndex = 3
+	lyricsBox.Parent = musicHudMain
+	local lbc = Instance.new("UICorner"); lbc.CornerRadius = UDim.new(0, 9); lbc.Parent = lyricsBox
+	local lyrCur = Instance.new("TextLabel")
+	lyrCur.BackgroundTransparency = 1
+	lyrCur.Position = UDim2.fromOffset(8, 3)
+	lyrCur.Size = UDim2.new(1, -16, 0, 16)
+	lyrCur.Font = Enum.Font.GothamBold
+	lyrCur.TextSize = 11
+	lyrCur.TextTruncate = Enum.TextTruncate.AtEnd
+	lyrCur.TextColor3 = BlueSix.Theme.Text
+	lyrCur.Text = "Synced lyrics ready"
+	lyrCur.ZIndex = 4
+	lyrCur.Parent = lyricsBox
+	local lyrNext = Instance.new("TextLabel")
+	lyrNext.BackgroundTransparency = 1
+	lyrNext.Position = UDim2.fromOffset(8, 19)
+	lyrNext.Size = UDim2.new(1, -16, 0, 15)
+	lyrNext.Font = Enum.Font.Gotham
+	lyrNext.TextSize = 10
+	lyrNext.TextTruncate = Enum.TextTruncate.AtEnd
+	lyrNext.TextColor3 = BlueSix.Theme.SubText
+	lyrNext.Text = "Play a track to fetch LRCLIB lyrics"
+	lyrNext.ZIndex = 4
+	lyrNext.Parent = lyricsBox
+
+	local function fetchLyricsFor(queryText)
+		lyricsSeq += 1
+		local mySeq = lyricsSeq
+		table.clear(lyricsLines)
+		lyricsPlain = nil
+		local q = tostring(queryText or "")
+		if q == "" or q == "No track playing" or q:match("^Audio #%d+$") then
+			lyrCur.Text = "No lyrics for unnamed audio"
+			lyrNext.Text = "Paste a song name or ID below"
+			return
+		end
+		lyrCur.Text = "Searching lyrics..."
+		lyrNext.Text = q
+		task.spawn(function()
+			local body = httpGetRaw("https://lrclib.net/api/search?q=" .. urlEncode(q), true)
+			if mySeq ~= lyricsSeq then return end
+			if body then
+				local okJ, data = pcall(function() return HttpService:JSONDecode(body) end)
+				if okJ and type(data) == "table" and data[1] then
+					local pick = data[1]
+					for _, tr in ipairs(data) do
+						if type(tr.syncedLyrics) == "string" and #tr.syncedLyrics > 10 then pick = tr; break end
+					end
+					if type(pick.syncedLyrics) == "string" and #pick.syncedLyrics > 10 then
+						lyricsLines = parseLrc(pick.syncedLyrics)
+						lyrCur.Text = tostring(pick.trackName or q)
+						lyrNext.Text = tostring(pick.artistName or "")
+						return
+					elseif type(pick.plainLyrics) == "string" and #pick.plainLyrics > 5 then
+						lyricsPlain = pick.plainLyrics:match("([^\r\n]+)")
+						lyrCur.Text = lyricsPlain or tostring(pick.trackName or q)
+						lyrNext.Text = tostring(pick.artistName or "Plain lyrics")
+						return
+					end
+				end
+			end
+			lyrCur.Text = "No synced lyrics found"
+			lyrNext.Text = q
+		end)
+	end
+
+	-- Transport buttons: Prev | Play/Pause | Next | Loop | Lyrics
+	local playPauseBtn, loopBtn, lyrBtn
+	local function playAtIndex(idx)
+		if #playlist == 0 then return end
+		playlistIdx = ((idx - 1) % #playlist) + 1
+		local tr = playlist[playlistIdx]
+		if tr and tr.id and CoreCleanup.PlayMusicId then
+			CoreCleanup.PlayMusicId(tr.id, tr.title, tr.artist)
+		end
+	end
+
+	makePillButton(musicHudMain, "Prev", UDim2.fromOffset(12, 186), UDim2.fromOffset(52, 24), function()
+		if #playlist > 0 then playAtIndex(playlistIdx - 1) end
+	end)
+	playPauseBtn = makePillButton(musicHudMain, "Play", UDim2.fromOffset(69, 186), UDim2.fromOffset(74, 24), function()
+		local snd = CoreCleanup.MusicSound
+		if not snd then return end
+		pcall(function()
+			if snd.IsPlaying then
+				snd:Pause()
+				playPauseBtn.Text = "Play"
+			else
+				if snd.SoundId == "" and #playlist > 0 then
+					playAtIndex(1)
+				else
+					snd:Resume()
+					if not snd.IsPlaying then snd:Play() end
+				end
+				playPauseBtn.Text = "Pause"
+			end
+		end)
+	end)
+	makePillButton(musicHudMain, "Next", UDim2.fromOffset(148, 186), UDim2.fromOffset(52, 24), function()
+		if #playlist > 0 then playAtIndex(playlistIdx + 1) end
+	end)
+	loopBtn = makePillButton(musicHudMain, "Loop", UDim2.fromOffset(205, 186), UDim2.fromOffset(58, 24), function()
+		local nextLoop = not (BlueSix.Flags.Music_Loop ~= false)
+		if BlueSix.Options.Music_Loop then BlueSix.Options.Music_Loop:Set(nextLoop) end
+		if CoreCleanup.MusicSound then pcall(function() CoreCleanup.MusicSound.Looped = nextLoop end) end
+		setPillActive(loopBtn, nextLoop)
+	end)
+	setPillActive(loopBtn, BlueSix.Flags.Music_Loop ~= false)
+	lyrBtn = makePillButton(musicHudMain, "Lyrics", UDim2.fromOffset(268, 186), UDim2.fromOffset(64, 24), function()
+		lyricsOn = not lyricsOn
+		lyricsBox.Visible = lyricsOn
+		setPillActive(lyrBtn, lyricsOn)
+	end)
+	setPillActive(lyrBtn, lyricsOn)
+
+	-- Sound ID / Lyrics search input + Add button
+	local mInput = makeSearchBox(musicHudMain, "Sound ID or lyric search...", UDim2.fromOffset(12, 215), UDim2.new(1, -82, 0, 24))
+	makePillButton(musicHudMain, "Add", UDim2.new(1, -64, 0, 215), UDim2.fromOffset(52, 24), function()
+		local txt = tostring(mInput.Text or "")
+		local id = txt:match("(%d+)")
+		if id and #id >= 4 then
+			table.insert(playlist, { id = id, title = "Audio #" .. id, artist = "Queue" })
+			playlistIdx = #playlist
+			savePlaylist()
+			if CoreCleanup.PlayMusicId then CoreCleanup.PlayMusicId(id) end
+			mInput.Text = ""
+		elseif txt ~= "" then
+			fetchLyricsFor(txt)
+		end
+	end)
+	mInput.FocusLost:Connect(function(enter)
+		if not enter then return end
+		local txt = tostring(mInput.Text or "")
+		local id = txt:match("^%s*(%d+)%s*$")
+		if id and #id >= 4 then
+			if CoreCleanup.PlayMusicId then CoreCleanup.PlayMusicId(id) end
+		elseif txt ~= "" then
+			fetchLyricsFor(txt)
+		end
+	end)
+
+	CoreCleanup.OnMusicChanged = function(st)
+		if not st then return end
+		mTitle.Text = tostring(st.Title or "No track playing")
+		mArtist.Text = tostring(st.Artist or "")
+		local numId = tonumber(st.Id)
+		coverImg.Image = numId and ("rbxthumb://type=Asset&id=%d&w=150&h=150"):format(numId) or (BlueSix:GetIcon("music") or "")
+		if CoreCleanup.MusicSound then
+			local playing = false
+			pcall(function() playing = CoreCleanup.MusicSound.IsPlaying end)
+			playPauseBtn.Text = playing and "Pause" or "Play"
+		end
+		if st.Title and st.Title ~= "No track playing" and not st.Title:match("^Audio #%d+$") then
+			fetchLyricsFor(st.Title .. " " .. (st.Artist ~= "Loading track info..." and st.Artist or ""))
+		end
+	end
+
+	BlueSix:OnThemeChanged(function()
+		pcall(function()
+			coverWrap.BackgroundColor3 = BlueSix.Theme.Surface
+			mTitle.TextColor3 = BlueSix.Theme.Text
+			mArtist.TextColor3 = BlueSix.Theme.SubText
+			scrubBtn.BackgroundColor3 = BlueSix.Theme.Surface
+			scrubFill.BackgroundColor3 = BlueSix.Theme.Accent
+			lyricsBox.BackgroundColor3 = BlueSix.Theme.Surface
+			lyrCur.TextColor3 = BlueSix.Theme.Text
+			lyrNext.TextColor3 = BlueSix.Theme.SubText
+			for _, bar in ipairs(vizBars) do bar.BackgroundColor3 = BlueSix.Theme.Accent end
+		end)
+	end)
+
+	CoreCleanup.SetMusicHud = function(on)
+		setMusicHudOpen(on and true or false)
+		if on and CoreCleanup.OnMusicChanged then
+			CoreCleanup.OnMusicChanged(CoreCleanup.MusicState)
+		end
+	end
+	MusicHudRef.Gui = musicHudGui
+	MusicHudRef.PlayPauseBtn = playPauseBtn
+	MusicHudRef.TimeL = timeL
+	MusicHudRef.TimeR = timeR
+	MusicHudRef.ScrubFill = scrubFill
+	MusicHudRef.VizBars = vizBars
+	MusicHudRef.Title = mTitle
+	MusicHudRef.Artist = mArtist
+	MusicHudRef.InfoClip = infoClip
+	MusicHudRef.LyricsOn = function() return lyricsOn end
+	MusicHudRef.LyricsLines = lyricsLines
+	MusicHudRef.LyrCur = lyrCur
+	MusicHudRef.LyrNext = lyrNext
+	MusicHudRef.FmtClock = fmtClock
+	end
+
+	-- =====================================================================
+	-- Web HUD (adapted from BlueSix-Client WebBrowserWidget + WebBookmarks)
+	-- =====================================================================
+	do
+	local BOOKMARKS_PATH = BlueSix.Folder .. "/browser_bookmarks.json"
+	local DEFAULT_BOOKMARKS = {
+		{ name = "Wikipedia", url = "https://en.wikipedia.org/wiki/Roblox" },
+		{ name = "Roblox Docs", url = "https://create.roblox.com/docs" },
+		{ name = "GitHub", url = "https://github.com/EQWTQWSd/BlueSix-Library" },
+		{ name = "DuckDuckGo", url = "https://lite.duckduckgo.com/lite/" },
+		{ name = "LRCLIB", url = "https://lrclib.net" },
+	}
+	local webBookmarks = {}
+	local function loadWebBookmarks()
+		local loaded = false
+		if hasFs then
+			pcall(function()
+				if not isfolder(BlueSix.Folder) then makefolder(BlueSix.Folder) end
+				if isfile(BOOKMARKS_PATH) then
+					local d = HttpService:JSONDecode(readfile(BOOKMARKS_PATH))
+					if type(d) == "table" and #d > 0 then webBookmarks = d; loaded = true end
+				end
+			end)
+		end
+		if not loaded then
+			for _, b in ipairs(DEFAULT_BOOKMARKS) do table.insert(webBookmarks, { name = b.name, url = b.url }) end
+		end
+	end
+	local function saveWebBookmarks()
+		if not hasFs then return end
+		pcall(function()
+			if not isfolder(BlueSix.Folder) then makefolder(BlueSix.Folder) end
+			writefile(BOOKMARKS_PATH, HttpService:JSONEncode(webBookmarks))
+		end)
+	end
+	loadWebBookmarks()
+
+	local function decodeHtmlEntities(s)
+		return (tostring(s or "")
+			:gsub("&amp;", "&")
+			:gsub("&lt;", "<")
+			:gsub("&gt;", ">")
+			:gsub("&quot;", '"')
+			:gsub("&#39;", "'")
+			:gsub("&nbsp;", " ")
+			:gsub("&#(%d+);", function(n)
+				local code = tonumber(n)
+				return (code and code >= 32 and code < 127) and string.char(code) or " "
+			end))
+	end
+
+	local function normalizeWebInput(raw)
+		local s = tostring(raw or ""):match("^%s*(.-)%s*$")
+		if s == "" then return nil end
+		if s:match("^https?://") then return s end
+		if not s:find("%s") and s:find("%.") then return "https://" .. s end
+		return "https://lite.duckduckgo.com/lite/?q=" .. urlEncode(s)
+	end
+
+	local function resolveHref(baseUrl, href)
+		if type(href) ~= "string" or href == "" or href:match("^javascript:") or href:match("^#") then return nil end
+		if href:match("^https?://") then return href end
+		local origin = baseUrl:match("^(https?://[^/]+)") or ""
+		if href:sub(1, 2) == "//" then return "https:" .. href end
+		if href:sub(1, 1) == "/" then return origin .. href end
+		return origin .. "/" .. href
+	end
+
+	local webSizePresets = {
+		{ label = "S", w = 396, h = 282 },
+		{ label = "M", w = 524, h = 392 },
+		{ label = "L", w = 656, h = 448 },
+	}
+	local webSizeIdx = 2
+	local webHistory, webHistPos = {}, 0
+	local webCurUrl = ""
+	local webNavSeq = 0
+	local webGui, webMain, setWebOpen, webOuter = makeFloatingHUD("BlueSixWebHUD", "Web Browser", 524, 392, UDim2.new(0.50, 0, 0.48, 0), function()
+		if BlueSix.Options.HUD_Web then BlueSix.Options.HUD_Web:Set(false) end
+	end)
+
+	local webNavigate -- forward-declared
+	local refreshWebBookmarks -- forward-declared
+	local webStarBtn, webSizeBtn
+
+	-- Toolbar row
+	local webBackBtn = makePillButton(webMain, "<", UDim2.fromOffset(10, 46), UDim2.fromOffset(26, 28), function()
+		if webHistPos > 1 then
+			webHistPos -= 1
+			webNavigate(webHistory[webHistPos], true)
+		end
+	end)
+	local webFwdBtn = makePillButton(webMain, ">", UDim2.fromOffset(40, 46), UDim2.fromOffset(26, 28), function()
+		if webHistPos < #webHistory then
+			webHistPos += 1
+			webNavigate(webHistory[webHistPos], true)
+		end
+	end)
+	makePillButton(webMain, "R", UDim2.fromOffset(70, 46), UDim2.fromOffset(26, 28), function()
+		if webCurUrl ~= "" then webNavigate(webCurUrl, true) end
+	end)
+	local webUrlBox = makeSearchBox(webMain, "Enter URL or search query...", UDim2.fromOffset(100, 46), UDim2.new(1, -214, 0, 28))
+	makePillButton(webMain, "Go", UDim2.new(1, -110, 0, 46), UDim2.fromOffset(36, 28), function()
+		local u = normalizeWebInput(webUrlBox.Text)
+		if u then webNavigate(u, false) end
+	end)
+	webStarBtn = makePillButton(webMain, "*", UDim2.new(1, -70, 0, 46), UDim2.fromOffset(28, 28), function()
+		if webCurUrl == "" then return end
+		local found = nil
+		for i, b in ipairs(webBookmarks) do
+			if b.url == webCurUrl then found = i; break end
+		end
+		if found then
+			table.remove(webBookmarks, found)
+			BlueSix:Notify({ Title = "Bookmark", Content = "Removed bookmark", Duration = 2 })
+		else
+			local host = webCurUrl:match("^https?://([^/]+)") or "Page"
+			host = host:gsub("^www%.", "")
+			table.insert(webBookmarks, { name = host:sub(1, 16), url = webCurUrl })
+			BlueSix:Notify({ Title = "Bookmark", Content = "Saved " .. host, Duration = 2 })
+		end
+		saveWebBookmarks()
+		refreshWebBookmarks()
+	end)
+	webSizeBtn = makePillButton(webMain, "M", UDim2.new(1, -38, 0, 46), UDim2.fromOffset(28, 28), function()
+		webSizeIdx = (webSizeIdx % #webSizePresets) + 1
+		local p = webSizePresets[webSizeIdx]
+		webSizeBtn.Text = p.label
+		uiTween(webOuter, TweenInfo.new(0.32, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(p.w, p.h) })
+	end)
+	webUrlBox.FocusLost:Connect(function(enter)
+		if enter then
+			local u = normalizeWebInput(webUrlBox.Text)
+			if u then webNavigate(u, false) end
+		end
+	end)
+
+	-- Persistent Bookmarks bar
+	local webBmBar = Instance.new("ScrollingFrame")
+	webBmBar.Active = true
+	webBmBar.BackgroundTransparency = 1
+	webBmBar.BorderSizePixel = 0
+	webBmBar.Position = UDim2.fromOffset(10, 79)
+	webBmBar.Size = UDim2.new(1, -20, 0, 24)
+	webBmBar.ScrollBarThickness = 0
+	webBmBar.ScrollingDirection = Enum.ScrollingDirection.X
+	webBmBar.AutomaticCanvasSize = Enum.AutomaticSize.X
+	webBmBar.CanvasSize = UDim2.new()
+	webBmBar.ZIndex = 3
+	webBmBar.Parent = webMain
+	local wbmLayout = Instance.new("UIListLayout")
+	wbmLayout.FillDirection = Enum.FillDirection.Horizontal
+	wbmLayout.Padding = UDim.new(0, 5)
+	wbmLayout.Parent = webBmBar
+
+	refreshWebBookmarks = function()
+		for _, ch in ipairs(webBmBar:GetChildren()) do
+			if ch:IsA("TextButton") then ch:Destroy() end
+		end
+		local isBookmarked = false
+		for idx, bm in ipairs(webBookmarks) do
+			if bm.url == webCurUrl then isBookmarked = true end
+			local w = math.max(58, #bm.name * 7 + 16)
+			local btn = makePillButton(webBmBar, bm.name, UDim2.new(), UDim2.fromOffset(w, 22), function()
+				webNavigate(bm.url, false)
+			end)
+			btn.LayoutOrder = idx
+			setPillActive(btn, bm.url == webCurUrl)
+		end
+		setPillActive(webStarBtn, isBookmarked)
+	end
+
+	-- Content Reader ScrollingFrame
+	local webScroll = Instance.new("ScrollingFrame")
+	webScroll.Active = true
+	webScroll.BackgroundColor3 = BlueSix.Theme.Surface
+	webScroll.BackgroundTransparency = 0.955
+	webScroll.BorderSizePixel = 0
+	webScroll.Position = UDim2.fromOffset(10, 108)
+	webScroll.Size = UDim2.new(1, -20, 1, -138)
+	webScroll.ScrollBarThickness = 3
+	webScroll.ScrollBarImageColor3 = BlueSix.Theme.SubText
+	webScroll.ScrollBarImageTransparency = 0.5
+	webScroll.CanvasSize = UDim2.new()
+	webScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	webScroll.ZIndex = 3
+	webScroll.Parent = webMain
+	local wsc = Instance.new("UICorner"); wsc.CornerRadius = UDim.new(0, 11); wsc.Parent = webScroll
+	local wsl = Instance.new("UIListLayout"); wsl.SortOrder = Enum.SortOrder.LayoutOrder; wsl.Padding = UDim.new(0, 6); wsl.Parent = webScroll
+	local wsp = Instance.new("UIPadding")
+	wsp.PaddingTop = UDim.new(0, 10); wsp.PaddingBottom = UDim.new(0, 10)
+	wsp.PaddingLeft = UDim.new(0, 12); wsp.PaddingRight = UDim.new(0, 12)
+	wsp.Parent = webScroll
+
+	local webStatusLbl = Instance.new("TextLabel")
+	webStatusLbl.BackgroundTransparency = 1
+	webStatusLbl.Position = UDim2.new(0, 12, 1, -24)
+	webStatusLbl.Size = UDim2.new(1, -104, 0, 18)
+	webStatusLbl.Font = Enum.Font.Gotham
+	webStatusLbl.TextSize = 10
+	webStatusLbl.TextTruncate = Enum.TextTruncate.AtEnd
+	webStatusLbl.TextXAlignment = Enum.TextXAlignment.Left
+	webStatusLbl.TextColor3 = BlueSix.Theme.SubText
+	webStatusLbl.Text = "Ready — pick a bookmark or enter a URL"
+	webStatusLbl.ZIndex = 3
+	webStatusLbl.Parent = webMain
+
+	makePillButton(webMain, "Copy URL", UDim2.new(1, -84, 1, -26), UDim2.fromOffset(74, 20), function()
+		if webCurUrl ~= "" and typeof(setclipboard) == "function" then
+			pcall(setclipboard, webCurUrl)
+			BlueSix:Notify({ Title = "Web Browser", Content = "Copied URL to clipboard", Duration = 2 })
+		end
+	end)
+
+	local function clearWebContent()
+		for _, ch in ipairs(webScroll:GetChildren()) do
+			if ch:IsA("TextLabel") or ch:IsA("TextButton") then ch:Destroy() end
+		end
+	end
+
+	local function addWebText(order, text, size, bold, col)
+		local lbl = Instance.new("TextLabel")
+		lbl.BackgroundTransparency = 1
+		lbl.Size = UDim2.new(1, 0, 0, 0)
+		lbl.AutomaticSize = Enum.AutomaticSize.Y
+		lbl.Font = bold and Enum.Font.GothamBold or Enum.Font.Gotham
+		lbl.TextSize = size or 12
+		lbl.TextWrapped = true
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.TextColor3 = col or BlueSix.Theme.Text
+		lbl.Text = text
+		lbl.LayoutOrder = order
+		lbl.ZIndex = 4
+		lbl.Parent = webScroll
+	end
+
+	local function addWebLink(order, label, targetUrl)
+		local b = makePillButton(webScroll, "->  " .. label, UDim2.new(), UDim2.new(1, 0, 0, 26), function()
+			webNavigate(targetUrl, false)
+		end)
+		b.TextXAlignment = Enum.TextXAlignment.Left
+		b.TextTruncate = Enum.TextTruncate.AtEnd
+		b.LayoutOrder = order
+		local pad = Instance.new("UIPadding"); pad.PaddingLeft = UDim.new(0, 8); pad.PaddingRight = UDim.new(0, 8); pad.Parent = b
+	end
+
+	webNavigate = function(url, fromHistory)
+		if not url or url == "" then return end
+		webNavSeq += 1
+		local mySeq = webNavSeq
+		webCurUrl = url
+		webUrlBox.Text = url
+		if not fromHistory then
+			while #webHistory > webHistPos do table.remove(webHistory) end
+			table.insert(webHistory, url)
+			webHistPos = #webHistory
+		end
+		setPillActive(webBackBtn, webHistPos > 1)
+		setPillActive(webFwdBtn, webHistPos < #webHistory)
+		refreshWebBookmarks()
+		clearWebContent()
+		webStatusLbl.Text = "Loading " .. url .. " ..."
+		addWebText(1, "Loading page...", 12, false, BlueSix.Theme.SubText)
+
+		task.spawn(function()
+			-- Clean Wikipedia REST summary reader when visiting en.wikipedia.org/wiki/...
+			local wikiTitle = url:match("^https?://en%.wikipedia%.org/wiki/([^#?]+)")
+			if wikiTitle then
+				local body, err = httpGetRaw("https://en.wikipedia.org/api/rest_v1/page/summary/" .. wikiTitle, true)
+				if mySeq ~= webNavSeq then return end
+				if body then
+					local okJ, data = pcall(function() return HttpService:JSONDecode(body) end)
+					if okJ and type(data) == "table" and data.extract then
+						clearWebContent()
+						addWebText(1, tostring(data.title or wikiTitle), 16, true, BlueSix.Theme.Text)
+						if data.description then addWebText(2, tostring(data.description), 11, false, BlueSix.Theme.Accent) end
+						addWebText(3, tostring(data.extract), 12, false, BlueSix.Theme.Text)
+						webStatusLbl.Text = ("Loaded Wikipedia summary • %d bytes"):format(#body)
+						return
+					end
+				end
+				if err then webStatusLbl.Text = "Wiki fallback: " .. tostring(err) end
+			end
+
+			local body, err = httpGetRaw(url, false)
+			if mySeq ~= webNavSeq then return end
+			clearWebContent()
+			if not body then
+				addWebText(1, "Failed to load page", 14, true, Color3.fromRGB(248, 113, 113))
+				addWebText(2, tostring(err or "Blocked or empty response"), 11, false, BlueSix.Theme.SubText)
+				webStatusLbl.Text = "Error: " .. tostring(err or "load failed")
+				return
+			end
+
+			local title = body:match("<[Tt][Ii][Tt][Ll][Ee][^>]*>(.-)</[Tt][Ii][Tt][Ll][Ee]>") or url
+			title = decodeHtmlEntities(title:gsub("%s+", " ")):match("^%s*(.-)%s*$")
+			addWebText(1, (title ~= "" and title or url), 15, true, BlueSix.Theme.Text)
+
+			local stripped = body
+				:gsub("<[Ss][Cc][Rr][Ii][Pp][Tt][^>]*>.-</[Ss][Cc][Rr][Ii][Pp][Tt]>", " ")
+				:gsub("<[Ss][Tt][Yy][Ll][Ee][^>]*>.-</[Ss][Tt][Yy][Ll][Ee]>", " ")
+				:gsub("<!--.--->", " ")
+				:gsub("<[Bb][Rr][^>]*>", "\n")
+				:gsub("</[PpDdHhLlTt][^>]*>", "\n")
+				:gsub("<[^>]+>", " ")
+			local ord = 2
+			local charsShown = 0
+			for line in (stripped .. "\n"):gmatch("([^\r\n]+)") do
+				local clean = decodeHtmlEntities(line:gsub("%s+", " ")):match("^%s*(.-)%s*$")
+				if #clean >= 4 and charsShown < 3500 then
+					addWebText(ord, clean, 12, false, BlueSix.Theme.Text)
+					ord += 1
+					charsShown += #clean
+					if ord >= 28 then break end
+				end
+			end
+
+			-- Extract up to 10 clickable links
+			local seenLinks = {}
+			local linkCount = 0
+			for href, inner in body:gmatch('<[Aa][^>]-href="([^"]+)"[^>]*>(.-)</a>') do
+				if linkCount >= 10 then break end
+				local full = resolveHref(url, href)
+				local lbl = decodeHtmlEntities((inner:gsub("<[^>]+>", " ")):gsub("%s+", " ")):match("^%s*(.-)%s*$")
+				if full and not seenLinks[full] and #lbl >= 2 then
+					seenLinks[full] = true
+					if linkCount == 0 then
+						addWebText(ord, "Links", 11, true, BlueSix.Theme.Accent)
+						ord += 1
+					end
+					addWebLink(ord, lbl:sub(1, 48), full)
+					ord += 1
+					linkCount += 1
+				end
+			end
+
+			webStatusLbl.Text = ("Loaded • %.1f KB • %d links"):format(#body / 1024, linkCount)
+		end)
+	end
+	refreshWebBookmarks()
+
+	BlueSix:OnThemeChanged(function()
+		pcall(function()
+			webScroll.BackgroundColor3 = BlueSix.Theme.Surface
+			webStatusLbl.TextColor3 = BlueSix.Theme.SubText
+		end)
+	end)
+
+	CoreCleanup.SetWebHud = function(on)
+		setWebOpen(on and true or false)
+		if on and webCurUrl == "" then
+			webNavigate(DEFAULT_BOOKMARKS[1].url, false)
+		end
+	end
+	WebHudRef.Gui = webGui
+	end
+
+	-- Realtime polling every 90s + smooth 3D auto-spin + Music visualizer/lyrics/marquee sync
 	local lastPoll = os.clock()
 	if RunService then
 		coreConnect(RunService.RenderStepped, function(dt)
 			if BlueSix.Unloaded then return end
+			local frameDt = tonumber(dt) or 0.016
 			if wearGui.Enabled and vpAutoSpin and not vpDragging and vpModel then
-				vpYaw += (tonumber(dt) or 0.016) * 0.55
+				vpYaw += frameDt * 0.55
 				updateVpCamera()
+			end
+			if MusicHudRef.Gui and MusicHudRef.Gui.Enabled then
+				local snd = CoreCleanup.MusicSound
+				local now = os.clock()
+				local playing = false
+				local pos, len, loud = 0, 0, 0
+				if snd then
+					pcall(function()
+						playing = snd.IsPlaying
+						pos = tonumber(snd.TimePosition) or 0
+						len = tonumber(snd.TimeLength) or 0
+						loud = tonumber(snd.PlaybackLoudness) or 0
+					end)
+				end
+				MusicHudRef.PlayPauseBtn.Text = playing and "Pause" or "Play"
+				MusicHudRef.TimeL.Text = MusicHudRef.FmtClock(pos)
+				MusicHudRef.TimeR.Text = MusicHudRef.FmtClock(len)
+				MusicHudRef.ScrubFill.Size = UDim2.fromScale((len > 0) and math.clamp(pos / len, 0, 1) or 0, 1)
+				-- Spectrum visualizer bars
+				local norm = math.clamp(loud / 450, 0, 1)
+				for i, bar in ipairs(MusicHudRef.VizBars) do
+					local wave = playing and (0.28 + 0.72 * math.abs(math.sin(now * 6.5 + i * 0.85))) or 0.1
+					local targetH = playing and math.max(4, math.floor(4 + (norm * 28 + 4) * wave)) or 4
+					bar.Size = UDim2.fromOffset(4, targetH)
+				end
+				-- Smooth marquee scroll for long titles
+				local overflow = math.max(0, (#MusicHudRef.Title.Text * 7.2) - math.max(MusicHudRef.InfoClip.AbsoluteSize.X, 120))
+				if overflow > 4 then
+					local off = (math.sin(now * 0.9) * 0.5 + 0.5) * overflow
+					MusicHudRef.Title.Position = UDim2.fromOffset(-off, 0)
+				else
+					MusicHudRef.Title.Position = UDim2.fromOffset(0, 0)
+				end
+				-- Synced LRCLIB karaoke lyrics
+				if MusicHudRef.LyricsOn() and #MusicHudRef.LyricsLines > 0 then
+					local activeIdx = 0
+					for i = 1, #MusicHudRef.LyricsLines do
+						if pos >= MusicHudRef.LyricsLines[i].time then activeIdx = i else break end
+					end
+					if activeIdx > 0 then
+						MusicHudRef.LyrCur.Text = MusicHudRef.LyricsLines[activeIdx].text
+						MusicHudRef.LyrNext.Text = MusicHudRef.LyricsLines[activeIdx + 1] and MusicHudRef.LyricsLines[activeIdx + 1].text or ""
+					end
+				end
 			end
 			if os.clock() - lastPoll >= 90 then
 				lastPoll = os.clock()
@@ -7855,6 +8937,8 @@ do
 		if emoteGui then pcall(function() emoteGui:Destroy() end) end
 		if marketGui then pcall(function() marketGui:Destroy() end) end
 		if wearGui then pcall(function() wearGui:Destroy() end) end
+		if MusicHudRef.Gui then pcall(function() MusicHudRef.Gui:Destroy() end) end
+		if WebHudRef.Gui then pcall(function() WebHudRef.Gui:Destroy() end) end
 	end
 end
 
@@ -8023,6 +9107,12 @@ do
 	end })
 	HudSec:AddToggle({ Name = "Wearing 3D HUD", Description = "Show 3D avatar preview & remove worn items", Default = false, Flag = "HUD_Wearing", Callback = function(v)
 		if CoreCleanup.SetWearingHud then CoreCleanup.SetWearingHud(v) end
+	end })
+	HudSec:AddToggle({ Name = "Music HUD", Description = "Show floating Music player & synced lyrics HUD", Default = false, Flag = "HUD_Music", Callback = function(v)
+		if CoreCleanup.SetMusicHud then CoreCleanup.SetMusicHud(v) end
+	end })
+	HudSec:AddToggle({ Name = "Web HUD", Description = "Show floating in-game Web reader & bookmarks HUD", Default = false, Flag = "HUD_Web", Callback = function(v)
+		if CoreCleanup.SetWebHud then CoreCleanup.SetWebHud(v) end
 	end })
 
 	-- Privacy / Hide system (both disabled by default) ----------------------
