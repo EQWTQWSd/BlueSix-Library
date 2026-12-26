@@ -130,6 +130,22 @@ ICONS = {
         <path d="M6.8 7l.8 11.8a1.7 1.7 0 0 0 1.7 1.7h5.4a1.7 1.7 0 0 0 1.7-1.7L17.2 7"/>
         <line x1="10.2" y1="11" x2="10.2" y2="16.2"/>
         <line x1="13.8" y1="11" x2="13.8" y2="16.2"/>""",
+    "spy": """
+        <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+        <path d="M4.93 19.07a10 10 0 0 1 0-14.14"/>
+        <path d="M16.24 7.76a6 6 0 0 1 0 8.48"/>
+        <path d="M7.76 16.24a6 6 0 0 1 0-8.48"/>
+        <circle cx="12" cy="12" r="2.2" fill="#fff" stroke="none"/>""",
+    "explorer": """
+        <rect x="3" y="3" width="7.5" height="5" rx="1.4"/>
+        <rect x="13" y="9.5" width="8" height="5" rx="1.4"/>
+        <rect x="13" y="16" width="8" height="5" rx="1.4"/>
+        <path d="M6.75 8v10.5H13"/>
+        <path d="M6.75 12H13"/>""",
+    "code": """
+        <path d="M8.5 7 3.5 12l5 5"/>
+        <path d="M15.5 7 20.5 12l-5 5"/>
+        <path d="M13.5 5 10.5 19"/>""",
 }
 
 
@@ -646,9 +662,19 @@ def bundle():
         f.write(api_built)
 
     kb = lambda p: os.path.getsize(p) / 1024
+    spy_src = os.path.join(SRC, "SpyExplorer.lua")
+    extra_msg = ""
+    if os.path.exists(spy_src):
+        with open(spy_src, encoding="utf-8") as f:
+            spy_built = f.read()
+        spy_out = os.path.join(DIST, "BlueSix_SpyExplorer.lua")
+        with open(spy_out, "w", encoding="utf-8", newline="\n") as f:
+            f.write(spy_built)
+        extra_msg = f", dist/BlueSix_SpyExplorer.lua ({kb(spy_out):.0f} KB)"
+
     print(f"  bundle  : dist/BlueSix.lua ({kb(os.path.join(DIST, 'BlueSix.lua')):.0f} KB), "
           f"dist/BlueSix_Demo.lua ({kb(os.path.join(DIST, 'BlueSix_Demo.lua')):.0f} KB), "
-          f"dist/BlueSix_API.lua ({kb(os.path.join(DIST, 'BlueSix_API.lua')):.0f} KB), asset version {version}")
+          f"dist/BlueSix_API.lua ({kb(os.path.join(DIST, 'BlueSix_API.lua')):.0f} KB){extra_msg}, asset version {version}")
 
 
 if __name__ == "__main__":
