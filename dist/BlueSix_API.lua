@@ -4506,7 +4506,9 @@ do
 	HaloDyn:AddSlider({ Name = "Scale", Min = 0.5, Max = 2.5, Default = 1.0, Increment = 0.05, Flag = "Halo_Scale" })
 	HaloDyn:AddSlider({ Name = "Height", Min = 0.2, Max = 3.0, Default = 1.15, Increment = 0.05, Flag = "Halo_Height" })
 	HaloDyn:AddSlider({ Name = "Spin speed", Min = -4.0, Max = 4.0, Default = 0.9, Increment = 0.1, Flag = "Halo_Spin" })
-	HaloDyn:AddSlider({ Name = "Tilt", Min = -35, Max = 35, Default = 0, Increment = 1, Suffix = "°", Flag = "Halo_Tilt" })
+	HaloDyn:AddSlider({ Name = "Tilt", Min = -180, Max = 180, Default = 0, Increment = 1, Suffix = "°", Flag = "Halo_Tilt" })
+	HaloDyn:AddSlider({ Name = "Roll", Min = -180, Max = 180, Default = 0, Increment = 1, Suffix = "°", Flag = "Halo_Roll" })
+	HaloDyn:AddSlider({ Name = "Rotation", Min = -180, Max = 180, Default = 0, Increment = 1, Suffix = "°", Flag = "Halo_Rotation" })
 	HaloDyn:AddSlider({ Name = "Neon glow", Min = 1.0, Max = 10.0, Default = 5.5, Increment = 0.1, Flag = "Halo_Brightness" })
 	HaloDyn:AddSlider({ Name = "Opacity", Min = 0.15, Max = 1.0, Default = 0.95, Increment = 0.02, Flag = "Halo_Opacity" })
 
@@ -4622,6 +4624,8 @@ do
 			local height = tonumber(BlueSix.Flags.Halo_Height) or 1.15
 			local spinSpd = tonumber(BlueSix.Flags.Halo_Spin) or 0.9
 			local tiltDeg = tonumber(BlueSix.Flags.Halo_Tilt) or 0
+			local rollDeg = tonumber(BlueSix.Flags.Halo_Roll) or 0
+			local rotDeg = tonumber(BlueSix.Flags.Halo_Rotation) or 0
 			local bright = math.clamp(tonumber(BlueSix.Flags.Halo_Brightness) or 5.5, 1, 10)
 			local op = math.clamp(tonumber(BlueSix.Flags.Halo_Opacity) or 0.95, 0.15, 1)
 			local doubleOn = BlueSix.Flags.Halo_Double ~= false
@@ -4638,8 +4642,8 @@ do
 
 			pcall(function()
 				local basePos = head.Position + Vector3.new(0, height + bob, 0)
-				local tiltRad = math.rad(tiltDeg)
-				local headYaw = CFrame.new(basePos) * CFrame.Angles(tiltRad, 0, 0)
+				local baseRot = CFrame.Angles(math.rad(tiltDeg), math.rad(rotDeg), math.rad(rollDeg))
+				local headYaw = CFrame.new(basePos) * baseRot
 
 				-- Layer 1: Outer sacred halo
 				local o = haloLayers[1]
@@ -4663,7 +4667,7 @@ do
 					local innerSize = 3.55 * sc
 					inn.Part.Size = Vector3.new(innerSize, 0.02, innerSize)
 					inn.Part.CFrame = CFrame.new(basePos + Vector3.new(0, 0.14 * sc, 0))
-						* CFrame.Angles(tiltRad, -haloSpin * 1.35, 0)
+						* baseRot * CFrame.Angles(0, -haloSpin * 1.35, 0)
 					inn.TopGui.Brightness = bright * 0.9
 					inn.BotGui.Brightness = bright * 0.9
 					inn.TopGlow.Image = innerImg; inn.BotGlow.Image = innerImg
