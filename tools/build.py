@@ -662,19 +662,9 @@ def bundle():
         f.write(api_built)
 
     kb = lambda p: os.path.getsize(p) / 1024
-    spy_src = os.path.join(SRC, "SpyExplorer.lua")
-    extra_msg = ""
-    if os.path.exists(spy_src):
-        with open(spy_src, encoding="utf-8") as f:
-            spy_built = f.read()
-        spy_out = os.path.join(DIST, "BlueSix_SpyExplorer.lua")
-        with open(spy_out, "w", encoding="utf-8", newline="\n") as f:
-            f.write(spy_built)
-        extra_msg = f", dist/BlueSix_SpyExplorer.lua ({kb(spy_out):.0f} KB)"
-
     print(f"  bundle  : dist/BlueSix.lua ({kb(os.path.join(DIST, 'BlueSix.lua')):.0f} KB), "
           f"dist/BlueSix_Demo.lua ({kb(os.path.join(DIST, 'BlueSix_Demo.lua')):.0f} KB), "
-          f"dist/BlueSix_API.lua ({kb(os.path.join(DIST, 'BlueSix_API.lua')):.0f} KB){extra_msg}, asset version {version}")
+          f"dist/BlueSix_API.lua ({kb(os.path.join(DIST, 'BlueSix_API.lua')):.0f} KB), asset version {version}")
 
 
 if __name__ == "__main__":
