@@ -2520,6 +2520,15 @@ function Window:_BuildIsland()
 		Text = "-- FPS", TextSize = 11, Color = "IslandSubText", FontFace = Font.new("rbxasset://fonts/families/RobotoMono.json", Enum.FontWeight.Medium),
 		Size = UDim2.new(0, 60, 1, 0), ZIndex = 52, Parent = compact,
 	})
+	self.IServerIcon = Create("ImageLabel", {
+		AnchorPoint = Vector2.new(0, 0.5), Size = UDim2.fromOffset(13, 13), BackgroundTransparency = 1,
+		Image = Library:GetIcon("serverlogs") or "", ScaleType = Enum.ScaleType.Fit, ZIndex = 52, Parent = compact,
+	})
+	Themed(self.IServerIcon, { ImageColor3 = "IslandSubText" })
+	self.IPlayers = Label({
+		Text = "--", TextSize = 11, Color = "IslandSubText", FontFace = Font.new("rbxasset://fonts/families/RobotoMono.json", Enum.FontWeight.Medium),
+		Size = UDim2.new(0, 36, 1, 0), ZIndex = 52, Parent = compact,
+	})
 	self.ICompact = compact
 
 	-- expanded (notification) view
@@ -2539,7 +2548,18 @@ function Window:_BuildIsland()
 	island.MouseLeave:Connect(function() Tween(self.IslandScale, 0.3, { Scale = 1 }) end)
 	island.Activated:Connect(function() self:Open() end)
 
-	-- live stats (fps / ping) while island is visible
+	-- live player count (realtime on join/leave + 0.5s sync)
+	local function updatePlayerCount()
+		local count, maxP = 0, 0
+		pcall(function() count = #Players:GetPlayers() end)
+		pcall(function() maxP = tonumber(Players.MaxPlayers) or 0 end)
+		self.IPlayers.Text = (maxP > 0) and string.format("%d/%d", count, maxP) or tostring(count)
+	end
+	updatePlayerCount()
+	pcall(function() Connect(Players.PlayerAdded, updatePlayerCount) end)
+	pcall(function() Connect(Players.PlayerRemoving, updatePlayerCount) end)
+
+	-- live stats (fps / ping / players) while island is visible
 	local frames, last = 0, os.clock()
 	Connect(RunService.RenderStepped, function()
 		frames += 1
@@ -2550,6 +2570,7 @@ function Window:_BuildIsland()
 				local ping = 0
 				pcall(function() ping = math.floor(LocalPlayer:GetNetworkPing() * 1000 + 0.5) end)
 				self.IStats.Text = string.format("%d FPS  %d ms", fps, ping)
+				updatePlayerCount()
 			end
 			frames, last = 0, now
 		end
@@ -2569,7 +2590,13 @@ function Window:_LayoutIsland()
 	self.IStatus.Position = UDim2.fromOffset(x, 0); self.IStatus.Size = UDim2.new(0, sw + 4, 1, 0); x += sw + 16
 	self.IPulse.Position = UDim2.new(0, x, 0.5, 0); x += 6 + 8
 	local statw = TextWidth("000 FPS  000 ms", 11, false, Enum.Font.RobotoMono)
-	self.IStats.Position = UDim2.fromOffset(x, 0); self.IStats.Size = UDim2.new(0, statw + 2, 1, 0); x += statw + 16
+	self.IStats.Position = UDim2.fromOffset(x, 0); self.IStats.Size = UDim2.new(0, statw + 2, 1, 0); x += statw + 10
+	self.IServerIcon.Position = UDim2.new(0, x, 0.5, 0); x += 13 + 5
+	local maxP = 0
+	pcall(function() maxP = tonumber(Players.MaxPlayers) or 0 end)
+	local pSample = (maxP >= 100) and "000/000" or ((maxP > 0) and "00/00" or "00")
+	local pw = TextWidth(pSample, 11, false, Enum.Font.RobotoMono)
+	self.IPlayers.Position = UDim2.fromOffset(x, 0); self.IPlayers.Size = UDim2.new(0, pw + 2, 1, 0); x += pw + 16
 	self.IslandWidth = math.floor(x)
 	return self.IslandWidth
 end
