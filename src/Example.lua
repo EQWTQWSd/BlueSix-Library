@@ -1907,6 +1907,106 @@ end
 do
 	local HttpService = getServiceSafe("HttpService")
 	local AvatarEditorService = getServiceSafe("AvatarEditorService")
+	local InsertService = getServiceSafe("InsertService")
+
+	local lastCatalogErr = nil
+	local function httpGetRaw(url)
+		local lastErr = nil
+		local okG, bodyG = pcall(function() return game:HttpGet(url) end)
+		if okG and type(bodyG) == "string" and #bodyG > 0 then
+			return bodyG, nil
+		end
+		if not okG then lastErr = tostring(bodyG) end
+		local reqFn = (typeof(request) == "function" and request)
+			or (typeof(http_request) == "function" and http_request)
+			or (typeof(syn) == "table" and typeof(syn.request) == "function" and syn.request)
+			or (typeof(http) == "table" and typeof(http.request) == "function" and http.request)
+		if reqFn then
+			local okR, res = pcall(function()
+				return reqFn({ Url = url, Method = "GET", Headers = { ["Accept"] = "*/*" } })
+			end)
+			if okR and type(res) == "table" then
+				local code = tonumber(res.StatusCode or res.status_code or 200) or 200
+				local b = res.Body or res.body
+				if code >= 200 and code < 300 and type(b) == "string" and #b > 0 then
+					return b, nil
+				end
+				lastErr = "HTTP " .. tostring(code)
+			elseif not okR then
+				lastErr = tostring(res)
+			end
+		end
+		return nil, lastErr or "Empty response"
+	end
+
+	local function loadAssetObjects(id)
+		local lastErr = nil
+		local okG, objs = pcall(function() return game:GetObjects("rbxassetid://" .. id) end)
+		if okG then
+			if typeof(objs) == "Instance" then objs = { objs } end
+			if type(objs) == "table" and #objs > 0 then return objs, nil end
+		else
+			lastErr = tostring(objs)
+		end
+		if InsertService then
+			local okI, model = pcall(function() return InsertService:LoadAsset(id) end)
+			if okI and typeof(model) == "Instance" then
+				local kids = model:GetChildren()
+				if #kids > 0 then return { model }, nil end
+				pcall(function() model:Destroy() end)
+			elseif not okI then
+				lastErr = lastErr or tostring(model)
+			end
+		end
+		return nil, lastErr or "Load failed"
+	end
+
+	local function extractRobloxAssetId(text)
+		if type(text) ~= "string" then return nil end
+		return text:match("rbxassetid://(%d+)") or text:match("roblox%.com/asset/%?id=(%d+)")
+	end
+
+	local function loadAssetFromDelivery(id)
+		local hosts = {
+			("https://assetdelivery.roproxy.com/v1/asset/?id=%d"):format(id),
+			("https://assetdelivery.roblox.com/v1/asset/?id=%d"):format(id),
+		}
+		for _, url in ipairs(hosts) do
+			local body = httpGetRaw(url)
+			if type(body) == "string" and #body > 0 then
+				if body:find('class="Shirt"', 1, true) then
+					local tid = extractRobloxAssetId(body)
+					if tid then
+						local s = Instance.new("Shirt")
+						s.ShirtTemplate = "rbxassetid://" .. tid
+						return { s }
+					end
+				elseif body:find('class="Pants"', 1, true) then
+					local tid = extractRobloxAssetId(body)
+					if tid then
+						local p = Instance.new("Pants")
+						p.PantsTemplate = "rbxassetid://" .. tid
+						return { p }
+					end
+				elseif body:find('class="ShirtGraphic"', 1, true) then
+					local tid = extractRobloxAssetId(body)
+					if tid then
+						local g = Instance.new("ShirtGraphic")
+						g.Graphic = "rbxassetid://" .. tid
+						return { g }
+					end
+				elseif body:find('class="Decal"', 1, true) then
+					local tid = extractRobloxAssetId(body)
+					if tid then
+						local d = Instance.new("Decal")
+						d.Texture = "rbxassetid://" .. tid
+						return { d }
+					end
+				end
+			end
+		end
+		return nil
+	end
 
 	-- Outfit persistence (BlueSix/outfits.json)
 	local OUTFITS_PATH = BlueSix.Folder .. "/outfits.json"
@@ -1981,36 +2081,60 @@ do
 		wornAssets[assetId] = nil
 	end
 
-	local function weldAccessoryFallback(char, acc)
+	local function attachAccessoryClient(char, acc)
+		local attached = false
 		pcall(function()
-			local handle = acc:FindFirstChild("Handle")
+			local handle = acc:FindFirstChild("Handle") or acc:FindFirstChildWhichIsA("BasePart")
 			if not handle then return end
-			local hAtt = handle:FindFirstChildOfClass("Attachment")
-			local targetPart, targetAtt
-			if hAtt then
-				for _, d in ipairs(char:GetDescendants()) do
-					if d:IsA("Attachment") and d.Name == hAtt.Name and not d:IsDescendantOf(acc) then
-						targetAtt = d
-						targetPart = d.Parent
-						break
+			for _, d in ipairs(acc:GetDescendants()) do
+				if d:IsA("BasePart") then
+					d.Anchored = false
+					d.CanCollide = false
+					d.CanTouch = false
+					d.CanQuery = false
+					d.Massless = true
+				end
+			end
+			for _, d in ipairs(handle:GetChildren()) do
+				if d:IsA("Weld") or d:IsA("WeldConstraint") or d:IsA("Motor6D") or d:IsA("RigidConstraint") then
+					d:Destroy()
+				end
+			end
+			local hAtt, targetAtt, targetPart
+			for _, att in ipairs(handle:GetChildren()) do
+				if att:IsA("Attachment") then
+					for _, d in ipairs(char:GetDescendants()) do
+						if d:IsA("Attachment") and d.Name == att.Name and not d:IsDescendantOf(acc) then
+							hAtt, targetAtt, targetPart = att, d, d.Parent
+							break
+						end
 					end
+					if targetPart then break end
 				end
 			end
 			if not targetPart then
 				targetPart = char:FindFirstChild("Head") or char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
 			end
 			acc.Parent = char
-			if targetPart then
+			if targetPart and targetPart:IsA("BasePart") then
 				local w = Instance.new("Weld")
+				w.Name = "BlueSixAccessoryWeld"
 				w.Part0 = targetPart
 				w.Part1 = handle
 				if targetAtt and hAtt then
 					w.C0 = targetAtt.CFrame
 					w.C1 = hAtt.CFrame
+				else
+					local okAP, ap = pcall(function() return acc.AttachmentPoint end)
+					w.C0 = CFrame.new(0, 0.6, 0)
+					w.C1 = (okAP and typeof(ap) == "CFrame") and ap or CFrame.new()
 				end
 				w.Parent = handle
+				pcall(function() handle.CFrame = targetPart.CFrame * w.C0 * w.C1:Inverse() end)
+				attached = true
 			end
 		end)
+		return attached
 	end
 
 	local function applyObject(char, hum, obj, assetId, bucket)
@@ -2018,25 +2142,41 @@ do
 		pcall(function()
 			if obj:IsA("Accessory") or obj:IsA("Hat") or obj:IsA("Accoutrement") then
 				obj:SetAttribute("BlueSixAssetId", assetId)
-				local added = pcall(function() hum:AddAccessory(obj) end)
-				if not added or obj.Parent ~= char then weldAccessoryFallback(char, obj) end
-				table.insert(bucket, obj)
-				ok = true
+				if attachAccessoryClient(char, obj) then
+					table.insert(bucket, obj)
+					ok = true
+				else
+					local added = pcall(function() hum:AddAccessory(obj) end)
+					if added and obj.Parent == char then
+						table.insert(bucket, obj)
+						ok = true
+					end
+				end
 			elseif obj:IsA("Shirt") then
 				local cur = char:FindFirstChildOfClass("Shirt")
 				if cur then cur:Destroy() end
+				obj:SetAttribute("BlueSixAssetId", assetId)
 				obj.Parent = char
 				table.insert(bucket, obj)
 				ok = true
 			elseif obj:IsA("Pants") then
 				local cur = char:FindFirstChildOfClass("Pants")
 				if cur then cur:Destroy() end
+				obj:SetAttribute("BlueSixAssetId", assetId)
 				obj.Parent = char
 				table.insert(bucket, obj)
 				ok = true
 			elseif obj:IsA("ShirtGraphic") then
 				local cur = char:FindFirstChildOfClass("ShirtGraphic")
 				if cur then cur:Destroy() end
+				obj:SetAttribute("BlueSixAssetId", assetId)
+				obj.Parent = char
+				table.insert(bucket, obj)
+				ok = true
+			elseif obj:IsA("BodyColors") then
+				local cur = char:FindFirstChildOfClass("BodyColors")
+				if cur then cur:Destroy() end
+				obj:SetAttribute("BlueSixAssetId", assetId)
 				obj.Parent = char
 				table.insert(bucket, obj)
 				ok = true
@@ -2047,10 +2187,18 @@ do
 					if face then
 						face.Texture = obj.Texture
 						ok = true
+					else
+						obj.Name = "face"
+						obj.Face = Enum.NormalId.Front
+						obj:SetAttribute("BlueSixAssetId", assetId)
+						obj.Parent = head
+						table.insert(bucket, obj)
+						ok = true
 					end
 				end
 			elseif obj:IsA("Model") or obj:IsA("Folder") then
-				for _, ch in ipairs(obj:GetChildren()) do
+				local kids = obj:GetChildren()
+				for _, ch in ipairs(kids) do
 					if applyObject(char, hum, ch, assetId, bucket) then ok = true end
 				end
 			end
@@ -2059,7 +2207,7 @@ do
 	end
 
 	local function wearAsset(assetId, name, toggle)
-		local id = tonumber(tostring(assetId or ""):gsub("%D", ""))
+		local id = tonumber((tostring(assetId or ""):gsub("%D", "")))
 		if not id or id <= 0 then
 			BlueSix:Notify({ Title = "Avatar", Content = "Invalid Asset ID", Duration = 2, Sound = "error" })
 			return false
@@ -2077,9 +2225,14 @@ do
 		end
 		snapshotOriginal(char)
 		removeWornById(id)
-		local okG, objs = pcall(function() return game:GetObjects("rbxassetid://" .. id) end)
-		if not okG or type(objs) ~= "table" or #objs == 0 then
-			BlueSix:Notify({ Title = "Avatar", Content = ("Failed to load #%d"):format(id), Duration = 2.5, Sound = "error" })
+		local objs, loadErr = loadAssetObjects(id)
+		if not objs then
+			objs = loadAssetFromDelivery(id)
+		end
+		if not objs or #objs == 0 then
+			local msg = ("Failed to load #%d (%s)"):format(id, tostring(loadErr or "blocked"))
+			logActivity(msg, "error")
+			BlueSix:Notify({ Title = "Avatar", Content = msg, Duration = 3, Sound = "error" })
 			return false
 		end
 		local bucket = {}
@@ -2092,16 +2245,22 @@ do
 			wornAssets[id] = { id = id, name = tostring(name or ("Item #" .. id)) }
 			BlueSix:PlaySFX("toggle_on")
 			logActivity(("Equipped %s (#%d)"):format(wornAssets[id].name, id), "success")
+			for _, o in ipairs(objs) do
+				if o.Parent == nil then pcall(function() o:Destroy() end) end
+			end
 			if marketRefreshGrid then marketRefreshGrid() end
 			return true
 		end
 		for _, o in ipairs(objs) do pcall(function() o:Destroy() end) end
-		BlueSix:Notify({ Title = "Avatar", Content = "Unsupported item type", Duration = 2.5, Sound = "error" })
+		logActivity(("Unsupported item type #%d"):format(id), "error")
+		BlueSix:Notify({ Title = "Avatar", Content = ("Unsupported item #%d (try hat/hair/shirt/pants/face)"):format(id), Duration = 3, Sound = "error" })
 		return false
 	end
 
 	local function resetAvatar(silent)
-		for id in pairs(addedInstances) do removeWornById(id) end
+		local ids = {}
+		for id in pairs(addedInstances) do table.insert(ids, id) end
+		for _, id in ipairs(ids) do removeWornById(id) end
 		table.clear(addedInstances)
 		table.clear(wornAssets)
 		local char = getCharParts(LocalPlayer)
@@ -2137,13 +2296,14 @@ do
 	-- Re-apply currently worn client items on respawn
 	local okCA2, caSig2 = pcall(function() return LocalPlayer.CharacterAdded end)
 	if okCA2 and caSig2 then
-		coreConnect(caSig2, function()
+		coreConnect(caSig2, function(newChar)
 			clearOrigSnapshot()
 			table.clear(addedInstances)
 			local copy = {}
 			for _, rec in pairs(wornAssets) do table.insert(copy, rec) end
 			if #copy > 0 then
-				task.wait(0.6)
+				pcall(function() newChar:WaitForChild("Head", 3) end)
+				task.wait(0.35)
 				for _, rec in ipairs(copy) do
 					wearAsset(rec.id, rec.name, false)
 				end
@@ -2166,8 +2326,40 @@ do
 		if emoteRefreshGrid then emoteRefreshGrid() end
 	end
 
+	local function resolveEmoteAnimId(id)
+		local animId = nil
+		local objs = loadAssetObjects(id)
+		if objs then
+			for _, o in ipairs(objs) do
+				if o:IsA("Animation") and o.AnimationId ~= "" then
+					animId = o.AnimationId
+					break
+				end
+				for _, d in ipairs(o:GetDescendants()) do
+					if d:IsA("Animation") and d.AnimationId ~= "" then
+						animId = d.AnimationId
+						break
+					end
+				end
+				if animId then break end
+			end
+			for _, o in ipairs(objs) do pcall(function() o:Destroy() end) end
+		end
+		if animId and animId ~= "" then return animId end
+		-- Fallback: extract real AnimationId directly from assetdelivery binary/XML
+		for _, url in ipairs({
+			("https://assetdelivery.roproxy.com/v1/asset/?id=%d"):format(id),
+			("https://assetdelivery.roblox.com/v1/asset/?id=%d"):format(id),
+		}) do
+			local body = httpGetRaw(url)
+			local realId = extractRobloxAssetId(body)
+			if realId then return "rbxassetid://" .. realId end
+		end
+		return "rbxassetid://" .. id
+	end
+
 	local function playEmote(assetId, name)
-		local id = tonumber(tostring(assetId or ""):gsub("%D", ""))
+		local id = tonumber((tostring(assetId or ""):gsub("%D", "")))
 		if not id or id <= 0 then
 			BlueSix:Notify({ Title = "Emote", Content = "Invalid Emote ID", Duration = 2, Sound = "error" })
 			return
@@ -2182,31 +2374,17 @@ do
 			return
 		end
 		stopEmote()
-		local animId = nil
-		pcall(function()
-			local objs = game:GetObjects("rbxassetid://" .. id)
-			if type(objs) == "table" then
-				for _, o in ipairs(objs) do
-					if o:IsA("Animation") then animId = o.AnimationId break end
-					local sub = o:FindFirstChildOfClass("Animation")
-					if sub then animId = sub.AnimationId break end
-					for _, d in ipairs(o:GetDescendants()) do
-						if d:IsA("Animation") then animId = d.AnimationId break end
-					end
-					if animId then break end
-				end
-				for _, o in ipairs(objs) do pcall(function() o:Destroy() end) end
+		local animId = resolveEmoteAnimId(id)
+		local okPlay, playErr = pcall(function()
+			local animator = hum:FindFirstChildOfClass("Animator")
+			if not animator then
+				animator = Instance.new("Animator")
+				animator.Parent = hum
 			end
-		end)
-		if not animId or animId == "" then
-			animId = "rbxassetid://" .. id
-		end
-		local okPlay = pcall(function()
-			local animator = hum:FindFirstChildOfClass("Animator") or Instance.new("Animator", hum)
 			local anim = Instance.new("Animation")
 			anim.AnimationId = animId
 			local track = animator:LoadAnimation(anim)
-			track.Priority = Enum.AnimationPriority.Action4
+			pcall(function() track.Priority = Enum.AnimationPriority.Action4 end)
 			track.Looped = true
 			track:Play(0.15)
 			activeEmoteTrack = track
@@ -2217,11 +2395,13 @@ do
 			logActivity(("Playing emote: %s (#%d)"):format(tostring(name or id), id), "success")
 			if emoteRefreshGrid then emoteRefreshGrid() end
 		else
-			BlueSix:Notify({ Title = "Emote", Content = "Failed to play emote", Duration = 2.5, Sound = "error" })
+			local msg = ("Emote failed: %s"):format(tostring(playErr or "unknown"))
+			logActivity(msg, "error")
+			BlueSix:Notify({ Title = "Emote", Content = msg, Duration = 3, Sound = "error" })
 		end
 	end
 
-	-- Realtime Catalog fetcher (AvatarEditorService primary, HTTP catalog API fallback)
+	-- Realtime Catalog fetcher (verified HTTP v1 roproxy -> roblox -> AvatarEditorService)
 	local function urlEncode(s)
 		return (tostring(s or ""):gsub("([^%w%-_%.~])", function(c)
 			return string.format("%%%02X", string.byte(c))
@@ -2231,20 +2411,72 @@ do
 	local CATALOG_TYPES = {
 		Hat    = { "Hat" },
 		Hair   = { "HairAccessory" },
-		Face   = { "Face", "FaceAccessory" },
+		Face   = { "FaceAccessory", "Face" },
 		Back   = { "BackAccessory" },
 		Shirt  = { "Shirt" },
 		Pants  = { "Pants" },
 		Emote  = { "EmoteAnimation" },
 	}
 
+	-- Verified live against Roblox catalog v1 categories/subcategories
+	local CATALOG_HTTP = {
+		All   = "Category=1",
+		Hat   = "Category=11&Subcategory=54",
+		Hair  = "Category=18&Subcategory=20",
+		Face  = "Category=11&Subcategory=21",
+		Back  = "Category=11&Subcategory=25",
+		Shirt = "Category=3&Subcategory=56",
+		Pants = "Category=3&Subcategory=57",
+		Emote = "Category=12&Subcategory=39",
+	}
+
 	local function searchRobloxCatalog(keyword, category, sortMode)
 		local results = {}
-		-- 1) Primary: native Roblox AvatarEditorService (realtime, zero proxy needed)
+		local errNotes = {}
+		local catParam = CATALOG_HTTP[category or "All"] or CATALOG_HTTP.All
+		local sortParam = (sortMode == "New") and "SortType=3" or "SortType=2"
+		local kw = tostring(keyword or "")
+		local kwParam = (kw ~= "") and ("&Keyword=" .. urlEncode(kw)) or ""
+		local query = ("%s&%s&Limit=30%s"):format(catParam, sortParam, kwParam)
+
+		-- 1) Verified HTTP endpoints (roproxy first to avoid roblox.com in-game blocks/429s)
+		for _, host in ipairs({ "https://catalog.roproxy.com", "https://catalog.roblox.com" }) do
+			local url = host .. "/v1/search/items/details?" .. query
+			local body, httpErr = httpGetRaw(url)
+			if body then
+				local okJ, data = pcall(function() return HttpService:JSONDecode(body) end)
+				if okJ and type(data) == "table" and type(data.data) == "table" then
+					for _, item in ipairs(data.data) do
+						if item.id and item.itemType ~= "Bundle" then
+							table.insert(results, {
+								id = item.id,
+								name = tostring(item.name or ("Item " .. tostring(item.id))),
+								price = item.price,
+							})
+						end
+					end
+					if #results > 0 then
+						lastCatalogErr = nil
+						return results, nil
+					end
+					-- Valid empty response (no matching keyword)
+					if kw ~= "" then
+						lastCatalogErr = nil
+						return results, nil
+					end
+				else
+					table.insert(errNotes, "JSON parse failed")
+				end
+			elseif httpErr then
+				table.insert(errNotes, httpErr)
+			end
+		end
+
+		-- 2) Fallback: native Roblox AvatarEditorService
 		if AvatarEditorService then
-			local ok = pcall(function()
+			local ok, aesErr = pcall(function()
 				local params = CatalogSearchParams.new()
-				params.SearchKeyword = keyword or ""
+				params.SearchKeyword = kw
 				params.Limit = 30
 				params.IncludeOffSale = false
 				if sortMode == "New" then
@@ -2272,30 +2504,16 @@ do
 					end
 				end
 			end)
-			if ok and #results > 0 then return results end
-		end
-		-- 2) Fallback: Roblox public catalog HTTP endpoint
-		pcall(function()
-			local isEmote = (category == "Emote")
-			local catParam = isEmote and "category=12&subcategory=39" or "category=1"
-			local sortParam = (sortMode == "New") and "sortType=3" or "sortType=2"
-			local url = ("https://catalog.roblox.com/v1/search/items/details?%s&%s&limit=30&keyword=%s")
-				:format(catParam, sortParam, urlEncode(keyword or ""))
-			local body = game:HttpGet(url)
-			local data = HttpService:JSONDecode(body)
-			if type(data) == "table" and type(data.data) == "table" then
-				for _, item in ipairs(data.data) do
-					if item.id and item.itemType ~= "Bundle" then
-						table.insert(results, {
-							id = item.id,
-							name = tostring(item.name or ("Item " .. tostring(item.id))),
-							price = item.price,
-						})
-					end
-				end
+			if ok and #results > 0 then
+				lastCatalogErr = nil
+				return results, nil
+			elseif not ok and aesErr then
+				table.insert(errNotes, tostring(aesErr))
 			end
-		end)
-		return results
+		end
+
+		lastCatalogErr = (#errNotes > 0) and errNotes[1] or "No results"
+		return results, lastCatalogErr
 	end
 
 	-- Shared builder for BlueSix-styled borderless frosted-glass floating HUDs
@@ -2312,6 +2530,7 @@ do
 
 		local main = Instance.new("Frame")
 		main.Name = "Main"
+		main.Active = true
 		main.AnchorPoint = Vector2.new(0.5, 0.5)
 		main.Position = pos
 		main.Size = UDim2.fromOffset(w, h)
@@ -2322,6 +2541,7 @@ do
 
 		-- Header (draggable)
 		local head = Instance.new("Frame")
+		head.Active = true
 		head.Size = UDim2.new(1, 0, 0, 42)
 		head.BackgroundTransparency = 1
 		head.Parent = main
@@ -2397,13 +2617,24 @@ do
 		b.Size = size
 		b.Parent = parent
 		local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 8); c.Parent = b
-		b.MouseEnter:Connect(function() b.BackgroundTransparency = 0.85 end)
-		b.MouseLeave:Connect(function() b.BackgroundTransparency = 0.92 end)
+		b.MouseEnter:Connect(function()
+			if not b:GetAttribute("BSActive") then b.BackgroundTransparency = 0.85 end
+		end)
+		b.MouseLeave:Connect(function()
+			if not b:GetAttribute("BSActive") then b.BackgroundTransparency = 0.92 end
+		end)
 		b.Activated:Connect(function()
 			BlueSix:PlaySFX("click", 1.05, 0.75)
 			if onClick then onClick(b) end
 		end)
 		return b
+	end
+
+	local function setPillActive(btn, active)
+		if not btn then return end
+		btn:SetAttribute("BSActive", active and true or false)
+		btn.BackgroundTransparency = active and 0.78 or 0.92
+		btn.TextColor3 = active and BlueSix.Theme.Accent or BlueSix.Theme.Text
 	end
 
 	local function makeSearchBox(parent, placeholder, pos, size)
@@ -2432,6 +2663,7 @@ do
 
 	local function makeCardGrid(parent, pos, size, cellW, cellH)
 		local sc = Instance.new("ScrollingFrame")
+		sc.Active = true
 		sc.BackgroundTransparency = 1
 		sc.BorderSizePixel = 0
 		sc.Position = pos
@@ -2453,7 +2685,8 @@ do
 	end
 
 	-- === Emote Floating HUD ===
-	local emoteItems, emoteSort, emoteQuery, emoteNewestId = {}, "Top", "", nil
+	local emoteItems, emoteSort, emoteQuery, emoteItemsQuery, emoteNewestId = {}, "Top", "", "", nil
+	local emoteSeq = 0
 	local emoteGui, emoteMain = makeFloatingHUD("BlueSixEmoteHUD", "Emotes", 326, 400, UDim2.new(0.18, 0, 0.5, 0), function()
 		if BlueSix.Options.HUD_Emote then BlueSix.Options.HUD_Emote:Set(false) end
 	end)
@@ -2464,20 +2697,22 @@ do
 	emoteStatus.Size = UDim2.new(1, -24, 0, 16)
 	emoteStatus.Font = Enum.Font.Gotham
 	emoteStatus.TextSize = 10
+	emoteStatus.TextTruncate = Enum.TextTruncate.AtEnd
 	emoteStatus.TextColor3 = BlueSix.Theme.SubText
 	emoteStatus.TextXAlignment = Enum.TextXAlignment.Left
 	emoteStatus.Text = "Ready"
 	emoteStatus.Parent = emoteMain
-	local emoteGrid = makeCardGrid(emoteMain, UDim2.fromOffset(10, 126), UDim2.new(1, -16, 1, -136), 94, 112)
+	local emoteGrid = makeCardGrid(emoteMain, UDim2.fromOffset(10, 126), UDim2.new(1, -20, 1, -136), 92, 112)
 
-	emoteRefreshGrid = function()
+	emoteRefreshGrid = function(errMsg)
 		for _, ch in ipairs(emoteGrid:GetChildren()) do
 			if ch:IsA("TextButton") then ch:Destroy() end
 		end
 		local q = string.lower(emoteQuery)
+		local serverMatched = (q == string.lower(emoteItemsQuery))
 		local shown = 0
 		for i, item in ipairs(emoteItems) do
-			if q == "" or string.find(string.lower(item.name), q, 1, true) or tostring(item.id) == q then
+			if serverMatched or q == "" or string.find(string.lower(item.name), q, 1, true) or tostring(item.id) == q then
 				shown += 1
 				local active = (activeEmoteId == item.id)
 				local card = Instance.new("TextButton")
@@ -2509,26 +2744,48 @@ do
 				card.Activated:Connect(function() playEmote(item.id, item.name) end)
 			end
 		end
-		emoteStatus.Text = ("%d emotes  •  %s  •  Realtime"):format(shown, emoteSort)
+		if errMsg then
+			emoteStatus.Text = "Error: " .. tostring(errMsg)
+		else
+			emoteStatus.Text = ("%d emotes  •  %s  •  Realtime"):format(shown, emoteSort)
+		end
+	end
+
+	local emoteSortBtns = {}
+	local function updateEmotePills()
+		for k, b in pairs(emoteSortBtns) do setPillActive(b, k == emoteSort) end
 	end
 
 	local function fetchEmotes(notifyNew)
+		emoteSeq += 1
+		local mySeq = emoteSeq
+		local reqQuery = emoteQuery
+		local reqSort = emoteSort
 		emoteStatus.Text = "Loading emotes..."
 		task.spawn(function()
-			local list = searchRobloxCatalog(emoteQuery, "Emote", emoteSort)
-			if #list > 0 then
-				if notifyNew and emoteSort == "New" and emoteNewestId and list[1].id ~= emoteNewestId then
+			local list, err = searchRobloxCatalog(reqQuery, "Emote", reqSort)
+			if mySeq ~= emoteSeq then return end
+			if #list > 0 or not err then
+				if notifyNew and reqSort == "New" and #list > 0 and emoteNewestId and list[1].id ~= emoteNewestId then
 					BlueSix:Notify({ Title = "New Emote", Content = list[1].name, Duration = 3.5 })
 				end
-				if emoteSort == "New" then emoteNewestId = list[1].id end
+				if reqSort == "New" and #list > 0 then emoteNewestId = list[1].id end
 				emoteItems = list
+				emoteItemsQuery = reqQuery
+			elseif err then
+				logActivity("Emote catalog: " .. tostring(err), "error")
 			end
-			emoteRefreshGrid()
+			emoteRefreshGrid(err)
 		end)
 	end
 
-	makePillButton(emoteMain, "Top",     UDim2.fromOffset(10, 80),  UDim2.fromOffset(62, 24), function() emoteSort = "Top"; fetchEmotes(false) end)
-	makePillButton(emoteMain, "New",     UDim2.fromOffset(76, 80),  UDim2.fromOffset(62, 24), function() emoteSort = "New"; fetchEmotes(false) end)
+	emoteSortBtns.Top = makePillButton(emoteMain, "Top", UDim2.fromOffset(10, 80), UDim2.fromOffset(62, 24), function()
+		emoteSort = "Top"; updateEmotePills(); fetchEmotes(false)
+	end)
+	emoteSortBtns.New = makePillButton(emoteMain, "New", UDim2.fromOffset(76, 80), UDim2.fromOffset(62, 24), function()
+		emoteSort = "New"; updateEmotePills(); fetchEmotes(false)
+	end)
+	updateEmotePills()
 	makePillButton(emoteMain, "Refresh", UDim2.fromOffset(142, 80), UDim2.fromOffset(82, 24), function() fetchEmotes(false) end)
 	makePillButton(emoteMain, "Stop",    UDim2.fromOffset(228, 80), UDim2.fromOffset(86, 24), function() stopEmote() end)
 	emoteSearch.FocusLost:Connect(function()
@@ -2538,13 +2795,15 @@ do
 			playEmote(onlyDigits, "Emote " .. onlyDigits)
 			return
 		end
+		if txt == emoteQuery and #emoteItems > 0 then return end
 		emoteQuery = txt
 		emoteRefreshGrid()
 		fetchEmotes(false)
 	end)
 
 	-- === Marketplace Floating HUD ===
-	local marketItems, marketCat, marketSort, marketQuery, marketNewestId = {}, "All", "Top", "", nil
+	local marketItems, marketCat, marketSort, marketQuery, marketItemsQuery, marketNewestId = {}, "All", "Top", "", "", nil
+	local marketSeq = 0
 	local marketGui, marketMain = makeFloatingHUD("BlueSixMarketHUD", "Marketplace (Free Client)", 424, 430, UDim2.new(0.80, 0, 0.5, 0), function()
 		if BlueSix.Options.HUD_Marketplace then BlueSix.Options.HUD_Marketplace:Set(false) end
 	end)
@@ -2565,20 +2824,22 @@ do
 	marketStatus.Size = UDim2.new(1, -24, 0, 16)
 	marketStatus.Font = Enum.Font.Gotham
 	marketStatus.TextSize = 10
+	marketStatus.TextTruncate = Enum.TextTruncate.AtEnd
 	marketStatus.TextColor3 = BlueSix.Theme.SubText
 	marketStatus.TextXAlignment = Enum.TextXAlignment.Left
 	marketStatus.Text = "Ready"
 	marketStatus.Parent = marketMain
-	local marketGrid = makeCardGrid(marketMain, UDim2.fromOffset(10, 126), UDim2.new(1, -16, 1, -164), 94, 118)
+	local marketGrid = makeCardGrid(marketMain, UDim2.fromOffset(10, 126), UDim2.new(1, -20, 1, -164), 92, 118)
 
-	marketRefreshGrid = function()
+	marketRefreshGrid = function(errMsg)
 		for _, ch in ipairs(marketGrid:GetChildren()) do
 			if ch:IsA("TextButton") then ch:Destroy() end
 		end
 		local q = string.lower(marketQuery)
+		local serverMatched = (q == string.lower(marketItemsQuery))
 		local shown = 0
 		for i, item in ipairs(marketItems) do
-			if q == "" or string.find(string.lower(item.name), q, 1, true) or tostring(item.id) == q then
+			if serverMatched or q == "" or string.find(string.lower(item.name), q, 1, true) or tostring(item.id) == q then
 				shown += 1
 				local worn = wornAssets[item.id] ~= nil
 				local card = Instance.new("TextButton")
@@ -2619,32 +2880,50 @@ do
 				card.Activated:Connect(function() wearAsset(item.id, item.name, true) end)
 			end
 		end
-		marketStatus.Text = ("%d items  •  %s  •  Realtime"):format(shown, marketCat == "All" and marketSort or marketCat)
+		if errMsg then
+			marketStatus.Text = "Error: " .. tostring(errMsg)
+		else
+			marketStatus.Text = ("%d items  •  %s  •  Realtime"):format(shown, marketCat == "All" and marketSort or marketCat)
+		end
+	end
+
+	local marketCatBtns = {}
+	local function updateMarketPills()
+		for k, b in pairs(marketCatBtns) do setPillActive(b, k == marketCat) end
 	end
 
 	local function fetchMarket(notifyNew)
+		marketSeq += 1
+		local mySeq = marketSeq
+		local reqQuery = marketQuery
+		local reqCat = (marketCat == "All" or marketCat == "New") and "All" or marketCat
+		local reqSort = (marketCat == "New") and "New" or marketSort
 		marketStatus.Text = "Loading catalog..."
 		task.spawn(function()
-			local cat = (marketCat == "All" or marketCat == "New") and nil or marketCat
-			local sort = (marketCat == "New") and "New" or marketSort
-			local list = searchRobloxCatalog(marketQuery, cat, sort)
-			if #list > 0 then
-				if notifyNew and sort == "New" and marketNewestId and list[1].id ~= marketNewestId then
+			local list, err = searchRobloxCatalog(reqQuery, reqCat, reqSort)
+			if mySeq ~= marketSeq then return end
+			if #list > 0 or not err then
+				if notifyNew and reqSort == "New" and #list > 0 and marketNewestId and list[1].id ~= marketNewestId then
 					BlueSix:Notify({ Title = "New Catalog Item", Content = list[1].name, Duration = 3.5 })
 				end
-				if sort == "New" then marketNewestId = list[1].id end
+				if reqSort == "New" and #list > 0 then marketNewestId = list[1].id end
 				marketItems = list
+				marketItemsQuery = reqQuery
+			elseif err then
+				logActivity("Marketplace catalog: " .. tostring(err), "error")
 			end
-			marketRefreshGrid()
+			marketRefreshGrid(err)
 		end)
 	end
 
 	for _, cName in ipairs({ "All", "New", "Hat", "Hair", "Face", "Back", "Shirt", "Pants" }) do
-		makePillButton(catBar, cName, UDim2.new(), UDim2.fromOffset(47, 24), function()
+		marketCatBtns[cName] = makePillButton(catBar, cName, UDim2.new(), UDim2.fromOffset(46, 24), function()
 			marketCat = cName
+			updateMarketPills()
 			fetchMarket(false)
 		end)
 	end
+	updateMarketPills()
 	makePillButton(marketMain, "Refresh", UDim2.fromOffset(10, 396), UDim2.fromOffset(96, 26), function() fetchMarket(false) end)
 	makePillButton(marketMain, "Reset Avatar", UDim2.fromOffset(112, 396), UDim2.fromOffset(118, 26), function() resetAvatar(false) end)
 	marketSearch.FocusLost:Connect(function()
@@ -2654,6 +2933,7 @@ do
 			wearAsset(onlyDigits, "Item " .. onlyDigits, false)
 			return
 		end
+		if txt == marketQuery and #marketItems > 0 then return end
 		marketQuery = txt
 		marketRefreshGrid()
 		fetchMarket(false)
@@ -2686,23 +2966,32 @@ do
 	local avSearch = CatSec:AddInput({ Name = "Search", Placeholder = "Item name...", Flag = "Avatar_Search", Callback = function(v)
 		marketQuery = v
 		marketSearch.Text = v
-		fetchMarket(false)
+		if BlueSix._LoadingConfig then return end
+		if marketGui.Enabled then fetchMarket(false) end
 	end })
 	CatSec:AddDropdown({ Name = "Category", Options = { "All", "New", "Hat", "Hair", "Face", "Back", "Shirt", "Pants" }, Default = "All", Flag = "Avatar_Cat", Callback = function(v)
 		marketCat = v
-		fetchMarket(false)
+		updateMarketPills()
+		if BlueSix._LoadingConfig then return end
+		if marketGui.Enabled then fetchMarket(false) end
 	end })
 	local avIdInput = CatSec:AddInput({ Name = "Asset ID", Placeholder = "ID or catalog URL" })
 	CatSec:AddButton({ Name = "Wear ID (Free Client)", Callback = function()
 		local raw = tostring(avIdInput.Value or "")
 		local id = raw:match("catalog/(%d+)") or raw:match("(%d+)")
-		if id then wearAsset(id, "Item " .. id, false) end
+		if id then
+			wearAsset(id, "Item " .. id, false)
+		else
+			BlueSix:Notify({ Title = "Avatar", Content = "Enter an Asset ID or catalog URL", Duration = 2, Sound = "error" })
+		end
 	end })
 	CatSec:AddButton({ Name = "Open Marketplace HUD", Callback = function()
 		if BlueSix.Options.HUD_Marketplace then BlueSix.Options.HUD_Marketplace:Set(true) end
+		if not marketGui.Enabled then CoreCleanup.SetMarketHud(true) end
 	end })
 	CatSec:AddButton({ Name = "Open Emote HUD", Callback = function()
 		if BlueSix.Options.HUD_Emote then BlueSix.Options.HUD_Emote:Set(true) end
+		if not emoteGui.Enabled then CoreCleanup.SetEmoteHud(true) end
 	end })
 	CatSec:AddButton({ Name = "Refresh catalog", Callback = function()
 		fetchMarket(false)
@@ -2737,10 +3026,11 @@ do
 		end
 		resetAvatar(true)
 		task.spawn(function()
+			local okCount = 0
 			for _, rec in ipairs(list) do
-				wearAsset(rec.id, rec.name, false)
+				if wearAsset(rec.id, rec.name, false) then okCount += 1 end
 			end
-			BlueSix:Notify({ Title = "Outfit loaded", Content = nm, Duration = 2.5 })
+			BlueSix:Notify({ Title = "Outfit loaded", Content = ("%s (%d/%d)"):format(nm, okCount, #list), Duration = 2.5 })
 		end)
 	end })
 	OutfitSec:AddButton({ Name = "Delete outfit", Callback = function()
