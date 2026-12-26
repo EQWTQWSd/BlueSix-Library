@@ -80,6 +80,10 @@ end
 local CloneRef = (typeof(cloneref) == "function" and cloneref) or function(o) return o end
 local function Service(name) return CloneRef(game:GetService(name)) end
 
+if game and type(game.IsLoaded) == "function" and not game:IsLoaded() then
+	pcall(function() game.Loaded:Wait() end)
+end
+
 local Players          = Service("Players")
 local TweenService     = Service("TweenService")
 local UserInputService = Service("UserInputService")
@@ -92,6 +96,15 @@ local CoreGui          = Service("CoreGui")
 local SoundService     = Service("SoundService")
 
 local LocalPlayer = Players.LocalPlayer
+if not LocalPlayer then
+	pcall(function()
+		local deadline = os.clock() + 15
+		while not Players.LocalPlayer and os.clock() < deadline do
+			task.wait(0.05)
+		end
+	end)
+	LocalPlayer = Players.LocalPlayer
+end
 
 local fs = {
 	writefile  = typeof(writefile) == "function" and writefile or nil,

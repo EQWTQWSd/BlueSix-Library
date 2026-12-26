@@ -7,8 +7,21 @@
 ]]
 local BlueSix = loadstring(readfile("BlueSix/BlueSix.lua"))() --@@LOAD_LIBRARY@@
 
+if game and type(game.IsLoaded) == "function" and not game:IsLoaded() then
+	pcall(function() game.Loaded:Wait() end)
+end
+
 local Players = game:GetService("Players")
 local LocalPlayer = Players.LocalPlayer
+if not LocalPlayer then
+	pcall(function()
+		local deadline = os.clock() + 15
+		while not Players.LocalPlayer and os.clock() < deadline do
+			task.wait(0.05)
+		end
+	end)
+	LocalPlayer = Players.LocalPlayer
+end
 
 local Window = BlueSix:CreateWindow({
 	Title     = "BlueSix",
@@ -5851,6 +5864,374 @@ do
 		BlueSix:Unload()
 	end })
 
+	-- Auto Run Script & Auto Run on Server Hop (nested block for register limit)
+	do
+		local DEFAULT_LOADER_URL = "https://raw.githubusercontent.com/EQWTQWSd/BlueSix-Library/main/dist/BlueSix_API.lua"
+		local HOP_FLAG_PATH = BlueSix.Folder .. "/autorun_hop.flag"
+		local HOP_URL_PATH = BlueSix.Folder .. "/autorun_url.txt"
+		local AUTOEXEC_PATH = BlueSix.Folder .. "/BlueSix_AutoExec.lua"
+		local AUTORUN_DIR = BlueSix.Folder .. "/autorun"
+		local TeleportService = getServiceSafe("TeleportService")
+		local HttpService = getServiceSafe("HttpService")
+		local genv = (typeof(getgenv) == "function" and getgenv()) or _G
+
+		local queueTeleportFn = (typeof(queue_on_teleport) == "function" and queue_on_teleport)
+			or (typeof(queueonteleport) == "function" and queueonteleport)
+			or (typeof(syn) == "table" and typeof(syn.queue_on_teleport) == "function" and syn.queue_on_teleport)
+			or (typeof(fluxus) == "table" and typeof(fluxus.queue_on_teleport) == "function" and fluxus.queue_on_teleport)
+			or nil
+		local clipboardFn = (typeof(setclipboard) == "function" and setclipboard)
+			or (typeof(toclipboard) == "function" and toclipboard)
+			or (typeof(syn) == "table" and typeof(syn.write_clipboard) == "function" and syn.write_clipboard)
+			or nil
+		local httpReqFn = (typeof(request) == "function" and request)
+			or (typeof(http_request) == "function" and http_request)
+			or (typeof(syn) == "table" and typeof(syn.request) == "function" and syn.request)
+			or (typeof(http) == "table" and typeof(http.request) == "function" and http.request)
+			or nil
+		local canFs = typeof(writefile) == "function" and typeof(readfile) == "function" and typeof(isfile) == "function"
+
+		local function ensureDir(path)
+			if typeof(isfolder) == "function" and typeof(makefolder) == "function" then
+				local ok, exists = pcall(isfolder, path)
+				if not (ok and exists) then pcall(makefolder, path) end
+			end
+		end
+
+		local function safeWrite(path, content)
+			if not canFs then return false end
+			ensureDir(BlueSix.Folder)
+			local ok = pcall(writefile, path, content)
+			return ok
+		end
+
+		local function trimStr(s)
+			if type(s) ~= "string" then return "" end
+			return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+		end
+
+		local function getLoaderUrl()
+			local u = trimStr(BlueSix.Flags.AutoRun_Url)
+			if u ~= "" then return u end
+			local gu = trimStr(genv.BlueSixLoaderUrl)
+			if gu ~= "" then return gu end
+			return DEFAULT_LOADER_URL
+		end
+
+		local function buildLoaderSnippet(url, gated)
+			local lines = {}
+			if gated then
+				table.insert(lines, "if typeof(isfile) == \"function\" and typeof(readfile) == \"function\" and isfile(" .. string.format("%q", HOP_FLAG_PATH) .. ") and readfile(" .. string.format("%q", HOP_FLAG_PATH) .. ") ~= \"1\" then return end")
+			else
+				table.insert(lines, "-- BlueSix AutoExec Loader (place in your executor's autoexec folder)")
+			end
+			table.insert(lines, "local _g = (typeof(getgenv) == \"function\" and getgenv()) or _G")
+			table.insert(lines, "local _now = os.clock()")
+			table.insert(lines, "if _g.__BlueSixAutoBoot and (_now - _g.__BlueSixAutoBoot) < 12 then return end")
+			table.insert(lines, "_g.__BlueSixAutoBoot = _now")
+			table.insert(lines, "if not game:IsLoaded() then pcall(function() game.Loaded:Wait() end) end")
+			table.insert(lines, "local _plrs = game:GetService(\"Players\")")
+			table.insert(lines, "if not _plrs.LocalPlayer then local _dl = os.clock() + 15; while not _plrs.LocalPlayer and os.clock() < _dl do task.wait(0.05) end end")
+			table.insert(lines, "local _url = " .. string.format("%q", url))
+			if gated then
+				table.insert(lines, "if typeof(isfile) == \"function\" and typeof(readfile) == \"function\" and isfile(" .. string.format("%q", HOP_URL_PATH) .. ") then")
+				table.insert(lines, "\tlocal _ok, _u = pcall(readfile, " .. string.format("%q", HOP_URL_PATH) .. ")")
+				table.insert(lines, "\tif _ok and type(_u) == \"string\" then _u = _u:gsub(\"^%s+\", \"\"):gsub(\"%s+$\", \"\"); if _u ~= \"\" then _url = _u end end")
+				table.insert(lines, "end")
+			end
+			table.insert(lines, "local _src = game:HttpGet(_url)")
+			table.insert(lines, "local _fn, _err = loadstring(_src)")
+			table.insert(lines, "if not _fn then error(\"[BlueSix AutoRun] \" .. tostring(_err)) end")
+			table.insert(lines, "_fn()")
+			return table.concat(lines, "\n")
+		end
+
+		local function syncHopAutoRun(state, silent)
+			local on = state and true or false
+			local url = getLoaderUrl()
+			if canFs then
+				safeWrite(HOP_FLAG_PATH, on and "1" or "0")
+				safeWrite(HOP_URL_PATH, url)
+			end
+			if on and queueTeleportFn then
+				if canFs then
+					if not genv.__BlueSixHopQueued then
+						local ok, err = pcall(queueTeleportFn, buildLoaderSnippet(url, true))
+						if ok then
+							genv.__BlueSixHopQueued = true
+							if not silent then logActivity("Auto run on hop armed (queue_on_teleport)", "success") end
+						elseif not silent then
+							logActivity("queue_on_teleport failed: " .. tostring(err), "error")
+						end
+					elseif not silent then
+						logActivity("Auto run on hop enabled", "info")
+					end
+				else
+					if genv.__BlueSixHopQueuedUrl ~= url then
+						local ok, err = pcall(queueTeleportFn, buildLoaderSnippet(url, true))
+						if ok then
+							genv.__BlueSixHopQueuedUrl = url
+							if not silent then logActivity("Auto run on hop queued", "success") end
+						elseif not silent then
+							logActivity("queue_on_teleport failed: " .. tostring(err), "error")
+						end
+					end
+				end
+			elseif not on and not silent then
+				logActivity("Auto run on hop disabled (flag cleared)", "info")
+			elseif on and not queueTeleportFn and not silent then
+				logActivity("Executor does not support queue_on_teleport", "warn")
+			end
+		end
+
+		local function runAutorunFolder(notifyWhenEmpty)
+			ensureDir(BlueSix.Folder)
+			ensureDir(AUTORUN_DIR)
+			if typeof(listfiles) ~= "function" or typeof(readfile) ~= "function" then
+				logActivity("AutoRun folder unavailable (missing listfiles/readfile)", "warn")
+				if notifyWhenEmpty then
+					BlueSix:Notify({ Title = "Auto Run", Content = "Executor lacks listfiles/readfile", Duration = 3 })
+				end
+				return 0
+			end
+			local okList, list = pcall(listfiles, AUTORUN_DIR)
+			if not okList or type(list) ~= "table" then
+				if notifyWhenEmpty then
+					BlueSix:Notify({ Title = "Auto Run", Content = "Put .lua files in " .. AUTORUN_DIR, Duration = 3 })
+				end
+				return 0
+			end
+			local files = {}
+			for _, p in ipairs(list) do
+				if type(p) == "string" then
+					local base = p:match("([^/\\]+)$") or p
+					local low = base:lower()
+					if (low:sub(-4) == ".lua" or low:sub(-4) == ".txt") and low ~= "readme.txt" then
+						local isFileOk = true
+						if typeof(isfile) == "function" then
+							local okF, rf = pcall(isfile, p)
+							isFileOk = okF and rf
+						end
+						if isFileOk then table.insert(files, { path = p, name = base }) end
+					end
+				end
+			end
+			table.sort(files, function(a, b) return a.name:lower() < b.name:lower() end)
+			if #files == 0 then
+				if notifyWhenEmpty then
+					BlueSix:Notify({ Title = "No scripts found", Content = "Put .lua files in " .. AUTORUN_DIR, Duration = 4 })
+				end
+				return 0
+			end
+			for _, entry in ipairs(files) do
+				task.spawn(function()
+					local okR, src = pcall(readfile, entry.path)
+					if not okR or type(src) ~= "string" then
+						logActivity("AutoRun read failed: " .. entry.name, "error")
+						return
+					end
+					local fn, compErr = loadstring(src, "@" .. entry.name)
+					if not fn then
+						logActivity("AutoRun compile error (" .. entry.name .. "): " .. tostring(compErr), "error")
+						return
+					end
+					local okRun, runErr = pcall(fn)
+					if okRun then
+						logActivity("AutoRun executed: " .. entry.name, "success")
+					else
+						logActivity("AutoRun error (" .. entry.name .. "): " .. tostring(runErr), "error")
+					end
+				end)
+			end
+			return #files
+		end
+
+		local function copyAutoExecLoader()
+			local snippet = buildLoaderSnippet(getLoaderUrl(), false)
+			local wrote = safeWrite(AUTOEXEC_PATH, snippet)
+			local copied = false
+			if clipboardFn then
+				local ok = pcall(clipboardFn, snippet)
+				copied = ok
+			end
+			local msg = copied and "Copied to clipboard" or ""
+			if wrote then
+				msg = (msg ~= "" and (msg .. " & saved ") or "Saved ") .. AUTOEXEC_PATH
+			end
+			if msg == "" then msg = "Clipboard & filesystem unavailable" end
+			logActivity("AutoExec loader: " .. msg, (copied or wrote) and "success" or "warn")
+			BlueSix:Notify({ Title = "AutoExec loader", Content = msg .. " (drop in executor autoexec)", Duration = 5 })
+			return snippet
+		end
+
+		local function fetchRawText(url)
+			if httpReqFn then
+				local ok, res = pcall(httpReqFn, { Url = url, Method = "GET", Headers = { ["User-Agent"] = "Mozilla/5.0" } })
+				if ok and type(res) == "table" and (res.StatusCode == nil or (res.StatusCode >= 200 and res.StatusCode < 300)) and type(res.Body) == "string" and res.Body ~= "" then
+					return res.Body
+				end
+			end
+			local okG, body = pcall(function() return game:HttpGet(url) end)
+			if okG and type(body) == "string" and body ~= "" then return body end
+			return nil
+		end
+
+		local function fetchPublicServers(placeId)
+			if not HttpService then return {} end
+			local urls = {
+				("https://games.roblox.com/v1/games/%s/servers/Public?sortOrder=Asc&limit=100"):format(tostring(placeId)),
+				("https://games.roproxy.com/v1/games/%s/servers/Public?sortOrder=Asc&limit=100"):format(tostring(placeId)),
+			}
+			for _, u in ipairs(urls) do
+				local raw = fetchRawText(u)
+				if raw then
+					local okJ, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
+					if okJ and type(decoded) == "table" and type(decoded.data) == "table" then
+						local out = {}
+						for _, s in ipairs(decoded.data) do
+							if type(s) == "table" and type(s.id) == "string" and s.id ~= "" and s.id ~= game.JobId then
+								local pl, mx = tonumber(s.playing) or 0, tonumber(s.maxPlayers) or 0
+								if mx > 0 and pl < mx then table.insert(out, s) end
+							end
+						end
+						if #out > 0 then return out end
+					end
+				end
+			end
+			return {}
+		end
+
+		local function flushBeforeTeleport()
+			if BlueSix.AutoSave then
+				pcall(function() BlueSix:SaveConfig(BlueSix.AutoSaveName or "autosave") end)
+			end
+			syncHopAutoRun(BlueSix.Flags.AutoRun_Hop ~= false, true)
+		end
+
+		local function doRejoin()
+			if not TeleportService then
+				BlueSix:Notify({ Title = "Rejoin failed", Content = "TeleportService unavailable", Duration = 3 })
+				return
+			end
+			flushBeforeTeleport()
+			BlueSix:Notify({ Title = "Rejoining server...", Content = BlueSix.Flags.AutoRun_Hop ~= false and "BlueSix will auto-run after join" or "Auto-run on hop is OFF", Duration = 3 })
+			logActivity("Rejoining server (" .. tostring(game.JobId) .. ")", "info")
+			local ok, err = pcall(function()
+				if type(game.JobId) == "string" and game.JobId ~= "" then
+					TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
+				else
+					TeleportService:Teleport(game.PlaceId, LocalPlayer)
+				end
+			end)
+			if not ok then
+				logActivity("Rejoin failed: " .. tostring(err), "error")
+				BlueSix:Notify({ Title = "Rejoin failed", Content = tostring(err), Duration = 4 })
+			end
+		end
+
+		local hopping = false
+		local function doServerHop()
+			if hopping then return end
+			if not TeleportService then
+				BlueSix:Notify({ Title = "Server hop failed", Content = "TeleportService unavailable", Duration = 3 })
+				return
+			end
+			hopping = true
+			task.spawn(function()
+				flushBeforeTeleport()
+				BlueSix:Notify({ Title = "Searching servers...", Content = "Finding an open public server", Duration = 3 })
+				local servers = fetchPublicServers(game.PlaceId)
+				local ok, err
+				if #servers > 0 then
+					local pick = servers[math.random(1, #servers)]
+					logActivity(("Server hopping to %s (%d/%d)"):format(pick.id, tonumber(pick.playing) or 0, tonumber(pick.maxPlayers) or 0), "info")
+					ok, err = pcall(function()
+						TeleportService:TeleportToPlaceInstance(game.PlaceId, pick.id, LocalPlayer)
+					end)
+				else
+					logActivity("No alternate server listed; using Teleport fallback", "info")
+					ok, err = pcall(function()
+						TeleportService:Teleport(game.PlaceId, LocalPlayer)
+					end)
+				end
+				hopping = false
+				if not ok then
+					logActivity("Server hop failed: " .. tostring(err), "error")
+					BlueSix:Notify({ Title = "Server hop failed", Content = tostring(err), Duration = 4 })
+				end
+			end)
+		end
+
+		coreConnect(LocalPlayer and LocalPlayer.OnTeleport, function()
+			flushBeforeTeleport()
+		end)
+
+		local AutoRunSec = Tabs.Settings:AddSection({ Name = "Auto Run", Side = "Right" })
+		AutoRunSec:AddToggle({
+			Name = "Auto run on hop",
+			Description = "Re-execute BlueSix after server hop / teleport",
+			Default = true,
+			Flag = "AutoRun_Hop",
+			Callback = function(v)
+				if not BlueSix._LoadingConfig then syncHopAutoRun(v) end
+			end,
+		})
+		AutoRunSec:AddToggle({
+			Name = "Auto run scripts",
+			Description = "Run .lua files in BlueSix/autorun on startup",
+			Default = true,
+			Flag = "AutoRun_Custom",
+		})
+		AutoRunSec:AddInput({
+			Name = "Loader URL",
+			Placeholder = DEFAULT_LOADER_URL,
+			Default = (type(genv.BlueSixLoaderUrl) == "string" and trimStr(genv.BlueSixLoaderUrl) ~= "") and trimStr(genv.BlueSixLoaderUrl) or DEFAULT_LOADER_URL,
+			Flag = "AutoRun_Url",
+			Callback = function()
+				if not BlueSix._LoadingConfig then
+					syncHopAutoRun(BlueSix.Flags.AutoRun_Hop ~= false, true)
+				end
+			end,
+		})
+		AutoRunSec:AddButton({
+			Name = "Copy AutoExec loader",
+			Description = "Copies & saves BlueSix_AutoExec.lua for autoexec",
+			Callback = copyAutoExecLoader,
+		})
+		AutoRunSec:AddButton({
+			Name = "Run autorun folder",
+			Description = "Execute .lua scripts in BlueSix/autorun now",
+			Callback = function()
+				local n = runAutorunFolder(true)
+				if n > 0 then
+					BlueSix:Notify({ Title = "Auto Run", Content = ("Executed %d script(s)"):format(n), Duration = 3 })
+				end
+			end,
+		})
+		AutoRunSec:AddButton({
+			Name = "Server hop",
+			Description = "Join another public server (auto-runs if enabled)",
+			Callback = doServerHop,
+		})
+		AutoRunSec:AddButton({
+			Name = "Rejoin server",
+			Description = "Rejoin current server (auto-runs if enabled)",
+			Callback = doRejoin,
+		})
+
+		CoreCleanup.SyncAutoRunHop = syncHopAutoRun
+		CoreCleanup.RunAutorun = runAutorunFolder
+		CoreCleanup.CopyAutoExec = copyAutoExecLoader
+		CoreCleanup.ServerHop = doServerHop
+		CoreCleanup.Rejoin = doRejoin
+		CoreCleanup.InitAutoRun = function()
+			syncHopAutoRun(BlueSix.Flags.AutoRun_Hop ~= false, true)
+			if BlueSix.Flags.AutoRun_Custom ~= false then
+				task.defer(function() runAutorunFolder(false) end)
+			end
+		end
+	end
+
 	local HudSec = Tabs.Settings:AddSection({ Name = "HUD", Side = "Left" })
 	HudSec:AddToggle({ Name = "Emote HUD", Description = "Show floating Emote browser HUD", Default = false, Flag = "HUD_Emote", Callback = function(v)
 		if CoreCleanup.SetEmoteHud then CoreCleanup.SetEmoteHud(v) end
@@ -6209,6 +6590,9 @@ elseif autosaveErr and autosaveErr ~= "Config not found" then
 	logActivity("AutoSave load failed: " .. tostring(autosaveErr), "error")
 end
 
+-- Initialize Auto Run on Server Hop & BlueSix/autorun folder after AutoSave restores flags
+if CoreCleanup.InitAutoRun then CoreCleanup.InitAutoRun() end
+
 Window:SelectTab(Tabs.Home)
 task.delay(6.4, function()
 	if not BlueSix.Unloaded then
@@ -6225,5 +6609,10 @@ BlueSix.Core = {
 	Log = logActivity,
 	StopMusic = CoreCleanup.StopMusic,
 	StopSpectate = CoreCleanup.StopSpectate,
+	ServerHop = CoreCleanup.ServerHop,
+	Rejoin = CoreCleanup.Rejoin,
+	RunAutorun = CoreCleanup.RunAutorun,
+	SyncAutoRunHop = CoreCleanup.SyncAutoRunHop,
+	CopyAutoExec = CoreCleanup.CopyAutoExec,
 }
 return BlueSix
