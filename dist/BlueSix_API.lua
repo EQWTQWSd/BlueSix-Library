@@ -3171,6 +3171,19 @@ local function isMasterOn()
 	return BlueSix.Flags.Master ~= false
 end
 
+local function isFirstPerson(char)
+	local cam = workspace.CurrentCamera
+	if not (cam and char) then return false end
+	local ok, fp = pcall(function()
+		local head = char:FindFirstChild("Head")
+		if head then
+			return (cam.CFrame.Position - head.Position).Magnitude < 2.0
+		end
+		return false
+	end)
+	return ok and fp or false
+end
+
 local function getCharParts(player)
 	local p = player or LocalPlayer
 	if not p then return nil, nil, nil end
@@ -4664,7 +4677,7 @@ do
 			end
 
 			local char, hum, root = getCharParts(LocalPlayer)
-			if not (char and hum and root) then
+			if not (char and hum and root) or isFirstPerson(char) then
 				if wingAnchorPart then destroyWings() end
 				return
 			end
@@ -4888,7 +4901,7 @@ do
 			end
 
 			local char, hum, root = getCharParts(LocalPlayer)
-			if not (char and hum and root) then
+			if not (char and hum and root) or isFirstPerson(char) then
 				if haloFolder then destroyHalo() end
 				return
 			end
