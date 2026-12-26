@@ -5036,11 +5036,40 @@ do
 	timeR.ZIndex = 3
 	timeR.Parent = musicHudMain
 
-	-- Transport buttons: Prev | Play/Pause | Stop | Next | Loop | List
+	-- Transport buttons (icon-only): Prev | Play/Pause | Stop | Next | Loop | List
 	local listOpen = true
 	local listFilter = "All"
-	local playPauseBtn, stopBtn, loopBtn, listBtn, allFilterBtn, favFilterBtn, listCountLbl
 	local refreshPlaylist -- forward-declared
+	local mUI = {
+		iconBtns = {},
+		sliders = {},
+		playIco = BlueSix:GetIcon("m_play") or "",
+		pauseIco = BlueSix:GetIcon("m_pause") or "",
+	}
+	local function makeIconButton(parent, name, iconName, pos, size, onClick, iconSz, tint)
+		local btn = makePillButton(parent, "", pos, size, onClick)
+		btn.Name = name
+		local sz = iconSz or 14
+		local ico = Instance.new("ImageLabel")
+		ico.Name = "Icon"
+		ico.BackgroundTransparency = 1
+		ico.AnchorPoint = Vector2.new(0.5, 0.5)
+		ico.Position = UDim2.fromScale(0.5, 0.5)
+		ico.Size = UDim2.fromOffset(sz, sz)
+		ico.ScaleType = Enum.ScaleType.Fit
+		ico.Image = BlueSix:GetIcon(iconName) or ""
+		ico.ImageColor3 = tint or BlueSix.Theme.Text
+		ico.ImageTransparency = 0.08
+		ico.ZIndex = btn.ZIndex + 1
+		ico.Parent = btn
+		table.insert(mUI.iconBtns, { ico = ico, customTint = tint ~= nil })
+		return btn, ico
+	end
+	local function setPlayIcon(playing)
+		if mUI.playPauseIcon then
+			mUI.playPauseIcon.Image = playing and mUI.pauseIco or mUI.playIco
+		end
+	end
 
 	local function playAtIndex(idx)
 		if #playlist == 0 then return end
@@ -5051,16 +5080,16 @@ do
 		end
 	end
 
-	makePillButton(musicHudMain, "Prev", UDim2.fromOffset(12, 144), UDim2.fromOffset(46, 24), function()
+	makeIconButton(musicHudMain, "Prev", "m_prev", UDim2.fromOffset(12, 144), UDim2.fromOffset(46, 26), function()
 		if #playlist > 0 then playAtIndex(playlistIdx - 1) end
-	end)
-	playPauseBtn = makePillButton(musicHudMain, "Play", UDim2.fromOffset(63, 144), UDim2.fromOffset(60, 24), function()
+	end, 14)
+	mUI.playPauseBtn, mUI.playPauseIcon = makeIconButton(musicHudMain, "Play", "m_play", UDim2.fromOffset(63, 144), UDim2.fromOffset(60, 26), function()
 		local snd = CoreCleanup.MusicSound
 		if not snd then return end
 		pcall(function()
 			if snd.IsPlaying then
 				snd:Pause()
-				playPauseBtn.Text = "Play"
+				setPlayIcon(false)
 			else
 				if snd.SoundId == "" and #playlist > 0 then
 					playAtIndex(1)
@@ -5068,31 +5097,29 @@ do
 					snd:Resume()
 					if not snd.IsPlaying then snd:Play() end
 				end
-				playPauseBtn.Text = "Pause"
+				setPlayIcon(true)
 			end
 		end)
-	end)
-	stopBtn = makePillButton(musicHudMain, "Stop", UDim2.fromOffset(128, 144), UDim2.fromOffset(46, 24), function()
+	end, 14)
+	mUI.stopBtn = makeIconButton(musicHudMain, "Stop", "m_stop", UDim2.fromOffset(128, 144), UDim2.fromOffset(46, 26), function()
 		if CoreCleanup.StopMusic then CoreCleanup.StopMusic() end
-		playPauseBtn.Text = "Play"
+		setPlayIcon(false)
 		logActivity("Music stopped", "info")
 		BlueSix:Notify({ Title = "Music", Content = "Stopped", Duration = 2 })
-	end)
-	stopBtn.TextColor3 = Color3.fromRGB(248, 113, 113)
-	makePillButton(musicHudMain, "Next", UDim2.fromOffset(179, 144), UDim2.fromOffset(46, 24), function()
+	end, 13, Color3.fromRGB(248, 113, 113))
+	makeIconButton(musicHudMain, "Next", "m_next", UDim2.fromOffset(179, 144), UDim2.fromOffset(46, 26), function()
 		if #playlist > 0 then playAtIndex(playlistIdx + 1) end
-	end)
-	loopBtn = makePillButton(musicHudMain, "Loop", UDim2.fromOffset(230, 144), UDim2.fromOffset(48, 24), function()
+	end, 14)
+	mUI.loopBtn = makeIconButton(musicHudMain, "Loop", "m_repeat", UDim2.fromOffset(230, 144), UDim2.fromOffset(48, 26), function()
 		local nextLoop = not (BlueSix.Flags.Music_Loop ~= false)
 		BlueSix.Flags.Music_Loop = nextLoop
 		if CoreCleanup.MusicSound then pcall(function() CoreCleanup.MusicSound.Looped = nextLoop end) end
-		setPillActive(loopBtn, nextLoop)
+		setPillActive(mUI.loopBtn, nextLoop)
 		savePlaylist()
-	end)
-	setPillActive(loopBtn, BlueSix.Flags.Music_Loop ~= false)
+	end, 15)
+	setPillActive(mUI.loopBtn, BlueSix.Flags.Music_Loop ~= false)
 
 	-- Mixer row: Volume (0..10) & Pitch (0.50..2.00) draggable sliders
-	local hudSliderParts = {}
 	local function makeHudSlider(title, pos, size, minV, maxV, step, defaultV, fmt, onChange)
 		local box = Instance.new("Frame")
 		box.BackgroundColor3 = BlueSix.Theme.Surface
@@ -5183,7 +5210,7 @@ do
 		end)
 
 		apply(defaultV, false)
-		table.insert(hudSliderParts, { box = box, nameL = nameL, valL = valL, track = track, fill = fill })
+		table.insert(mUI.sliders, { box = box, nameL = nameL, valL = valL, track = track, fill = fill })
 		return { Set = apply }
 	end
 
@@ -5210,33 +5237,33 @@ do
 	listPanel.ZIndex = 3
 	listPanel.Parent = musicHudMain
 
-	allFilterBtn = makePillButton(listPanel, "All", UDim2.fromOffset(0, 0), UDim2.fromOffset(52, 22), function()
+	mUI.allFilterBtn = makePillButton(listPanel, "All", UDim2.fromOffset(0, 0), UDim2.fromOffset(52, 22), function()
 		listFilter = "All"
-		setPillActive(allFilterBtn, true)
-		setPillActive(favFilterBtn, false)
+		setPillActive(mUI.allFilterBtn, true)
+		setPillActive(mUI.favFilterBtn, false)
 		refreshPlaylist()
 	end)
-	favFilterBtn = makePillButton(listPanel, "★ Fav", UDim2.fromOffset(57, 0), UDim2.fromOffset(62, 22), function()
+	mUI.favFilterBtn = makePillButton(listPanel, "★ Fav", UDim2.fromOffset(57, 0), UDim2.fromOffset(62, 22), function()
 		listFilter = "Fav"
-		setPillActive(allFilterBtn, false)
-		setPillActive(favFilterBtn, true)
+		setPillActive(mUI.allFilterBtn, false)
+		setPillActive(mUI.favFilterBtn, true)
 		refreshPlaylist()
 	end)
-	setPillActive(allFilterBtn, true)
-	setPillActive(favFilterBtn, false)
+	setPillActive(mUI.allFilterBtn, true)
+	setPillActive(mUI.favFilterBtn, false)
 
-	listCountLbl = Instance.new("TextLabel")
-	listCountLbl.BackgroundTransparency = 1
-	listCountLbl.AnchorPoint = Vector2.new(1, 0)
-	listCountLbl.Position = UDim2.new(1, 0, 0, 0)
-	listCountLbl.Size = UDim2.fromOffset(90, 22)
-	listCountLbl.Font = Enum.Font.GothamMedium
-	listCountLbl.TextSize = 10
-	listCountLbl.TextXAlignment = Enum.TextXAlignment.Right
-	listCountLbl.TextColor3 = BlueSix.Theme.SubText
-	listCountLbl.Text = "0 tracks"
-	listCountLbl.ZIndex = 3
-	listCountLbl.Parent = listPanel
+	mUI.listCountLbl = Instance.new("TextLabel")
+	mUI.listCountLbl.BackgroundTransparency = 1
+	mUI.listCountLbl.AnchorPoint = Vector2.new(1, 0)
+	mUI.listCountLbl.Position = UDim2.new(1, 0, 0, 0)
+	mUI.listCountLbl.Size = UDim2.fromOffset(90, 22)
+	mUI.listCountLbl.Font = Enum.Font.GothamMedium
+	mUI.listCountLbl.TextSize = 10
+	mUI.listCountLbl.TextXAlignment = Enum.TextXAlignment.Right
+	mUI.listCountLbl.TextColor3 = BlueSix.Theme.SubText
+	mUI.listCountLbl.Text = "0 tracks"
+	mUI.listCountLbl.ZIndex = 3
+	mUI.listCountLbl.Parent = listPanel
 
 	local playlistScroll = Instance.new("ScrollingFrame")
 	playlistScroll.Active = true
@@ -5339,19 +5366,19 @@ do
 					setPillActive(favBtn, true)
 				end
 
-				-- Delete button
-				local delBtn = makePillButton(row, "Del", UDim2.new(1, -38, 0.5, -12), UDim2.fromOffset(34, 24), function()
+				-- Delete icon button
+				local delBtn = makeIconButton(row, "Del", "m_trash", UDim2.new(1, -36, 0.5, -12), UDim2.fromOffset(28, 24), function()
 					table.remove(playlist, realIdx)
 					if playlistIdx > #playlist then playlistIdx = #playlist end
 					if playlistIdx < 1 and #playlist > 0 then playlistIdx = 1 end
 					savePlaylist()
 					BlueSix:PlaySFX("toggle_off", 1.0, 0.85)
 					refreshPlaylist()
-				end)
-				delBtn.TextColor3 = Color3.fromRGB(248, 113, 113)
+				end, 13, Color3.fromRGB(248, 113, 113))
+				delBtn.Name = "Del"
 			end
 		end
-		listCountLbl.Text = (shown == 1) and "1 track" or ("%d tracks"):format(shown)
+		mUI.listCountLbl.Text = (shown == 1) and "1 track" or ("%d tracks"):format(shown)
 		if shown == 0 then
 			local empty = Instance.new("TextLabel")
 			empty.BackgroundTransparency = 1
@@ -5365,13 +5392,13 @@ do
 		end
 	end
 
-	listBtn = makePillButton(musicHudMain, "List", UDim2.fromOffset(283, 144), UDim2.fromOffset(49, 24), function()
+	mUI.listBtn = makeIconButton(musicHudMain, "List", "m_list", UDim2.fromOffset(283, 144), UDim2.fromOffset(49, 26), function()
 		listOpen = not listOpen
 		listPanel.Visible = listOpen
-		setPillActive(listBtn, listOpen)
+		setPillActive(mUI.listBtn, listOpen)
 		uiTween(musicHudOuter, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(344, listOpen and 414 or 250) })
-	end)
-	setPillActive(listBtn, listOpen)
+	end, 15)
+	setPillActive(mUI.listBtn, listOpen)
 
 	local function addOrPlayTrack(rawText)
 		local txt = tostring(rawText or "")
@@ -5394,9 +5421,9 @@ do
 		mInput.Text = ""
 	end
 
-	makePillButton(musicHudMain, "Add", UDim2.new(1, -64, 0, 216), UDim2.fromOffset(52, 24), function()
+	makeIconButton(musicHudMain, "Add", "m_plus", UDim2.new(1, -64, 0, 216), UDim2.fromOffset(52, 24), function()
 		addOrPlayTrack(mInput.Text)
-	end)
+	end, 15)
 	mInput.FocusLost:Connect(function(enter)
 		if enter then addOrPlayTrack(mInput.Text) end
 	end)
@@ -5411,7 +5438,7 @@ do
 		if CoreCleanup.MusicSound then
 			local playing = false
 			pcall(function() playing = CoreCleanup.MusicSound.IsPlaying end)
-			playPauseBtn.Text = playing and "Pause" or "Play"
+			setPlayIcon(playing)
 		end
 		if idStr ~= "" and st.Title and not st.Title:match("^Audio #%d+$") then
 			local dirty = false
@@ -5437,13 +5464,16 @@ do
 			scrubBtn.BackgroundColor3 = BlueSix.Theme.Surface
 			scrubFill.BackgroundColor3 = BlueSix.Theme.Accent
 			playlistScroll.BackgroundColor3 = BlueSix.Theme.Surface
-			listCountLbl.TextColor3 = BlueSix.Theme.SubText
-			for _, s in ipairs(hudSliderParts) do
+			mUI.listCountLbl.TextColor3 = BlueSix.Theme.SubText
+			for _, s in ipairs(mUI.sliders) do
 				s.box.BackgroundColor3 = BlueSix.Theme.Surface
 				s.nameL.TextColor3 = BlueSix.Theme.SubText
 				s.valL.TextColor3 = BlueSix.Theme.Text
 				s.track.BackgroundColor3 = BlueSix.Theme.Surface
 				s.fill.BackgroundColor3 = BlueSix.Theme.Accent
+			end
+			for _, it in ipairs(mUI.iconBtns) do
+				if not it.customTint and it.ico and it.ico.Parent then it.ico.ImageColor3 = BlueSix.Theme.Text end
 			end
 			for _, bar in ipairs(vizBars) do bar.BackgroundColor3 = BlueSix.Theme.Accent end
 		end)
@@ -5457,7 +5487,8 @@ do
 		end
 	end
 	MusicHudRef.Gui = musicHudGui
-	MusicHudRef.PlayPauseBtn = playPauseBtn
+	MusicHudRef.PlayPauseBtn = mUI.playPauseBtn
+	MusicHudRef.SetPlaying = setPlayIcon
 	MusicHudRef.TimeL = timeL
 	MusicHudRef.TimeR = timeR
 	MusicHudRef.ScrubFill = scrubFill
@@ -5848,7 +5879,7 @@ do
 						loud = tonumber(snd.PlaybackLoudness) or 0
 					end)
 				end
-				MusicHudRef.PlayPauseBtn.Text = playing and "Pause" or "Play"
+				if MusicHudRef.SetPlaying then MusicHudRef.SetPlaying(playing) end
 				MusicHudRef.TimeL.Text = MusicHudRef.FmtClock(pos)
 				MusicHudRef.TimeR.Text = MusicHudRef.FmtClock(len)
 				MusicHudRef.ScrubFill.Size = UDim2.fromScale((len > 0) and math.clamp(pos / len, 0, 1) or 0, 1)

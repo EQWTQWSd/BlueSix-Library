@@ -97,6 +97,39 @@ ICONS = {
         <path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>""",
     "avatar": """
         <path d="M20.38 3.46 16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z"/>""",
+    "m_prev": """
+        <polygon points="18 20 8 12 18 4 18 20" fill="#fff" stroke="#fff" stroke-width="1.5"/>
+        <line x1="6" y1="5" x2="6" y2="19" stroke-width="2.2"/>""",
+    "m_next": """
+        <polygon points="6 4 16 12 6 20 6 4" fill="#fff" stroke="#fff" stroke-width="1.5"/>
+        <line x1="18" y1="5" x2="18" y2="19" stroke-width="2.2"/>""",
+    "m_play": """
+        <polygon points="7 4 19 12 7 20 7 4" fill="#fff" stroke="#fff" stroke-width="1.6"/>""",
+    "m_pause": """
+        <rect x="6" y="4.5" width="4.2" height="15" rx="1.4" fill="#fff" stroke="none"/>
+        <rect x="13.8" y="4.5" width="4.2" height="15" rx="1.4" fill="#fff" stroke="none"/>""",
+    "m_stop": """
+        <rect x="5.5" y="5.5" width="13" height="13" rx="2.4" fill="#fff" stroke="none"/>""",
+    "m_repeat": """
+        <path d="M17 3l3.5 3.5L17 10"/>
+        <path d="M3.5 11V9.5A3 3 0 0 1 6.5 6.5h14"/>
+        <path d="M7 21l-3.5-3.5L7 14"/>
+        <path d="M20.5 13v1.5a3 3 0 0 1-3 3h-14"/>""",
+    "m_list": """
+        <line x1="4" y1="6.5" x2="14.5" y2="6.5"/>
+        <line x1="4" y1="12" x2="14.5" y2="12"/>
+        <line x1="4" y1="17.5" x2="10.5" y2="17.5"/>
+        <path d="M18 16.5V9.5l3.5-.8"/>
+        <circle cx="16.2" cy="16.5" r="2.1" fill="#fff" stroke="none"/>""",
+    "m_plus": """
+        <line x1="12" y1="5" x2="12" y2="19" stroke-width="2.2"/>
+        <line x1="5" y1="12" x2="19" y2="12" stroke-width="2.2"/>""",
+    "m_trash": """
+        <path d="M4.5 7h15"/>
+        <path d="M9.5 7V5a1.5 1.5 0 0 1 1.5-1.5h2A1.5 1.5 0 0 1 14.5 5v2"/>
+        <path d="M6.8 7l.8 11.8a1.7 1.7 0 0 0 1.7 1.7h5.4a1.7 1.7 0 0 0 1.7-1.7L17.2 7"/>
+        <line x1="10.2" y1="11" x2="10.2" y2="16.2"/>
+        <line x1="13.8" y1="11" x2="13.8" y2="16.2"/>""",
 }
 
 
