@@ -3295,7 +3295,7 @@ local Tabs = {
 	Aim      = Window:AddTab({ Name = "Aim",         Icon = "aim",        Description = "Aim assistance settings" }),
 	Vision   = Window:AddTab({ Name = "Vision",      Icon = "vision",     Description = "ESP & visual settings" }),
 	Movement = Window:AddTab({ Name = "Movement",    Icon = "movement",   Description = "Character movement" }),
-	Music    = Window:AddTab({ Name = "Music",       Icon = "music",      Description = "Quick play & floating Music HUD", Columns = 1 }),
+	Music    = Window:AddTab({ Name = "Music",       Icon = "music",      Description = "Drag player out to detach as floating HUD", Columns = 1 }),
 	Players  = Window:AddTab({ Name = "Players",        Icon = "playerlist", Description = "Everyone in this server" }),
 	Fashion  = Window:AddTab({ Name = "Custom Fashion", Icon = "fashion",    Description = "Dynamic body cosmetics" }),
 	Logs     = Window:AddTab({ Name = "Logs",           Icon = "logs",       Description = "Script activity", Columns = 1 }),
@@ -5475,15 +5475,152 @@ do
 		return true
 	end
 
-	local Player = Tabs.Music:AddSection({ Name = "Player", Side = "Left" })
-	Player:AddInput({ Name = "Sound ID", Placeholder = "rbxassetid://", Numeric = true, Flag = "Music_ID" })
-	Player:AddButton({ Name = "Play", Callback = function()
-		CoreCleanup.PlayMusicId(BlueSix.Flags.Music_ID)
-	end })
-	Player:AddButton({ Name = "Open Music HUD", Description = "Stop, Loop, Volume, Pitch & Playlist", Callback = function()
-		if BlueSix.Options.HUD_Music then BlueSix.Options.HUD_Music:Set(true) end
-		if CoreCleanup.SetMusicHud then CoreCleanup.SetMusicHud(true) end
-	end })
+	local TweenServiceM = getServiceSafe("TweenService")
+	local musicDockHost = Instance.new("Frame")
+	musicDockHost.Name = "MusicDockHost"
+	musicDockHost.BackgroundTransparency = 1
+	musicDockHost.Size = UDim2.new(1, 0, 0, 414)
+	musicDockHost.LayoutOrder = 1
+	musicDockHost.ZIndex = 2
+	musicDockHost.Parent = Tabs.Music.Left
+
+	local detachedOverlay = Instance.new("Frame")
+	detachedOverlay.Name = "DetachedOverlay"
+	detachedOverlay.Size = UDim2.fromScale(1, 1)
+	detachedOverlay.Visible = false
+	detachedOverlay.BackgroundColor3 = Color3.fromRGB(7, 9, 14)
+	detachedOverlay.BackgroundTransparency = 0.32
+	detachedOverlay.BorderSizePixel = 0
+	detachedOverlay.ClipsDescendants = true
+	detachedOverlay.ZIndex = 3
+	detachedOverlay.Parent = musicDockHost
+	local doCorner = Instance.new("UICorner"); doCorner.CornerRadius = UDim.new(0, 18); doCorner.Parent = detachedOverlay
+
+	local doSheen = Instance.new("Frame")
+	doSheen.Size = UDim2.fromScale(1, 1)
+	doSheen.BackgroundColor3 = Color3.new(1, 1, 1)
+	doSheen.BackgroundTransparency = 0.945
+	doSheen.BorderSizePixel = 0
+	doSheen.ZIndex = 3
+	doSheen.Parent = detachedOverlay
+	local dsGrad = Instance.new("UIGradient")
+	dsGrad.Rotation = 125
+	dsGrad.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0),
+		NumberSequenceKeypoint.new(0.45, 0.78),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	dsGrad.Parent = doSheen
+
+	local doCenter = Instance.new("Frame")
+	doCenter.AnchorPoint = Vector2.new(0.5, 0.5)
+	doCenter.Position = UDim2.fromScale(0.5, 0.5)
+	doCenter.Size = UDim2.new(1, -32, 0, 168)
+	doCenter.BackgroundTransparency = 1
+	doCenter.ZIndex = 4
+	doCenter.Parent = detachedOverlay
+	local dcLayout = Instance.new("UIListLayout")
+	dcLayout.FillDirection = Enum.FillDirection.Vertical
+	dcLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	dcLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+	dcLayout.Padding = UDim.new(0, 8)
+	dcLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	dcLayout.Parent = doCenter
+
+	local doBadge = Instance.new("Frame")
+	doBadge.Size = UDim2.fromOffset(54, 54)
+	doBadge.BackgroundColor3 = BlueSix.Theme.Surface
+	doBadge.BackgroundTransparency = 0.88
+	doBadge.BorderSizePixel = 0
+	doBadge.LayoutOrder = 1
+	doBadge.ZIndex = 5
+	doBadge.Parent = doCenter
+	local dbCorner = Instance.new("UICorner"); dbCorner.CornerRadius = UDim.new(1, 0); dbCorner.Parent = doBadge
+
+	local doIcon = Instance.new("ImageLabel")
+	doIcon.AnchorPoint = Vector2.new(0.5, 0.5)
+	doIcon.Position = UDim2.fromScale(0.5, 0.5)
+	doIcon.Size = UDim2.fromOffset(24, 24)
+	doIcon.BackgroundTransparency = 1
+	doIcon.Image = BlueSix:GetIcon("music") or ""
+	doIcon.ImageColor3 = BlueSix.Theme.Text
+	doIcon.ImageTransparency = 0.1
+	doIcon.ScaleType = Enum.ScaleType.Fit
+	doIcon.ZIndex = 6
+	doIcon.Parent = doBadge
+
+	local detachedTitle = Instance.new("TextLabel")
+	detachedTitle.BackgroundTransparency = 1
+	detachedTitle.Size = UDim2.new(1, 0, 0, 22)
+	detachedTitle.Font = Enum.Font.GothamBold
+	detachedTitle.TextSize = 16
+	detachedTitle.TextColor3 = BlueSix.Theme.Text
+	detachedTitle.Text = "Music HUD is outside"
+	detachedTitle.LayoutOrder = 2
+	detachedTitle.ZIndex = 5
+	detachedTitle.Parent = doCenter
+
+	local detachedSub = Instance.new("TextLabel")
+	detachedSub.BackgroundTransparency = 1
+	detachedSub.Size = UDim2.new(1, 0, 0, 18)
+	detachedSub.Font = Enum.Font.Gotham
+	detachedSub.TextSize = 11.5
+	detachedSub.TextColor3 = BlueSix.Theme.SubText
+	detachedSub.Text = "Drag the Music HUD back here to dock"
+	detachedSub.LayoutOrder = 3
+	detachedSub.ZIndex = 5
+	detachedSub.Parent = doCenter
+
+	local dockBackBtn = Instance.new("TextButton")
+	dockBackBtn.Name = "DockBackBtn"
+	dockBackBtn.AutoButtonColor = false
+	dockBackBtn.BackgroundColor3 = BlueSix.Theme.Surface
+	dockBackBtn.BackgroundTransparency = 0.88
+	dockBackBtn.BorderSizePixel = 0
+	dockBackBtn.AutomaticSize = Enum.AutomaticSize.X
+	dockBackBtn.Size = UDim2.fromOffset(0, 28)
+	dockBackBtn.Font = Enum.Font.GothamMedium
+	dockBackBtn.TextSize = 11
+	dockBackBtn.TextColor3 = BlueSix.Theme.Text
+	dockBackBtn.Text = "Dock back here"
+	dockBackBtn.LayoutOrder = 4
+	dockBackBtn.ZIndex = 5
+	dockBackBtn.Parent = doCenter
+	local dbbCorner = Instance.new("UICorner"); dbbCorner.CornerRadius = UDim.new(1, 0); dbbCorner.Parent = dockBackBtn
+	local dbbPad = Instance.new("UIPadding"); dbbPad.PaddingLeft = UDim.new(0, 14); dbbPad.PaddingRight = UDim.new(0, 14); dbbPad.Parent = dockBackBtn
+	dockBackBtn.MouseEnter:Connect(function()
+		if TweenServiceM then pcall(function() TweenServiceM:Create(dockBackBtn, TweenInfo.new(0.15), { BackgroundTransparency = 0.78 }):Play() end) end
+	end)
+	dockBackBtn.MouseLeave:Connect(function()
+		if TweenServiceM then pcall(function() TweenServiceM:Create(dockBackBtn, TweenInfo.new(0.15), { BackgroundTransparency = 0.88 }):Play() end) end
+	end)
+	dockBackBtn.Activated:Connect(function()
+		pcall(function() BlueSix:PlaySFX("toggle_on", 1.05, 0.75) end)
+		if CoreCleanup.DockMusicHud then CoreCleanup.DockMusicHud() end
+	end)
+
+	CoreCleanup.MusicDockHost = musicDockHost
+	CoreCleanup.MusicDetachedPanel = detachedOverlay
+	CoreCleanup.SetMusicDockHighlight = function(active)
+		local targetT = active and 0.18 or 0.32
+		if TweenServiceM then
+			pcall(function() TweenServiceM:Create(detachedOverlay, TweenInfo.new(0.16), { BackgroundTransparency = targetT }):Play() end)
+		else
+			detachedOverlay.BackgroundTransparency = targetT
+		end
+		detachedSub.Text = active and "Release to dock Music HUD" or "Drag the Music HUD back here to dock"
+	end
+
+	BlueSix:OnThemeChanged(function()
+		pcall(function()
+			doBadge.BackgroundColor3 = BlueSix.Theme.Surface
+			doIcon.ImageColor3 = BlueSix.Theme.Text
+			detachedTitle.TextColor3 = BlueSix.Theme.Text
+			detachedSub.TextColor3 = BlueSix.Theme.SubText
+			dockBackBtn.BackgroundColor3 = BlueSix.Theme.Surface
+			dockBackBtn.TextColor3 = BlueSix.Theme.Text
+		end)
+	end)
 end
 
 -- Players
@@ -7352,7 +7489,7 @@ do
 		return paintFx
 	end
 
-	local function makeFloatingHUD(guiName, titleText, w, h, pos, onClose)
+	local function makeFloatingHUD(guiName, titleText, w, h, pos, onClose, opts)
 		local gui = Instance.new("ScreenGui")
 		gui.Name = guiName
 		gui.IgnoreGuiInset = true
@@ -7436,6 +7573,7 @@ do
 		local blobCorner = Instance.new("UICorner"); blobCorner.CornerRadius = UDim.new(0, 9); blobCorner.Parent = blob
 
 		local head = Instance.new("Frame")
+		head.Name = "Header"
 		head.Active = true
 		head.Size = UDim2.new(1, 0, 0, 44)
 		head.BackgroundTransparency = 1
@@ -7464,6 +7602,7 @@ do
 		tLbl.Parent = head
 
 		local closeBtn = Instance.new("TextButton")
+		closeBtn.Name = "CloseBtn"
 		closeBtn.AutoButtonColor = false
 		closeBtn.Text = ""
 		closeBtn.BackgroundColor3 = BlueSix.Theme.Surface
@@ -7593,7 +7732,7 @@ do
 			end
 		end
 
-		if UserInputService then
+		if UserInputService and not (opts and opts.CustomDrag) then
 			local drag, dStart, pStart
 			head.InputBegan:Connect(function(i)
 				if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
@@ -7629,7 +7768,7 @@ do
 			end)
 		end)
 
-		return gui, body, setOpen, main
+		return gui, body, setOpen, main, head, shadowImg, closeBtn
 	end
 
 	local function makePillButton(parent, text, pos, size, onClick)
@@ -8635,9 +8774,36 @@ do
 		return string.format("%d:%02d", math.floor(sec / 60), sec % 60)
 	end
 
+	local mUI = {
+		docked = true,
+		dragging = false,
+		iconBtns = {},
+		sliders = {},
+		playIco = BlueSix:GetIcon("m_play") or "",
+		pauseIco = BlueSix:GetIcon("m_pause") or "",
+	}
 	local musicHudGui, musicHudMain, setMusicHudOpen, musicHudOuter = makeFloatingHUD("BlueSixMusicHUD", "Music Player", 344, 414, UDim2.new(0.20, 0, 0.70, 0), function()
-		if BlueSix.Options.HUD_Music then BlueSix.Options.HUD_Music:Set(false) end
-	end)
+		if mUI.dockMusic then mUI.dockMusic() end
+		if BlueSix.Options.HUD_Music then BlueSix.Options.HUD_Music:Set(false, true) end
+	end, { CustomDrag = true })
+	mUI.head = musicHudMain:FindFirstChild("Header")
+	mUI.shadow = musicHudOuter:FindFirstChild("Shadow")
+	mUI.closeBtn = mUI.head and mUI.head:FindFirstChild("CloseBtn")
+	if mUI.head then
+		mUI.dragHint = Instance.new("TextLabel")
+		mUI.dragHint.Name = "DragHint"
+		mUI.dragHint.BackgroundTransparency = 1
+		mUI.dragHint.AnchorPoint = Vector2.new(1, 0.5)
+		mUI.dragHint.Position = UDim2.new(1, -14, 0.5, 0)
+		mUI.dragHint.Size = UDim2.fromOffset(120, 18)
+		mUI.dragHint.Font = Enum.Font.GothamMedium
+		mUI.dragHint.TextSize = 10
+		mUI.dragHint.TextXAlignment = Enum.TextXAlignment.Right
+		mUI.dragHint.TextColor3 = BlueSix.Theme.SubText
+		mUI.dragHint.Text = "Drag out to float"
+		mUI.dragHint.ZIndex = 3
+		mUI.dragHint.Parent = mUI.head
+	end
 
 	local coverWrap = Instance.new("Frame")
 	coverWrap.BackgroundColor3 = BlueSix.Theme.Surface
@@ -8767,12 +8933,6 @@ do
 	local listOpen = true
 	local listFilter = "All"
 	local refreshPlaylist
-	local mUI = {
-		iconBtns = {},
-		sliders = {},
-		playIco = BlueSix:GetIcon("m_play") or "",
-		pauseIco = BlueSix:GetIcon("m_pause") or "",
-	}
 	local function makeIconButton(parent, name, iconName, pos, size, onClick, iconSz, tint)
 		local btn = makePillButton(parent, "", pos, size, onClick)
 		btn.Name = name
@@ -8807,10 +8967,10 @@ do
 		end
 	end
 
-	makeIconButton(musicHudMain, "Prev", "m_prev", UDim2.fromOffset(12, 144), UDim2.fromOffset(46, 26), function()
+	makeIconButton(musicHudMain, "Prev", "m_prev", UDim2.new(0 / 6, 12, 0, 144), UDim2.new(1 / 6, -8, 0, 26), function()
 		if #playlist > 0 then playAtIndex(playlistIdx - 1) end
 	end, 14)
-	mUI.playPauseBtn, mUI.playPauseIcon = makeIconButton(musicHudMain, "Play", "m_play", UDim2.fromOffset(63, 144), UDim2.fromOffset(60, 26), function()
+	mUI.playPauseBtn, mUI.playPauseIcon = makeIconButton(musicHudMain, "Play", "m_play", UDim2.new(1 / 6, 9, 0, 144), UDim2.new(1 / 6, -8, 0, 26), function()
 		local snd = CoreCleanup.MusicSound
 		if not snd then return end
 		pcall(function()
@@ -8828,16 +8988,16 @@ do
 			end
 		end)
 	end, 14)
-	mUI.stopBtn = makeIconButton(musicHudMain, "Stop", "m_stop", UDim2.fromOffset(128, 144), UDim2.fromOffset(46, 26), function()
+	mUI.stopBtn = makeIconButton(musicHudMain, "Stop", "m_stop", UDim2.new(2 / 6, 6, 0, 144), UDim2.new(1 / 6, -8, 0, 26), function()
 		if CoreCleanup.StopMusic then CoreCleanup.StopMusic() end
 		setPlayIcon(false)
 		logActivity("Music stopped", "info")
 		BlueSix:Notify({ Title = "Music", Content = "Stopped", Duration = 2 })
 	end, 13, Color3.fromRGB(248, 113, 113))
-	makeIconButton(musicHudMain, "Next", "m_next", UDim2.fromOffset(179, 144), UDim2.fromOffset(46, 26), function()
+	makeIconButton(musicHudMain, "Next", "m_next", UDim2.new(3 / 6, 2, 0, 144), UDim2.new(1 / 6, -8, 0, 26), function()
 		if #playlist > 0 then playAtIndex(playlistIdx + 1) end
 	end, 14)
-	mUI.loopBtn = makeIconButton(musicHudMain, "Loop", "m_repeat", UDim2.fromOffset(230, 144), UDim2.fromOffset(48, 26), function()
+	mUI.loopBtn = makeIconButton(musicHudMain, "Loop", "m_repeat", UDim2.new(4 / 6, -1, 0, 144), UDim2.new(1 / 6, -8, 0, 26), function()
 		local nextLoop = not (BlueSix.Flags.Music_Loop ~= false)
 		BlueSix.Flags.Music_Loop = nextLoop
 		if CoreCleanup.MusicSound then pcall(function() CoreCleanup.MusicSound.Looped = nextLoop end) end
@@ -8940,12 +9100,12 @@ do
 		return { Set = apply }
 	end
 
-	makeHudSlider("Volume", UDim2.fromOffset(12, 174), UDim2.fromOffset(156, 34), 0, 10, 0.1, tonumber(BlueSix.Flags.Music_Volume) or 2, "%.1f", function(v, persist)
+	makeHudSlider("Volume", UDim2.fromOffset(12, 174), UDim2.new(0.5, -16, 0, 34), 0, 10, 0.1, tonumber(BlueSix.Flags.Music_Volume) or 2, "%.1f", function(v, persist)
 		BlueSix.Flags.Music_Volume = v
 		if CoreCleanup.MusicSound then pcall(function() CoreCleanup.MusicSound.Volume = v end) end
 		if persist then savePlaylist() end
 	end)
-	makeHudSlider("Pitch", UDim2.fromOffset(176, 174), UDim2.fromOffset(156, 34), 0.5, 2, 0.05, tonumber(BlueSix.Flags.Music_Pitch) or 1, "%.2f", function(v, persist)
+	makeHudSlider("Pitch", UDim2.new(0.5, 4, 0, 174), UDim2.new(0.5, -16, 0, 34), 0.5, 2, 0.05, tonumber(BlueSix.Flags.Music_Pitch) or 1, "%.2f", function(v, persist)
 		BlueSix.Flags.Music_Pitch = v
 		if CoreCleanup.MusicSound then pcall(function() CoreCleanup.MusicSound.PlaybackSpeed = v end) end
 		if persist then savePlaylist() end
@@ -9113,11 +9273,19 @@ do
 		end
 	end
 
-	mUI.listBtn = makeIconButton(musicHudMain, "List", "m_list", UDim2.fromOffset(283, 144), UDim2.fromOffset(49, 26), function()
+	mUI.listBtn = makeIconButton(musicHudMain, "List", "m_list", UDim2.new(5 / 6, -4, 0, 144), UDim2.new(1 / 6, -8, 0, 26), function()
 		listOpen = not listOpen
 		listPanel.Visible = listOpen
 		setPillActive(mUI.listBtn, listOpen)
-		uiTween(musicHudOuter, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(344, listOpen and 414 or 250) })
+		local targetH = listOpen and 414 or 250
+		if mUI.docked then
+			uiTween(musicHudOuter, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.new(1, 0, 0, targetH) })
+			if CoreCleanup.MusicDockHost then
+				uiTween(CoreCleanup.MusicDockHost, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.new(1, 0, 0, targetH) })
+			end
+		else
+			uiTween(musicHudOuter, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(344, targetH) })
+		end
 	end, 15)
 	setPillActive(mUI.listBtn, listOpen)
 
@@ -9196,18 +9364,133 @@ do
 			for _, it in ipairs(mUI.iconBtns) do
 				if not it.customTint and it.ico and it.ico.Parent then it.ico.ImageColor3 = BlueSix.Theme.Text end
 			end
+			if mUI.dragHint then mUI.dragHint.TextColor3 = BlueSix.Theme.SubText end
 			for _, bar in ipairs(vizBars) do bar.BackgroundColor3 = BlueSix.Theme.Accent end
 		end)
 	end)
 
+	mUI.isOverDock = function(pt)
+		if not (Window.Opened and Window.Main and Window.Main.Visible and Tabs.Music.Active and CoreCleanup.MusicDockHost) then
+			return false
+		end
+		local tgt = (CoreCleanup.MusicDetachedPanel and CoreCleanup.MusicDetachedPanel.Visible) and CoreCleanup.MusicDetachedPanel or CoreCleanup.MusicDockHost
+		local ap, as = tgt.AbsolutePosition, tgt.AbsoluteSize
+		if as.X <= 0 or as.Y <= 0 then
+			local fallback = Window.Content
+			if fallback then ap, as = fallback.AbsolutePosition, fallback.AbsoluteSize end
+		end
+		return as.X > 0 and as.Y > 0 and pt.X >= ap.X and pt.X <= ap.X + as.X and pt.Y >= ap.Y and pt.Y <= ap.Y + as.Y
+	end
+
+	mUI.dockMusic = function()
+		mUI.docked = true
+		local h = listOpen and 414 or 250
+		musicHudGui.Enabled = false
+		if CoreCleanup.MusicDockHost then
+			CoreCleanup.MusicDockHost.Size = UDim2.new(1, 0, 0, h)
+			musicHudOuter.Parent = CoreCleanup.MusicDockHost
+		end
+		musicHudOuter.AnchorPoint = Vector2.new(0.5, 0)
+		musicHudOuter.Position = UDim2.new(0.5, 0, 0, 0)
+		musicHudOuter.Size = UDim2.new(1, 0, 0, h)
+		musicHudOuter.Visible = true
+		musicHudMain.GroupTransparency = 0
+		musicHudMain.BackgroundTransparency = getHudGlassAlpha()
+		if mUI.shadow then mUI.shadow.Visible = false end
+		if mUI.closeBtn then mUI.closeBtn.Visible = false end
+		if mUI.dragHint then mUI.dragHint.Visible = true end
+		if CoreCleanup.MusicDetachedPanel then CoreCleanup.MusicDetachedPanel.Visible = false end
+		if CoreCleanup.SetMusicDockHighlight then CoreCleanup.SetMusicDockHighlight(false) end
+		refreshPlaylist()
+		if CoreCleanup.OnMusicChanged then CoreCleanup.OnMusicChanged(CoreCleanup.MusicState) end
+	end
+
+	mUI.detachMusic = function(animated, screenPos)
+		mUI.docked = false
+		local h = listOpen and 414 or 250
+		musicHudOuter.Parent = musicHudGui
+		musicHudOuter.AnchorPoint = Vector2.new(0.5, 0.5)
+		if mUI.shadow then mUI.shadow.Visible = true end
+		if mUI.closeBtn then mUI.closeBtn.Visible = true end
+		if mUI.dragHint then mUI.dragHint.Visible = false end
+		if CoreCleanup.MusicDetachedPanel then CoreCleanup.MusicDetachedPanel.Visible = true end
+		if CoreCleanup.MusicDockHost then CoreCleanup.MusicDockHost.Size = UDim2.new(1, 0, 0, 320) end
+		if screenPos then
+			musicHudGui.Enabled = true
+			musicHudOuter.Visible = true
+			musicHudMain.GroupTransparency = 0
+			musicHudMain.BackgroundTransparency = getHudGlassAlpha()
+			musicHudOuter.Position = UDim2.fromOffset(screenPos.X, screenPos.Y + h * 0.5 - 22)
+			uiTween(musicHudOuter, TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(344, h) })
+			pcall(function() BlueSix:PlaySFX("open", 1.08, 0.7) end)
+		else
+			musicHudOuter.Size = UDim2.fromOffset(344, h)
+			setMusicHudOpen(true, not animated)
+		end
+		refreshPlaylist()
+		if CoreCleanup.OnMusicChanged then CoreCleanup.OnMusicChanged(CoreCleanup.MusicState) end
+	end
+
+	if mUI.head and UserInputService then
+		mUI.head.InputBegan:Connect(function(i)
+			if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+				mUI.dragging = true
+				mUI.dStart = i.Position
+				mUI.pStart = musicHudOuter.Position
+			end
+		end)
+		coreConnect(UserInputService.InputChanged, function(i)
+			if not mUI.dragging then return end
+			if i.UserInputType ~= Enum.UserInputType.MouseMovement and i.UserInputType ~= Enum.UserInputType.Touch then return end
+			if mUI.docked then
+				if (i.Position - mUI.dStart).Magnitude >= 16 then
+					local mp = getMouseScreenPos()
+					mUI.detachMusic(false, mp)
+					if BlueSix.Options.HUD_Music then BlueSix.Options.HUD_Music:Set(true, true) end
+					mUI.dStart = i.Position
+					mUI.pStart = musicHudOuter.Position
+				end
+			else
+				local d = i.Position - mUI.dStart
+				musicHudOuter.Position = UDim2.new(mUI.pStart.X.Scale, mUI.pStart.X.Offset + d.X, mUI.pStart.Y.Scale, mUI.pStart.Y.Offset + d.Y)
+				if CoreCleanup.SetMusicDockHighlight then
+					CoreCleanup.SetMusicDockHighlight(mUI.isOverDock(getMouseScreenPos()))
+				end
+			end
+		end)
+		coreConnect(UserInputService.InputEnded, function(i)
+			if not mUI.dragging then return end
+			if i.UserInputType ~= Enum.UserInputType.MouseButton1 and i.UserInputType ~= Enum.UserInputType.Touch then return end
+			mUI.dragging = false
+			if not mUI.docked and mUI.isOverDock(getMouseScreenPos()) then
+				mUI.dockMusic()
+				pcall(function() BlueSix:PlaySFX("toggle_on", 1.05, 0.75) end)
+				if BlueSix.Options.HUD_Music then BlueSix.Options.HUD_Music:Set(false, true) end
+			elseif CoreCleanup.SetMusicDockHighlight then
+				CoreCleanup.SetMusicDockHighlight(false)
+			end
+		end)
+	end
+
+	CoreCleanup.DockMusicHud = function()
+		mUI.dockMusic()
+		if BlueSix.Options.HUD_Music then BlueSix.Options.HUD_Music:Set(false, true) end
+	end
 	CoreCleanup.SetMusicHud = function(on)
-		setMusicHudOpen(on and true or false)
 		if on then
-			refreshPlaylist()
-			if CoreCleanup.OnMusicChanged then CoreCleanup.OnMusicChanged(CoreCleanup.MusicState) end
+			mUI.detachMusic(true)
+		else
+			mUI.dockMusic()
 		end
 	end
 	MusicHudRef.Gui = musicHudGui
+	MusicHudRef.Outer = musicHudOuter
+	MusicHudRef.IsActive = function()
+		return musicHudOuter and musicHudOuter.Parent ~= nil and (mUI.docked or (musicHudGui and musicHudGui.Enabled))
+	end
+	MusicHudRef.Head = mUI.head
+	MusicHudRef.IsDocked = function() return mUI.docked end
+	mUI.dockMusic()
 	MusicHudRef.PlayPauseBtn = mUI.playPauseBtn
 	MusicHudRef.SetPlaying = setPlayIcon
 	MusicHudRef.TimeL = timeL
@@ -9579,7 +9862,7 @@ do
 				vpYaw += frameDt * 0.55
 				updateVpCamera()
 			end
-			if MusicHudRef.Gui and MusicHudRef.Gui.Enabled then
+			if MusicHudRef.IsActive and MusicHudRef.IsActive() then
 				local snd = CoreCleanup.MusicSound
 				local now = os.clock()
 				local playing = false
@@ -9626,6 +9909,7 @@ do
 		if emoteGui then pcall(function() emoteGui:Destroy() end) end
 		if marketGui then pcall(function() marketGui:Destroy() end) end
 		if wearGui then pcall(function() wearGui:Destroy() end) end
+		if MusicHudRef.Outer then pcall(function() MusicHudRef.Outer:Destroy() end) end
 		if MusicHudRef.Gui then pcall(function() MusicHudRef.Gui:Destroy() end) end
 		if WebHudRef.Gui then pcall(function() WebHudRef.Gui:Destroy() end) end
 	end
@@ -10138,7 +10422,7 @@ do
 	HudSec:AddToggle({ Name = "Wearing 3D HUD", Description = "Show 3D avatar preview & remove worn items", Default = false, Flag = "HUD_Wearing", Callback = function(v)
 		if CoreCleanup.SetWearingHud then CoreCleanup.SetWearingHud(v) end
 	end })
-	HudSec:AddToggle({ Name = "Music HUD", Description = "Show floating Music player & playlist HUD", Default = false, Flag = "HUD_Music", Callback = function(v)
+	HudSec:AddToggle({ Name = "Music HUD", Description = "Detach Music player as a floating HUD", Default = false, Flag = "HUD_Music", Callback = function(v)
 		if CoreCleanup.SetMusicHud then CoreCleanup.SetMusicHud(v) end
 	end })
 	HudSec:AddToggle({ Name = "Web HUD", Description = "Show floating in-game Web reader & bookmarks HUD", Default = false, Flag = "HUD_Web", Callback = function(v)
