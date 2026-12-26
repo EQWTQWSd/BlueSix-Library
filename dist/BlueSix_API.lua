@@ -3286,7 +3286,7 @@ local Tabs = {
 	Aim      = Window:AddTab({ Name = "Aim",         Icon = "aim",        Description = "Aim assistance settings" }),
 	Vision   = Window:AddTab({ Name = "Vision",      Icon = "vision",     Description = "ESP & visual settings" }),
 	Movement = Window:AddTab({ Name = "Movement",    Icon = "movement",   Description = "Character movement" }),
-	Music    = Window:AddTab({ Name = "Music",       Icon = "music",      Description = "Play your own soundtrack" }),
+	Music    = Window:AddTab({ Name = "Music",       Icon = "music",      Description = "Quick play & floating Music HUD", Columns = 1 }),
 	Players  = Window:AddTab({ Name = "Players",        Icon = "playerlist", Description = "Everyone in this server" }),
 	Fashion  = Window:AddTab({ Name = "Custom Fashion", Icon = "fashion",    Description = "Dynamic body cosmetics" }),
 	Logs     = Window:AddTab({ Name = "Logs",           Icon = "logs",       Description = "Script activity", Columns = 1 }),
@@ -4897,25 +4897,9 @@ do
 	Player:AddButton({ Name = "Play", Callback = function()
 		CoreCleanup.PlayMusicId(BlueSix.Flags.Music_ID)
 	end })
-	Player:AddButton({ Name = "Stop", Callback = function()
-		CoreCleanup.StopMusic()
-		logActivity("Music stopped", "info")
-		BlueSix:Notify({ Title = "Music", Content = "Stopped", Duration = 2 })
-	end })
-	Player:AddButton({ Name = "Open Music HUD", Callback = function()
+	Player:AddButton({ Name = "Open Music HUD", Description = "Stop, Loop, Volume, Pitch & Playlist", Callback = function()
 		if BlueSix.Options.HUD_Music then BlueSix.Options.HUD_Music:Set(true) end
 		if CoreCleanup.SetMusicHud then CoreCleanup.SetMusicHud(true) end
-	end })
-
-	local Mix = Tabs.Music:AddSection({ Name = "Mixer", Side = "Right" })
-	Mix:AddSlider({ Name = "Volume", Min = 0, Max = 10, Default = 2, Increment = 0.1, Flag = "Music_Volume", Callback = function(v)
-		pcall(function() musicSound.Volume = v end)
-	end })
-	Mix:AddSlider({ Name = "Pitch", Min = 0.5, Max = 2, Default = 1, Increment = 0.05, Flag = "Music_Pitch", Callback = function(v)
-		pcall(function() musicSound.PlaybackSpeed = v end)
-	end })
-	Mix:AddToggle({ Name = "Loop", Default = true, Flag = "Music_Loop", Callback = function(v)
-		pcall(function() musicSound.Looped = v end)
 	end })
 end
 
@@ -8024,16 +8008,41 @@ do
 			if not isfolder(BlueSix.Folder) then makefolder(BlueSix.Folder) end
 			if isfile(PLAYLIST_PATH) then
 				local d = HttpService:JSONDecode(readfile(PLAYLIST_PATH))
-				if type(d) == "table" then playlist = d end
+				if type(d) == "table" then
+					if type(d.tracks) == "table" then
+						playlist = d.tracks
+						if type(d.mix) == "table" then
+							if tonumber(d.mix.volume) then BlueSix.Flags.Music_Volume = math.clamp(tonumber(d.mix.volume), 0, 10) end
+							if tonumber(d.mix.pitch) then BlueSix.Flags.Music_Pitch = math.clamp(tonumber(d.mix.pitch), 0.5, 2) end
+							if d.mix.loop ~= nil then BlueSix.Flags.Music_Loop = d.mix.loop and true or false end
+						end
+					else
+						playlist = d
+					end
+				end
 			end
 		end)
+		if CoreCleanup.MusicSound then
+			pcall(function()
+				CoreCleanup.MusicSound.Volume = tonumber(BlueSix.Flags.Music_Volume) or 2
+				CoreCleanup.MusicSound.PlaybackSpeed = tonumber(BlueSix.Flags.Music_Pitch) or 1
+				CoreCleanup.MusicSound.Looped = BlueSix.Flags.Music_Loop ~= false
+			end)
+		end
 		return playlist
 	end
 	local function savePlaylist()
 		if not hasFs then return end
 		pcall(function()
 			if not isfolder(BlueSix.Folder) then makefolder(BlueSix.Folder) end
-			writefile(PLAYLIST_PATH, HttpService:JSONEncode(playlist))
+			writefile(PLAYLIST_PATH, HttpService:JSONEncode({
+				tracks = playlist,
+				mix = {
+					volume = tonumber(BlueSix.Flags.Music_Volume) or 2,
+					pitch = tonumber(BlueSix.Flags.Music_Pitch) or 1,
+					loop = BlueSix.Flags.Music_Loop ~= false,
+				},
+			}))
 		end)
 	end
 	loadPlaylist()
@@ -8043,7 +8052,7 @@ do
 		return string.format("%d:%02d", math.floor(sec / 60), sec % 60)
 	end
 
-	local musicHudGui, musicHudMain, setMusicHudOpen, musicHudOuter = makeFloatingHUD("BlueSixMusicHUD", "Music Player", 344, 368, UDim2.new(0.20, 0, 0.72, 0), function()
+	local musicHudGui, musicHudMain, setMusicHudOpen, musicHudOuter = makeFloatingHUD("BlueSixMusicHUD", "Music Player", 344, 414, UDim2.new(0.20, 0, 0.70, 0), function()
 		if BlueSix.Options.HUD_Music then BlueSix.Options.HUD_Music:Set(false) end
 	end)
 
@@ -8174,7 +8183,7 @@ do
 
 	local listOpen = true
 	local listFilter = "All"
-	local playPauseBtn, loopBtn, listBtn, allFilterBtn, favFilterBtn, listCountLbl
+	local playPauseBtn, stopBtn, loopBtn, listBtn, allFilterBtn, favFilterBtn, listCountLbl
 	local refreshPlaylist
 
 	local function playAtIndex(idx)
@@ -8186,10 +8195,10 @@ do
 		end
 	end
 
-	makePillButton(musicHudMain, "Prev", UDim2.fromOffset(12, 144), UDim2.fromOffset(52, 24), function()
+	makePillButton(musicHudMain, "Prev", UDim2.fromOffset(12, 144), UDim2.fromOffset(46, 24), function()
 		if #playlist > 0 then playAtIndex(playlistIdx - 1) end
 	end)
-	playPauseBtn = makePillButton(musicHudMain, "Play", UDim2.fromOffset(69, 144), UDim2.fromOffset(74, 24), function()
+	playPauseBtn = makePillButton(musicHudMain, "Play", UDim2.fromOffset(63, 144), UDim2.fromOffset(60, 24), function()
 		local snd = CoreCleanup.MusicSound
 		if not snd then return end
 		pcall(function()
@@ -8207,23 +8216,137 @@ do
 			end
 		end)
 	end)
-	makePillButton(musicHudMain, "Next", UDim2.fromOffset(148, 144), UDim2.fromOffset(52, 24), function()
+	stopBtn = makePillButton(musicHudMain, "Stop", UDim2.fromOffset(128, 144), UDim2.fromOffset(46, 24), function()
+		if CoreCleanup.StopMusic then CoreCleanup.StopMusic() end
+		playPauseBtn.Text = "Play"
+		logActivity("Music stopped", "info")
+		BlueSix:Notify({ Title = "Music", Content = "Stopped", Duration = 2 })
+	end)
+	stopBtn.TextColor3 = Color3.fromRGB(248, 113, 113)
+	makePillButton(musicHudMain, "Next", UDim2.fromOffset(179, 144), UDim2.fromOffset(46, 24), function()
 		if #playlist > 0 then playAtIndex(playlistIdx + 1) end
 	end)
-	loopBtn = makePillButton(musicHudMain, "Loop", UDim2.fromOffset(205, 144), UDim2.fromOffset(58, 24), function()
+	loopBtn = makePillButton(musicHudMain, "Loop", UDim2.fromOffset(230, 144), UDim2.fromOffset(48, 24), function()
 		local nextLoop = not (BlueSix.Flags.Music_Loop ~= false)
-		if BlueSix.Options.Music_Loop then BlueSix.Options.Music_Loop:Set(nextLoop) end
+		BlueSix.Flags.Music_Loop = nextLoop
 		if CoreCleanup.MusicSound then pcall(function() CoreCleanup.MusicSound.Looped = nextLoop end) end
 		setPillActive(loopBtn, nextLoop)
+		savePlaylist()
 	end)
 	setPillActive(loopBtn, BlueSix.Flags.Music_Loop ~= false)
 
-	local mInput = makeSearchBox(musicHudMain, "Paste Sound ID to add...", UDim2.fromOffset(12, 174), UDim2.new(1, -82, 0, 24))
+	local hudSliderParts = {}
+	local function makeHudSlider(title, pos, size, minV, maxV, step, defaultV, fmt, onChange)
+		local box = Instance.new("Frame")
+		box.BackgroundColor3 = BlueSix.Theme.Surface
+		box.BackgroundTransparency = 0.925
+		box.Position = pos
+		box.Size = size
+		box.ZIndex = 3
+		box.Parent = musicHudMain
+		local bc = Instance.new("UICorner"); bc.CornerRadius = UDim.new(0, 9); bc.Parent = box
+
+		local nameL = Instance.new("TextLabel")
+		nameL.BackgroundTransparency = 1
+		nameL.Position = UDim2.fromOffset(8, 3)
+		nameL.Size = UDim2.fromOffset(58, 14)
+		nameL.Font = Enum.Font.GothamMedium
+		nameL.TextSize = 10
+		nameL.TextXAlignment = Enum.TextXAlignment.Left
+		nameL.TextColor3 = BlueSix.Theme.SubText
+		nameL.Text = title
+		nameL.ZIndex = 4
+		nameL.Parent = box
+
+		local valL = Instance.new("TextLabel")
+		valL.BackgroundTransparency = 1
+		valL.AnchorPoint = Vector2.new(1, 0)
+		valL.Position = UDim2.new(1, -8, 0, 3)
+		valL.Size = UDim2.fromOffset(52, 14)
+		valL.Font = Enum.Font.RobotoMono
+		valL.TextSize = 10
+		valL.TextXAlignment = Enum.TextXAlignment.Right
+		valL.TextColor3 = BlueSix.Theme.Text
+		valL.ZIndex = 4
+		valL.Parent = box
+
+		local track = Instance.new("TextButton")
+		track.AutoButtonColor = false
+		track.Text = ""
+		track.BackgroundColor3 = BlueSix.Theme.Surface
+		track.BackgroundTransparency = 0.84
+		track.Position = UDim2.fromOffset(8, 22)
+		track.Size = UDim2.new(1, -16, 0, 6)
+		track.ZIndex = 4
+		track.Parent = box
+		local tc = Instance.new("UICorner"); tc.CornerRadius = UDim.new(1, 0); tc.Parent = track
+
+		local fill = Instance.new("Frame")
+		fill.BackgroundColor3 = BlueSix.Theme.Accent
+		fill.BorderSizePixel = 0
+		fill.Size = UDim2.fromScale(0, 1)
+		fill.ZIndex = 5
+		fill.Parent = track
+		local fc = Instance.new("UICorner"); fc.CornerRadius = UDim.new(1, 0); fc.Parent = fill
+
+		local function apply(val, persist)
+			local snapped = math.floor(val / step + 0.5) * step
+			snapped = math.clamp(snapped, minV, maxV)
+			local pct = (snapped - minV) / math.max(maxV - minV, 0.0001)
+			fill.Size = UDim2.fromScale(pct, 1)
+			valL.Text = string.format(fmt, snapped)
+			onChange(snapped, persist)
+		end
+
+		local function updateFromMouse(persist)
+			local mx = getMouseScreenPos().X
+			local ax, aw = track.AbsolutePosition.X, math.max(track.AbsoluteSize.X, 1)
+			local pct = math.clamp((mx - ax) / aw, 0, 1)
+			apply(minV + (maxV - minV) * pct, persist)
+		end
+
+		local dragging = false
+		track.InputBegan:Connect(function(inp)
+			if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+				dragging = true
+				updateFromMouse(false)
+			end
+		end)
+		track.Activated:Connect(function() updateFromMouse(true) end)
+		coreConnect(UserInputService.InputChanged, function(inp)
+			if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+				updateFromMouse(false)
+			end
+		end)
+		coreConnect(UserInputService.InputEnded, function(inp)
+			if dragging and (inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch) then
+				dragging = false
+				updateFromMouse(true)
+			end
+		end)
+
+		apply(defaultV, false)
+		table.insert(hudSliderParts, { box = box, nameL = nameL, valL = valL, track = track, fill = fill })
+		return { Set = apply }
+	end
+
+	makeHudSlider("Volume", UDim2.fromOffset(12, 174), UDim2.fromOffset(156, 34), 0, 10, 0.1, tonumber(BlueSix.Flags.Music_Volume) or 2, "%.1f", function(v, persist)
+		BlueSix.Flags.Music_Volume = v
+		if CoreCleanup.MusicSound then pcall(function() CoreCleanup.MusicSound.Volume = v end) end
+		if persist then savePlaylist() end
+	end)
+	makeHudSlider("Pitch", UDim2.fromOffset(176, 174), UDim2.fromOffset(156, 34), 0.5, 2, 0.05, tonumber(BlueSix.Flags.Music_Pitch) or 1, "%.2f", function(v, persist)
+		BlueSix.Flags.Music_Pitch = v
+		if CoreCleanup.MusicSound then pcall(function() CoreCleanup.MusicSound.PlaybackSpeed = v end) end
+		if persist then savePlaylist() end
+	end)
+
+	local mInput = makeSearchBox(musicHudMain, "Paste Sound ID to add...", UDim2.fromOffset(12, 216), UDim2.new(1, -82, 0, 24))
 
 	local listPanel = Instance.new("Frame")
 	listPanel.BackgroundTransparency = 1
-	listPanel.Position = UDim2.fromOffset(12, 206)
-	listPanel.Size = UDim2.new(1, -24, 1, -216)
+	listPanel.Position = UDim2.fromOffset(12, 248)
+	listPanel.Size = UDim2.new(1, -24, 1, -258)
 	listPanel.Visible = listOpen
 	listPanel.ZIndex = 3
 	listPanel.Parent = musicHudMain
@@ -8380,11 +8503,11 @@ do
 		end
 	end
 
-	listBtn = makePillButton(musicHudMain, "List", UDim2.fromOffset(268, 144), UDim2.fromOffset(64, 24), function()
+	listBtn = makePillButton(musicHudMain, "List", UDim2.fromOffset(283, 144), UDim2.fromOffset(49, 24), function()
 		listOpen = not listOpen
 		listPanel.Visible = listOpen
 		setPillActive(listBtn, listOpen)
-		uiTween(musicHudOuter, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(344, listOpen and 368 or 206) })
+		uiTween(musicHudOuter, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(344, listOpen and 414 or 250) })
 	end)
 	setPillActive(listBtn, listOpen)
 
@@ -8409,7 +8532,7 @@ do
 		mInput.Text = ""
 	end
 
-	makePillButton(musicHudMain, "Add", UDim2.new(1, -64, 0, 174), UDim2.fromOffset(52, 24), function()
+	makePillButton(musicHudMain, "Add", UDim2.new(1, -64, 0, 216), UDim2.fromOffset(52, 24), function()
 		addOrPlayTrack(mInput.Text)
 	end)
 	mInput.FocusLost:Connect(function(enter)
@@ -8453,6 +8576,13 @@ do
 			scrubFill.BackgroundColor3 = BlueSix.Theme.Accent
 			playlistScroll.BackgroundColor3 = BlueSix.Theme.Surface
 			listCountLbl.TextColor3 = BlueSix.Theme.SubText
+			for _, s in ipairs(hudSliderParts) do
+				s.box.BackgroundColor3 = BlueSix.Theme.Surface
+				s.nameL.TextColor3 = BlueSix.Theme.SubText
+				s.valL.TextColor3 = BlueSix.Theme.Text
+				s.track.BackgroundColor3 = BlueSix.Theme.Surface
+				s.fill.BackgroundColor3 = BlueSix.Theme.Accent
+			end
 			for _, bar in ipairs(vizBars) do bar.BackgroundColor3 = BlueSix.Theme.Accent end
 		end)
 	end)
