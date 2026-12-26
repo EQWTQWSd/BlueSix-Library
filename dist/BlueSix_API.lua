@@ -3866,6 +3866,8 @@ do
 	AtmoSec:AddDropdown({ Name = "Weather style", Options = { "Snow 1", "Snow 2", "Snow 3", "Leaves", "Flowers", "Fireflies" }, Default = "Snow 1", Flag = "World_SnowStyle" })
 	AtmoSec:AddColorPicker({ Name = "Snow color", Default = Color3.fromRGB(235, 245, 255), Flag = "World_SnowColor" })
 	AtmoSec:AddSlider({ Name = "Snow density", Min = 10, Max = 160, Default = 50, Increment = 5, Flag = "World_SnowRate" })
+	AtmoSec:AddToggle({ Name = "Snow neon", Description = "Additive HDR Neon glow", Default = true, Flag = "World_SnowNeon" })
+	AtmoSec:AddSlider({ Name = "Snow glow", Min = 1.0, Max = 10.0, Default = 4.5, Increment = 0.1, Flag = "World_SnowGlow" })
 
 	if RunService then
 		coreConnect(RunService.RenderStepped, function()
@@ -3890,6 +3892,9 @@ do
 						weatherEmitter.Texture = resolveWeatherIcon(BlueSix.Flags.World_SnowStyle or "Snow 1") or ""
 						weatherEmitter.Color = ColorSequence.new(col)
 						weatherEmitter.Rate = tonumber(BlueSix.Flags.World_SnowRate) or 50
+						local snowNeon = BlueSix.Flags.World_SnowNeon ~= false
+						weatherEmitter.LightEmission = snowNeon and 1 or 0
+						weatherEmitter.Brightness = snowNeon and math.clamp(tonumber(BlueSix.Flags.World_SnowGlow) or 4.5, 1, 10) or 1
 					end)
 				end
 			elseif weatherPart then
