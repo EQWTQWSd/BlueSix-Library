@@ -5032,6 +5032,7 @@ do
 	local HttpService = getServiceSafe("HttpService")
 	local AvatarEditorService = getServiceSafe("AvatarEditorService")
 	local InsertService = getServiceSafe("InsertService")
+	local AssetService = getServiceSafe("AssetService")
 
 	local lastCatalogErr = nil
 	local BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -5191,7 +5192,14 @@ do
 	local origTemplates = { Shirt = nil, Pants = nil, ShirtGraphic = nil, Face = nil }
 	local addedInstances = {}  -- [assetId] = { inst, ... }
 	local wornAssets = {}      -- [assetId] = { id = number, name = string }
-	local pendingWear = {}     -- [assetId] = true while downloading/applying async
+	local wornBundles = {}     -- [bundleId] = { id = number, name = string, kind = "Body" | "Anim" }
+	local bundleInstances = {} -- [bundleId] = { inst, ... }
+	local origMeshBackups = {} -- [MeshPart] = MeshPart clone
+	local origPartTrans = {}   -- [BasePart] = number
+	local origFaceTrans = nil  -- number?
+	local origAnimIds = {}     -- [Animation] = original AnimationId string
+	local activeAnimBundleId = nil
+	local pendingWear = {}     -- [id] = true while downloading/applying async
 	local emoteAnimCache = {}  -- [emoteId] = animId string (instant repeat playback)
 	local pendingEmoteId = nil
 	local emoteLoadSeq = 0
@@ -5203,6 +5211,11 @@ do
 
 	local function clearOrigSnapshot()
 		table.clear(origStashed)
+		for _, cl in pairs(origMeshBackups) do pcall(function() cl:Destroy() end) end
+		table.clear(origMeshBackups)
+		table.clear(origPartTrans)
+		table.clear(origAnimIds)
+		origFaceTrans = nil
 		origTemplates.Shirt = nil
 		origTemplates.Pants = nil
 		origTemplates.ShirtGraphic = nil
@@ -5506,15 +5519,339 @@ do
 		return true
 	end
 
+	local function fetchBundleDetails(bundleId)
+		-- 1) Native Roblox AssetService (zero HTTP 403)
+		if AssetService then
+			local ok, info = pcall(function() return AssetService:GetBundleDetailsAsync(bundleId) end)
+			if ok and type(info) == "table" and type(info.Items) == "table" then
+				local items = {}
+				for _, it in ipairs(info.Items) do
+					if it.Id and (it.Type == "Asset" or it.Type == nil) then
+						table.insert(items, { id = it.Id, name = tostring(it.Name or "") })
+					end
+				end
+				if #items > 0 then
+					return items, info.BundleType, tostring(info.Name or ("Bundle #" .. bundleId))
+				end
+			end
+		end
+		-- 2) HTTP Fallback: catalog.roblox.com -> catalog.roproxy.com
+		for _, host in ipairs({ "https://catalog.roblox.com", "https://catalog.roproxy.com" }) do
+			local body = httpGetRaw(("%s/v1/bundles/%d/details"):format(host, bundleId), true)
+			if body then
+				local okJ, data = pcall(function() return HttpService:JSONDecode(body) end)
+				if okJ and type(data) == "table" and type(data.items) == "table" then
+					local items = {}
+					for _, it in ipairs(data.items) do
+						if it.id and (it.type == "Asset" or it.type == nil) then
+							table.insert(items, { id = it.id, name = tostring(it.name or "") })
+						end
+					end
+					if #items > 0 then
+						return items, data.bundleType, tostring(data.name or ("Bundle #" .. bundleId))
+					end
+				end
+			end
+		end
+		return nil, nil, nil
+	end
+
+	local function reloadAnimateScript(char, hum)
+		if not char then return end
+		pcall(function()
+			local anim = char:FindFirstChild("Animate")
+			if hum then
+				local animator = hum:FindFirstChildOfClass("Animator")
+				if animator then
+					for _, tr in ipairs(animator:GetPlayingAnimationTracks()) do
+						if tr ~= activeEmoteTrack then
+							pcall(function() tr:Stop(0.05) end)
+						end
+					end
+				end
+			end
+			if anim and anim:IsA("LocalScript") then
+				anim.Disabled = true
+				task.wait()
+				anim.Disabled = false
+			end
+		end)
+	end
+
+	local function restoreAnimBundle(char, hum)
+		for animObj, oldId in pairs(origAnimIds) do
+			pcall(function()
+				if animObj and animObj.Parent then animObj.AnimationId = oldId end
+			end)
+		end
+		table.clear(origAnimIds)
+		if activeAnimBundleId then
+			wornBundles[activeAnimBundleId] = nil
+			activeAnimBundleId = nil
+		end
+		if char then reloadAnimateScript(char, hum) end
+	end
+
+	local function restoreBodyParts(char)
+		for target, backup in pairs(origMeshBackups) do
+			pcall(function()
+				if target and target.Parent and backup then
+					target:ApplyMesh(backup)
+				end
+			end)
+		end
+		for part, oldTrans in pairs(origPartTrans) do
+			pcall(function()
+				if part and part.Parent then part.Transparency = oldTrans end
+			end)
+		end
+		table.clear(origPartTrans)
+		if origFaceTrans ~= nil and char then
+			pcall(function()
+				local head = char:FindFirstChild("Head")
+				local face = head and (head:FindFirstChild("face") or head:FindFirstChildOfClass("Decal"))
+				if face then face.Transparency = origFaceTrans end
+			end)
+			origFaceTrans = nil
+		end
+	end
+
+	local function removeBundleById(bundleId, skipUi)
+		local rec = wornBundles[bundleId]
+		local char, hum = getCharParts(LocalPlayer)
+		local list = bundleInstances[bundleId]
+		if list then
+			for _, inst in ipairs(list) do pcall(function() inst:Destroy() end) end
+			bundleInstances[bundleId] = nil
+		end
+		wornBundles[bundleId] = nil
+		if rec and rec.kind == "Anim" then
+			if activeAnimBundleId == bundleId then restoreAnimBundle(char, hum) end
+		elseif rec and rec.kind == "Body" then
+			restoreBodyParts(char)
+			if char then rebakeCharacter(char) end
+		end
+		if not skipUi then
+			if marketRefreshGrid then marketRefreshGrid() end
+			if emoteRefreshGrid then emoteRefreshGrid() end
+			if wearingRefresh then wearingRefresh() end
+			if schedulePreviewRefresh then schedulePreviewRefresh() end
+		end
+	end
+
+	local function applyBodyPart(char, mp, bundleId, bucket)
+		local ok = false
+		local target = char:FindFirstChild(mp.Name)
+		if not target or not target:IsA("BasePart") then return false end
+		pcall(function()
+			-- Special case: Headless / invisible head
+			if mp.Name == "Head" and mp.Transparency >= 0.99 then
+				if origPartTrans[target] == nil then origPartTrans[target] = target.Transparency end
+				target.Transparency = 1
+				local face = target:FindFirstChild("face") or target:FindFirstChildOfClass("Decal")
+				if face then
+					if origFaceTrans == nil then origFaceTrans = face.Transparency end
+					face.Transparency = 1
+				end
+				ok = true
+				return
+			end
+			if target:IsA("MeshPart") and mp:IsA("MeshPart") then
+				if origMeshBackups[target] == nil then
+					local prevArch = target.Archivable
+					target.Archivable = true
+					local clone = target:Clone()
+					target.Archivable = prevArch
+					if clone then origMeshBackups[target] = clone end
+				end
+				local applied = pcall(function() target:ApplyMesh(mp) end)
+				if applied then
+					ok = true
+					return
+				end
+			end
+			-- Fallback overlay weld if ApplyMesh is blocked by security context
+			local vis = mp:Clone()
+			for _, d in ipairs(vis:GetDescendants()) do
+				if d:IsA("Motor6D") or d:IsA("Weld") or d:IsA("WeldConstraint") or d:IsA("Script") or d:IsA("LocalScript") then
+					d:Destroy()
+				end
+			end
+			vis.Anchored = false
+			vis.CanCollide = false
+			vis.CanTouch = false
+			vis.CanQuery = false
+			vis.Massless = true
+			vis:SetAttribute("BlueSixAssetId", bundleId)
+			vis.CFrame = target.CFrame
+			vis.Parent = char
+			local w = Instance.new("Weld")
+			w.Name = "BlueSixBodyWeld"
+			w.Part0 = target
+			w.Part1 = vis
+			w.Parent = vis
+			if origPartTrans[target] == nil then origPartTrans[target] = target.Transparency end
+			target.Transparency = 1
+			table.insert(bucket, vis)
+			ok = true
+		end)
+		return ok
+	end
+
+	local function wearBundleSync(bundleId, name, kindHint)
+		local id = tonumber((tostring(bundleId or ""):gsub("%D", "")))
+		if not id or id <= 0 then return false end
+		local char, hum = getCharParts(LocalPlayer)
+		if not (char and hum) then
+			BlueSix:Notify({ Title = "Bundle", Content = "Character not loaded", Duration = 2, Sound = "error" })
+			return false
+		end
+		snapshotOriginal(char)
+		local items, bType, bName = fetchBundleDetails(id)
+		if not items or #items == 0 then
+			local msg = ("Failed to load bundle #%d"):format(id)
+			logActivity(msg, "error")
+			BlueSix:Notify({ Title = "Bundle", Content = msg, Duration = 3, Sound = "error" })
+			return false
+		end
+		local finalName = tostring(name or bName or ("Bundle #" .. id))
+		local isAnim = (kindHint == "Anim") or (bType == Enum.BundleType.Animations) or (bType == 2) or (bType == "Animations")
+
+		if isAnim then
+			local animate = char:FindFirstChild("Animate")
+			if not animate then
+				BlueSix:Notify({ Title = "Animation Bundle", Content = "No Animate script on character", Duration = 2.5, Sound = "error" })
+				return false
+			end
+			if activeAnimBundleId and activeAnimBundleId ~= id then
+				restoreAnimBundle(char, hum)
+			end
+			local replaced = 0
+			for _, it in ipairs(items) do
+				local objs = loadAssetObjects(it.id)
+				if objs then
+					for _, rootObj in ipairs(objs) do
+						local animRoot = rootObj:FindFirstChild("R15Anim") or rootObj
+						for _, catFolder in ipairs(animRoot:GetChildren()) do
+							local destFolder = animate:FindFirstChild(catFolder.Name)
+							if destFolder then
+								for _, srcAnim in ipairs(catFolder:GetChildren()) do
+									if srcAnim:IsA("Animation") and srcAnim.AnimationId ~= "" then
+										local destAnim = destFolder:FindFirstChild(srcAnim.Name) or destFolder:FindFirstChildOfClass("Animation")
+										if destAnim and destAnim:IsA("Animation") then
+											if origAnimIds[destAnim] == nil then origAnimIds[destAnim] = destAnim.AnimationId end
+											destAnim.AnimationId = srcAnim.AnimationId
+											replaced += 1
+										end
+									end
+								end
+							end
+						end
+					end
+					for _, rootObj in ipairs(objs) do pcall(function() rootObj:Destroy() end) end
+				end
+			end
+			if replaced > 0 then
+				activeAnimBundleId = id
+				wornBundles[id] = { id = id, name = finalName, kind = "Anim" }
+				reloadAnimateScript(char, hum)
+				BlueSix:PlaySFX("toggle_on")
+				logActivity(("Applied animation bundle: %s (%d tracks)"):format(finalName, replaced), "success")
+				if emoteRefreshGrid then emoteRefreshGrid() end
+				if wearingRefresh then wearingRefresh() end
+				return true
+			end
+			BlueSix:Notify({ Title = "Animation Bundle", Content = "No R15 animation tracks found", Duration = 2.5, Sound = "error" })
+			return false
+		else
+			-- Full Body bundle
+			removeBundleById(id, true)
+			local bucket = {}
+			local applied = 0
+			for _, it in ipairs(items) do
+				local objs = loadAssetObjects(it.id)
+				if objs then
+					for _, rootObj in ipairs(objs) do
+						local r15 = rootObj:FindFirstChild("R15ArtistIntent") or rootObj:FindFirstChild("R15Fixed")
+						if r15 then
+							for _, mp in ipairs(r15:GetChildren()) do
+								if mp:IsA("BasePart") and applyBodyPart(char, mp, id, bucket) then applied += 1 end
+							end
+						elseif rootObj:IsA("CharacterMesh") then
+							rootObj:SetAttribute("BlueSixAssetId", id)
+							rootObj.Parent = char
+							table.insert(bucket, rootObj)
+							applied += 1
+						elseif rootObj:IsA("Accessory") or rootObj:IsA("Hat") or rootObj:IsA("Accoutrement")
+							or rootObj:IsA("Shirt") or rootObj:IsA("Pants") or rootObj:IsA("ShirtGraphic")
+							or rootObj:IsA("Decal") or rootObj:IsA("BodyColors") or rootObj:IsA("Model") or rootObj:IsA("Folder") then
+							if applyObject(char, hum, rootObj, id, bucket) then applied += 1 end
+						end
+					end
+					for _, rootObj in ipairs(objs) do
+						if rootObj.Parent == nil then pcall(function() rootObj:Destroy() end) end
+					end
+				end
+			end
+			if applied > 0 then
+				bundleInstances[id] = bucket
+				wornBundles[id] = { id = id, name = finalName, kind = "Body" }
+				rebakeCharacter(char)
+				BlueSix:PlaySFX("toggle_on")
+				logActivity(("Equipped body bundle: %s (%d parts)"):format(finalName, applied), "success")
+				if marketRefreshGrid then marketRefreshGrid() end
+				if wearingRefresh then wearingRefresh() end
+				if schedulePreviewRefresh then schedulePreviewRefresh() end
+				return true
+			end
+			for _, inst in ipairs(bucket) do pcall(function() inst:Destroy() end) end
+			BlueSix:Notify({ Title = "Body Bundle", Content = "Could not apply bundle parts", Duration = 2.5, Sound = "error" })
+			return false
+		end
+	end
+
+	local function wearBundle(bundleId, name, kindHint, toggle)
+		local id = tonumber((tostring(bundleId or ""):gsub("%D", "")))
+		if not id or id <= 0 then return false end
+		if toggle and wornBundles[id] then
+			removeBundleById(id)
+			BlueSix:PlaySFX("toggle_off", 1.0, 0.85)
+			logActivity(("Removed bundle #%d"):format(id), "info")
+			return false
+		end
+		local key = "B" .. id
+		if pendingWear[key] then return false end
+		pendingWear[key] = true
+		local statusTarget = (kindHint == "Anim") and emoteStatusRef or marketStatusRef
+		if statusTarget then statusTarget.Text = ("Loading bundle %s..."):format(tostring(name or ("#" .. id))) end
+		if marketRefreshGrid then marketRefreshGrid() end
+		if emoteRefreshGrid then emoteRefreshGrid() end
+		task.spawn(function()
+			local ok = wearBundleSync(id, name, kindHint)
+			pendingWear[key] = nil
+			if marketRefreshGrid then marketRefreshGrid() end
+			if emoteRefreshGrid then emoteRefreshGrid() end
+			if not ok and statusTarget then statusTarget.Text = "Bundle load failed — see Logs" end
+		end)
+		return true
+	end
+
 	local function resetAvatar(silent)
 		local ids = {}
 		for id in pairs(addedInstances) do table.insert(ids, id) end
 		for _, id in ipairs(ids) do removeWornById(id, true) end
+		local bIds = {}
+		for id in pairs(wornBundles) do table.insert(bIds, id) end
+		for _, id in ipairs(bIds) do removeBundleById(id, true) end
 		table.clear(addedInstances)
 		table.clear(wornAssets)
+		table.clear(wornBundles)
+		table.clear(bundleInstances)
 		table.clear(pendingWear)
-		local char = getCharParts(LocalPlayer)
+		local char, hum = getCharParts(LocalPlayer)
 		if char then
+			restoreBodyParts(char)
+			restoreAnimBundle(char, hum)
 			-- 1) Remove any remaining BlueSix-equipped instances on character or Head
 			pcall(function()
 				for _, ch in ipairs(char:GetChildren()) do
@@ -5570,6 +5907,7 @@ do
 			table.clear(origStashed)
 		end
 		if marketRefreshGrid then marketRefreshGrid() end
+		if emoteRefreshGrid then emoteRefreshGrid() end
 		if wearingRefresh then wearingRefresh() end
 		if refreshAvatarPreview then refreshAvatarPreview() end
 		if not silent then
@@ -5591,7 +5929,12 @@ do
 			snapshotOriginal(newChar)
 			local copy = {}
 			for _, rec in pairs(wornAssets) do table.insert(copy, rec) end
-			if #copy > 0 then
+			local bCopy = {}
+			for _, rec in pairs(wornBundles) do table.insert(bCopy, rec) end
+			if #copy > 0 or #bCopy > 0 then
+				for _, rec in ipairs(bCopy) do
+					wearBundleSync(rec.id, rec.name, rec.kind)
+				end
 				for _, rec in ipairs(copy) do
 					wearAssetSync(rec.id, rec.name, false)
 				end
@@ -5729,16 +6072,23 @@ do
 		Emote  = { "EmoteAnimation" },
 	}
 
+	local CATALOG_BUNDLE_TYPES = {
+		Bodies = { "BodyParts" },
+		Anims  = { "Animations" },
+	}
+
 	-- Verified live against Roblox catalog v1 categories/subcategories
 	local CATALOG_HTTP = {
-		All   = "Category=1",
-		Hat   = "Category=11&Subcategory=54",
-		Hair  = "Category=18&Subcategory=20",
-		Face  = "Category=11&Subcategory=21",
-		Back  = "Category=11&Subcategory=25",
-		Shirt = "Category=3&Subcategory=56",
-		Pants = "Category=3&Subcategory=57",
-		Emote = "Category=12&Subcategory=39",
+		All    = "Category=1",
+		Hat    = "Category=11&Subcategory=54",
+		Hair   = "Category=18&Subcategory=20",
+		Face   = "Category=11&Subcategory=21",
+		Back   = "Category=11&Subcategory=25",
+		Shirt  = "Category=3&Subcategory=56",
+		Pants  = "Category=3&Subcategory=57",
+		Emote  = "Category=12&Subcategory=39",
+		Bodies = "Category=18&Subcategory=37",
+		Anims  = "Category=12&Subcategory=38",
 	}
 
 	local function searchRobloxCatalog(keyword, category, sortMode)
@@ -5760,7 +6110,14 @@ do
 					local okS = pcall(function() params.SortType = Enum.CatalogSortType.Bestselling end)
 					if not okS then pcall(function() params.SortType = Enum.CatalogSortType.Relevance end) end
 				end
-				if category and category ~= "All" and CATALOG_TYPES[category] then
+				if category and CATALOG_BUNDLE_TYPES[category] then
+					local bList = {}
+					for _, bName in ipairs(CATALOG_BUNDLE_TYPES[category]) do
+						local okE, e = pcall(function() return Enum.BundleType[bName] end)
+						if okE and e then table.insert(bList, e) end
+					end
+					if #bList > 0 then params.BundleTypes = bList end
+				elseif category and category ~= "All" and CATALOG_TYPES[category] then
 					local list = {}
 					for _, tName in ipairs(CATALOG_TYPES[category]) do
 						local okE, e = pcall(function() return Enum.AvatarAssetType[tName] end)
@@ -5771,11 +6128,13 @@ do
 				local pages = AvatarEditorService:SearchCatalog(params)
 				local page = pages:GetCurrentPage()
 				for _, item in ipairs(page) do
-					if item.Id and item.ItemType ~= "Bundle" then
+					if item.Id then
+						local itype = (tostring(item.ItemType or ""):find("Bundle") or (category and CATALOG_BUNDLE_TYPES[category])) and "Bundle" or "Asset"
 						table.insert(results, {
 							id = item.Id,
 							name = tostring(item.Name or ("Item " .. tostring(item.Id))),
 							price = item.Price,
+							itemType = itype,
 						})
 					end
 				end
@@ -5801,11 +6160,13 @@ do
 				local okJ, data = pcall(function() return HttpService:JSONDecode(body) end)
 				if okJ and type(data) == "table" and type(data.data) == "table" then
 					for _, item in ipairs(data.data) do
-						if item.id and item.itemType ~= "Bundle" then
+						if item.id then
+							local itype = (item.itemType == "Bundle" or (category and CATALOG_BUNDLE_TYPES[category])) and "Bundle" or "Asset"
 							table.insert(results, {
 								id = item.id,
 								name = tostring(item.name or ("Item " .. tostring(item.id))),
 								price = item.price,
+								itemType = itype,
 							})
 						end
 					end
@@ -6301,8 +6662,9 @@ do
 		for i, item in ipairs(emoteItems) do
 			if serverMatched or q == "" or string.find(string.lower(item.name), q, 1, true) or tostring(item.id) == q then
 				shown += 1
-				local active = (activeEmoteId == item.id)
-				local loading = (pendingEmoteId == item.id)
+				local isBundle = (emoteSort == "Anims") or (item.itemType == "Bundle")
+				local active = isBundle and (activeAnimBundleId == item.id) or (activeEmoteId == item.id)
+				local loading = isBundle and (pendingWear["B" .. item.id] == true) or (pendingEmoteId == item.id)
 				local card = Instance.new("TextButton")
 				card.AutoButtonColor = false
 				card.Text = ""
@@ -6319,7 +6681,7 @@ do
 				img.Position = UDim2.fromOffset(10, 6)
 				img.Size = UDim2.new(1, -20, 0, 64)
 				img.ScaleType = Enum.ScaleType.Fit
-				img.Image = ("rbxthumb://type=Asset&id=%d&w=150&h=150"):format(item.id)
+				img.Image = (isBundle and "rbxthumb://type=BundleThumbnail&id=%d&w=150&h=150" or "rbxthumb://type=Asset&id=%d&w=150&h=150"):format(item.id)
 				img.ZIndex = 4
 				img.Parent = card
 				local lbl = Instance.new("TextLabel")
@@ -6341,16 +6703,22 @@ do
 				tag.Font = Enum.Font.GothamBold
 				tag.TextSize = 9
 				tag.TextColor3 = loading and Color3.fromRGB(251, 191, 36) or (active and Color3.fromRGB(52, 211, 153) or BlueSix.Theme.SubText)
-				tag.Text = loading and "LOADING..." or (active and "PLAYING" or "PLAY")
+				tag.Text = loading and "LOADING..." or (active and (isBundle and "ACTIVE" or "PLAYING") or (isBundle and "ANIM PACK" or "PLAY"))
 				tag.ZIndex = 4
 				tag.Parent = card
-				card.Activated:Connect(function() playEmote(item.id, item.name) end)
+				card.Activated:Connect(function()
+					if isBundle then
+						wearBundle(item.id, item.name, "Anim", true)
+					else
+						playEmote(item.id, item.name)
+					end
+				end)
 			end
 		end
 		if errMsg then
 			emoteStatus.Text = "Error: " .. tostring(errMsg)
 		elseif not pendingEmoteId then
-			emoteStatus.Text = ("%d emotes  •  %s  •  Realtime"):format(shown, emoteSort)
+			emoteStatus.Text = ("%d %s  •  %s  •  Realtime"):format(shown, emoteSort == "Anims" and "bundles" or "emotes", emoteSort)
 		end
 	end
 
@@ -6364,9 +6732,10 @@ do
 		local mySeq = emoteSeq
 		local reqQuery = emoteQuery
 		local reqSort = emoteSort
-		emoteStatus.Text = "Loading emotes..."
+		local reqCat = (reqSort == "Anims") and "Anims" or "Emote"
+		emoteStatus.Text = (reqSort == "Anims") and "Loading animation bundles..." or "Loading emotes..."
 		task.spawn(function()
-			local list, err = searchRobloxCatalog(reqQuery, "Emote", reqSort)
+			local list, err = searchRobloxCatalog(reqQuery, reqCat, reqSort)
 			if mySeq ~= emoteSeq then return end
 			if #list > 0 or not err then
 				if notifyNew and reqSort == "New" and #list > 0 and emoteNewestId and list[1].id ~= emoteNewestId then
@@ -6382,20 +6751,35 @@ do
 		end)
 	end
 
-	emoteSortBtns.Top = makePillButton(emoteMain, "Top", UDim2.fromOffset(10, 82), UDim2.fromOffset(62, 24), function()
+	emoteSortBtns.Top = makePillButton(emoteMain, "Top", UDim2.fromOffset(10, 82), UDim2.fromOffset(54, 24), function()
 		emoteSort = "Top"; updateEmotePills(); fetchEmotes(false)
 	end)
-	emoteSortBtns.New = makePillButton(emoteMain, "New", UDim2.fromOffset(76, 82), UDim2.fromOffset(62, 24), function()
+	emoteSortBtns.New = makePillButton(emoteMain, "New", UDim2.fromOffset(68, 82), UDim2.fromOffset(54, 24), function()
 		emoteSort = "New"; updateEmotePills(); fetchEmotes(false)
 	end)
+	emoteSortBtns.Anims = makePillButton(emoteMain, "Anims", UDim2.fromOffset(126, 82), UDim2.fromOffset(62, 24), function()
+		emoteSort = "Anims"; updateEmotePills(); fetchEmotes(false)
+	end)
 	updateEmotePills()
-	makePillButton(emoteMain, "Refresh", UDim2.fromOffset(142, 82), UDim2.fromOffset(82, 24), function() fetchEmotes(false) end)
-	makePillButton(emoteMain, "Stop",    UDim2.fromOffset(228, 82), UDim2.fromOffset(86, 24), function() stopEmote() end)
+	makePillButton(emoteMain, "Refresh", UDim2.fromOffset(192, 82), UDim2.fromOffset(66, 24), function() fetchEmotes(false) end)
+	makePillButton(emoteMain, "Stop",    UDim2.fromOffset(262, 82), UDim2.fromOffset(54, 24), function()
+		stopEmote()
+		if activeAnimBundleId then removeBundleById(activeAnimBundleId) end
+	end)
 	emoteSearch.FocusLost:Connect(function()
 		local txt = emoteSearch.Text
+		local bId = txt:match("bundles/(%d+)")
+		if bId then
+			wearBundle(bId, "Anim Bundle " .. bId, "Anim", false)
+			return
+		end
 		local onlyDigits = txt:match("^%s*(%d+)%s*$")
 		if onlyDigits and #onlyDigits >= 5 then
-			playEmote(onlyDigits, "Emote " .. onlyDigits)
+			if emoteSort == "Anims" then
+				wearBundle(onlyDigits, "Anim Bundle " .. onlyDigits, "Anim", false)
+			else
+				playEmote(onlyDigits, "Emote " .. onlyDigits)
+			end
 			return
 		end
 		if txt == emoteQuery and #emoteItems > 0 then return end
@@ -6407,10 +6791,10 @@ do
 	-- === Marketplace Floating HUD ===
 	local marketItems, marketCat, marketSort, marketQuery, marketItemsQuery, marketNewestId = {}, "All", "Top", "", "", nil
 	local marketSeq = 0
-	local marketGui, marketMain, setMarketOpen = makeFloatingHUD("BlueSixMarketHUD", "Marketplace (Free Client)", 424, 434, UDim2.new(0.76, 0, 0.5, 0), function()
+	local marketGui, marketMain, setMarketOpen = makeFloatingHUD("BlueSixMarketHUD", "Marketplace (Free Client)", 476, 434, UDim2.new(0.76, 0, 0.5, 0), function()
 		if BlueSix.Options.HUD_Marketplace then BlueSix.Options.HUD_Marketplace:Set(false) end
 	end)
-	local marketSearch = makeSearchBox(marketMain, "Search catalog or paste Asset ID...", UDim2.fromOffset(10, 46), UDim2.new(1, -20, 0, 30))
+	local marketSearch = makeSearchBox(marketMain, "Search catalog or paste Asset/Bundle ID...", UDim2.fromOffset(10, 46), UDim2.new(1, -20, 0, 30))
 	local catBar = Instance.new("Frame")
 	catBar.BackgroundTransparency = 1
 	catBar.Position = UDim2.fromOffset(10, 82)
@@ -6435,7 +6819,7 @@ do
 	marketStatus.ZIndex = 3
 	marketStatus.Parent = marketMain
 	marketStatusRef = marketStatus
-	local marketGrid = makeCardGrid(marketMain, UDim2.fromOffset(10, 128), UDim2.new(1, -20, 1, -168), 92, 118)
+	local marketGrid = makeCardGrid(marketMain, UDim2.fromOffset(10, 128), UDim2.new(1, -20, 1, -168), 106, 118)
 
 	marketRefreshGrid = function(errMsg)
 		for _, ch in ipairs(marketGrid:GetChildren()) do
@@ -6447,8 +6831,9 @@ do
 		for i, item in ipairs(marketItems) do
 			if serverMatched or q == "" or string.find(string.lower(item.name), q, 1, true) or tostring(item.id) == q then
 				shown += 1
-				local worn = wornAssets[item.id] ~= nil
-				local loading = pendingWear[item.id] == true
+				local isBundle = (marketCat == "Bodies") or (item.itemType == "Bundle")
+				local worn = isBundle and (wornBundles[item.id] ~= nil) or (wornAssets[item.id] ~= nil)
+				local loading = isBundle and (pendingWear["B" .. item.id] == true) or (pendingWear[item.id] == true)
 				local card = Instance.new("TextButton")
 				card.AutoButtonColor = false
 				card.Text = ""
@@ -6465,7 +6850,7 @@ do
 				img.Position = UDim2.fromOffset(10, 6)
 				img.Size = UDim2.new(1, -20, 0, 66)
 				img.ScaleType = Enum.ScaleType.Fit
-				img.Image = ("rbxthumb://type=Asset&id=%d&w=150&h=150"):format(item.id)
+				img.Image = (isBundle and "rbxthumb://type=BundleThumbnail&id=%d&w=150&h=150" or "rbxthumb://type=Asset&id=%d&w=150&h=150"):format(item.id)
 				img.ZIndex = 4
 				img.Parent = card
 				local lbl = Instance.new("TextLabel")
@@ -6487,10 +6872,16 @@ do
 				tag.Font = Enum.Font.GothamBold
 				tag.TextSize = 9
 				tag.TextColor3 = loading and Color3.fromRGB(251, 191, 36) or (worn and Color3.fromRGB(52, 211, 153) or BlueSix.Theme.SubText)
-				tag.Text = loading and "LOADING..." or (worn and "WORN" or "FREE CLIENT")
+				tag.Text = loading and "LOADING..." or (worn and "WORN" or (isBundle and "FULL BODY" or "FREE CLIENT"))
 				tag.ZIndex = 4
 				tag.Parent = card
-				card.Activated:Connect(function() wearAsset(item.id, item.name, true) end)
+				card.Activated:Connect(function()
+					if isBundle then
+						wearBundle(item.id, item.name, "Body", true)
+					else
+						wearAsset(item.id, item.name, true)
+					end
+				end)
 			end
 		end
 		if errMsg then
@@ -6533,8 +6924,9 @@ do
 		end)
 	end
 
-	for _, cName in ipairs({ "All", "New", "Hat", "Hair", "Face", "Back", "Shirt", "Pants" }) do
-		marketCatBtns[cName] = makePillButton(catBar, cName, UDim2.new(), UDim2.fromOffset(46, 24), function()
+	for _, cName in ipairs({ "All", "New", "Hat", "Hair", "Face", "Back", "Shirt", "Pants", "Bodies" }) do
+		local bw = (cName == "Bodies") and 54 or 46
+		marketCatBtns[cName] = makePillButton(catBar, cName, UDim2.new(), UDim2.fromOffset(bw, 24), function()
 			marketCat = cName
 			updateMarketPills()
 			fetchMarket(false)
@@ -6543,12 +6935,17 @@ do
 	updateMarketPills()
 	makePillButton(marketMain, "Refresh", UDim2.fromOffset(10, 398), UDim2.fromOffset(92, 26), function() fetchMarket(false) end)
 	makePillButton(marketMain, "Reset Avatar", UDim2.fromOffset(108, 398), UDim2.fromOffset(112, 26), function() resetAvatar(false) end)
-	makePillButton(marketMain, "3D Wearing", UDim2.fromOffset(226, 398), UDim2.fromOffset(188, 26), function()
+	makePillButton(marketMain, "3D Wearing", UDim2.fromOffset(226, 398), UDim2.fromOffset(240, 26), function()
 		if BlueSix.Options.HUD_Wearing then BlueSix.Options.HUD_Wearing:Set(true) end
 		if CoreCleanup.SetWearingHud then CoreCleanup.SetWearingHud(true) end
 	end)
 	marketSearch.FocusLost:Connect(function()
 		local txt = marketSearch.Text
+		local bId = txt:match("bundles/(%d+)")
+		if bId then
+			wearBundle(bId, "Bundle " .. bId, nil, false)
+			return
+		end
 		local onlyDigits = txt:match("^%s*(%d+)%s*$") or txt:match("catalog/(%d+)")
 		if onlyDigits then
 			wearAsset(onlyDigits, "Item " .. onlyDigits, false)
@@ -6806,6 +7203,17 @@ do
 			if ch:IsA("Frame") or ch:IsA("TextLabel") then ch:Destroy() end
 		end
 		local count = 0
+		-- 0) BlueSix Full Body / Animation Bundles
+		for id, rec in pairs(wornBundles) do
+			count += 1
+			local tag = (rec.kind == "Anim") and ("ANIM BUNDLE  •  #%d"):format(id) or ("BODY BUNDLE  •  #%d"):format(id)
+			makeWornRow(count, rec.name, tag,
+				("rbxthumb://type=BundleThumbnail&id=%d&w=150&h=150"):format(id), true, function()
+					removeBundleById(id)
+					BlueSix:PlaySFX("toggle_off", 1.0, 0.85)
+					logActivity(("Removed bundle #%d"):format(id), "info")
+				end)
+		end
 		-- 1) BlueSix client-equipped items
 		for id, rec in pairs(wornAssets) do
 			count += 1
@@ -6926,20 +7334,25 @@ do
 		if BlueSix._LoadingConfig then return end
 		if marketGui.Enabled then fetchMarket(false) end
 	end })
-	CatSec:AddDropdown({ Name = "Category", Options = { "All", "New", "Hat", "Hair", "Face", "Back", "Shirt", "Pants" }, Default = "All", Flag = "Avatar_Cat", Callback = function(v)
+	CatSec:AddDropdown({ Name = "Category", Options = { "All", "New", "Hat", "Hair", "Face", "Back", "Shirt", "Pants", "Bodies", "Anims" }, Default = "All", Flag = "Avatar_Cat", Callback = function(v)
 		marketCat = v
 		updateMarketPills()
 		if BlueSix._LoadingConfig then return end
 		if marketGui.Enabled then fetchMarket(false) end
 	end })
-	local avIdInput = CatSec:AddInput({ Name = "Asset ID", Placeholder = "ID or catalog URL" })
+	local avIdInput = CatSec:AddInput({ Name = "Asset / Bundle ID", Placeholder = "ID or catalog/bundles URL" })
 	CatSec:AddButton({ Name = "Wear ID (Free Client)", Callback = function()
 		local raw = tostring(avIdInput.Value or "")
+		local bId = raw:match("bundles/(%d+)")
+		if bId then
+			wearBundle(bId, "Bundle " .. bId, nil, false)
+			return
+		end
 		local id = raw:match("catalog/(%d+)") or raw:match("(%d+)")
 		if id then
 			wearAsset(id, "Item " .. id, false)
 		else
-			BlueSix:Notify({ Title = "Avatar", Content = "Enter an Asset ID or catalog URL", Duration = 2, Sound = "error" })
+			BlueSix:Notify({ Title = "Avatar", Content = "Enter an Asset/Bundle ID or URL", Duration = 2, Sound = "error" })
 		end
 	end })
 	CatSec:AddButton({ Name = "Open Marketplace HUD", Callback = function()
@@ -6965,8 +7378,11 @@ do
 	OutfitSec:AddButton({ Name = "Save outfit", Callback = function()
 		local nm = (outfitNameBox.Value ~= "" and outfitNameBox.Value or "outfit_1")
 		local list = {}
+		for _, rec in pairs(wornBundles) do
+			table.insert(list, { id = rec.id, name = rec.name, kind = "Bundle", bKind = rec.kind })
+		end
 		for _, rec in pairs(wornAssets) do
-			table.insert(list, { id = rec.id, name = rec.name })
+			table.insert(list, { id = rec.id, name = rec.name, kind = "Asset" })
 		end
 		if #list == 0 then
 			BlueSix:Notify({ Title = "Outfit", Content = "Equip at least 1 item first", Duration = 2.5, Sound = "error" })
@@ -6989,7 +7405,11 @@ do
 		task.spawn(function()
 			local okCount = 0
 			for _, rec in ipairs(list) do
-				if wearAssetSync(rec.id, rec.name, false) then okCount += 1 end
+				if rec.kind == "Bundle" then
+					if wearBundleSync(rec.id, rec.name, rec.bKind) then okCount += 1 end
+				else
+					if wearAssetSync(rec.id, rec.name, false) then okCount += 1 end
+				end
 			end
 			BlueSix:Notify({ Title = "Outfit loaded", Content = ("%s (%d/%d)"):format(nm, okCount, #list), Duration = 2.5 })
 		end)
