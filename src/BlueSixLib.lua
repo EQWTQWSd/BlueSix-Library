@@ -2180,7 +2180,7 @@ function Library:CreateWindow(o)
 	if o.Blur ~= nil then self.BlurEnabled = o.Blur end
 	if o.Theme then self:SetTheme(o.Theme) end
 
-	local size = o.Size or Vector2.new(720, 470)
+	local size = o.Size or Vector2.new(760, 470)
 	if typeof(size) == "UDim2" then size = Vector2.new(size.X.Offset, size.Y.Offset) end
 
 	local W = setmetatable({
