@@ -5510,6 +5510,7 @@ do
 	doSheen.BorderSizePixel = 0
 	doSheen.ZIndex = 3
 	doSheen.Parent = detachedOverlay
+	local dshCorner = Instance.new("UICorner"); dshCorner.CornerRadius = UDim.new(0, 18); dshCorner.Parent = doSheen
 	local dsGrad = Instance.new("UIGradient")
 	dsGrad.Rotation = 125
 	dsGrad.Transparency = NumberSequence.new({
