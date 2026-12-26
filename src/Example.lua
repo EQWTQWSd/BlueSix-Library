@@ -1921,31 +1921,53 @@ do
 	local InsertService = getServiceSafe("InsertService")
 
 	local lastCatalogErr = nil
-	local function httpGetRaw(url)
+	local BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+	local function isJsonBody(body)
+		if type(body) ~= "string" then return false end
+		local first = body:match("^%s*(.)")
+		return first == "{" or first == "["
+	end
+	local function httpGetRaw(url, expectJson)
 		local lastErr = nil
-		local okG, bodyG = pcall(function() return game:HttpGet(url) end)
-		if okG and type(bodyG) == "string" and #bodyG > 0 then
-			return bodyG, nil
-		end
-		if not okG then lastErr = tostring(bodyG) end
 		local reqFn = (typeof(request) == "function" and request)
 			or (typeof(http_request) == "function" and http_request)
 			or (typeof(syn) == "table" and typeof(syn.request) == "function" and syn.request)
 			or (typeof(http) == "table" and typeof(http.request) == "function" and http.request)
 		if reqFn then
 			local okR, res = pcall(function()
-				return reqFn({ Url = url, Method = "GET", Headers = { ["Accept"] = "*/*" } })
+				return reqFn({
+					Url = url,
+					Method = "GET",
+					Headers = {
+						["User-Agent"] = BROWSER_UA,
+						["Accept"] = expectJson and "application/json, */*" or "*/*",
+						["Accept-Language"] = "en-US,en;q=0.9",
+					},
+				})
 			end)
 			if okR and type(res) == "table" then
 				local code = tonumber(res.StatusCode or res.status_code or 200) or 200
 				local b = res.Body or res.body
 				if code >= 200 and code < 300 and type(b) == "string" and #b > 0 then
-					return b, nil
+					if not expectJson or isJsonBody(b) then
+						return b, nil
+					end
+					lastErr = "Non-JSON response"
+				else
+					lastErr = "HTTP " .. tostring(code)
 				end
-				lastErr = "HTTP " .. tostring(code)
 			elseif not okR then
 				lastErr = tostring(res)
 			end
+		end
+		local okG, bodyG = pcall(function() return game:HttpGet(url) end)
+		if okG and type(bodyG) == "string" and #bodyG > 0 then
+			if not expectJson or isJsonBody(bodyG) then
+				return bodyG, nil
+			end
+			lastErr = lastErr or "Non-JSON response"
+		elseif not okG then
+			lastErr = lastErr or tostring(bodyG)
 		end
 		return nil, lastErr or "Empty response"
 	end
@@ -2052,9 +2074,8 @@ do
 
 	-- Avatar state & free client-side clothing/accessory engine
 	local origChar = nil
-	local origFaceTex = nil
-	local origClothes = {}     -- cloned Shirt / Pants / ShirtGraphic / BodyColors
-	local origHiddenAcc = {}   -- original character accessories stashed client-side
+	local origStashed = {}     -- [inst] = origParent (non-destructive stash for clothes/accessories/BodyColors)
+	local origTemplates = { Shirt = nil, Pants = nil, ShirtGraphic = nil, Face = nil }
 	local addedInstances = {}  -- [assetId] = { inst, ... }
 	local wornAssets = {}      -- [assetId] = { id = number, name = string }
 	local pendingWear = {}     -- [assetId] = true while downloading/applying async
@@ -2064,14 +2085,33 @@ do
 	local marketRefreshGrid    -- forward-declared
 	local wearingRefresh       -- forward-declared
 	local schedulePreviewRefresh -- forward-declared
+	local refreshAvatarPreview -- forward-declared
 	local marketStatusRef, emoteStatusRef
 
 	local function clearOrigSnapshot()
-		for _, cl in ipairs(origClothes) do pcall(function() cl:Destroy() end) end
-		table.clear(origClothes)
-		table.clear(origHiddenAcc)
-		origFaceTex = nil
+		table.clear(origStashed)
+		origTemplates.Shirt = nil
+		origTemplates.Pants = nil
+		origTemplates.ShirtGraphic = nil
+		origTemplates.Face = nil
 		origChar = nil
+	end
+
+	local function rebakeCharacter(char)
+		if not char then return end
+		pcall(function()
+			local bc = char:FindFirstChildOfClass("BodyColors")
+			if bc then
+				bc.Parent = nil
+				bc.Parent = char
+			else
+				local ref = char:FindFirstChildOfClass("Shirt") or char:FindFirstChildOfClass("Pants")
+				if ref then
+					ref.Parent = nil
+					ref.Parent = char
+				end
+			end
+		end)
 	end
 
 	local function snapshotOriginal(char)
@@ -2079,17 +2119,30 @@ do
 		clearOrigSnapshot()
 		origChar = char
 		pcall(function()
-			for _, ch in ipairs(char:GetChildren()) do
-				if ch:IsA("Shirt") or ch:IsA("Pants") or ch:IsA("ShirtGraphic") or ch:IsA("BodyColors") then
-					table.insert(origClothes, ch:Clone())
-				end
+			local s = char:FindFirstChildOfClass("Shirt")
+			if s and not s:GetAttribute("BlueSixAssetId") and s.ShirtTemplate ~= "" then
+				origTemplates.Shirt = s.ShirtTemplate
+			end
+			local p = char:FindFirstChildOfClass("Pants")
+			if p and not p:GetAttribute("BlueSixAssetId") and p.PantsTemplate ~= "" then
+				origTemplates.Pants = p.PantsTemplate
+			end
+			local g = char:FindFirstChildOfClass("ShirtGraphic")
+			if g and not g:GetAttribute("BlueSixAssetId") and g.Graphic ~= "" then
+				origTemplates.ShirtGraphic = g.Graphic
 			end
 			local head = char:FindFirstChild("Head")
 			if head then
 				local face = head:FindFirstChild("face") or head:FindFirstChildOfClass("Decal")
-				if face then origFaceTex = face.Texture end
+				if face and face.Texture ~= "" then origTemplates.Face = face.Texture end
 			end
 		end)
+	end
+
+	-- Eagerly snapshot current character so Reset Avatar works even if only original items are removed
+	do
+		local initChar = getCharParts(LocalPlayer)
+		if initChar then snapshotOriginal(initChar) end
 	end
 
 	local function removeWornById(assetId, skipUi)
@@ -2100,26 +2153,34 @@ do
 		end
 		wornAssets[assetId] = nil
 		if not skipUi then
+			local char = getCharParts(LocalPlayer)
+			if char then rebakeCharacter(char) end
 			if marketRefreshGrid then marketRefreshGrid() end
 			if wearingRefresh then wearingRefresh() end
 			if schedulePreviewRefresh then schedulePreviewRefresh() end
 		end
 	end
 
-	local function restoreOrigHiddenAcc()
-		local char = getCharParts(LocalPlayer)
-		for acc in pairs(origHiddenAcc) do
-			if char then pcall(function() acc.Parent = char end) end
-			origHiddenAcc[acc] = nil
+	local function stashOrigInstance(inst, char)
+		if not inst then return end
+		if inst:GetAttribute("BlueSixAssetId") ~= nil then
+			pcall(function() inst:Destroy() end)
+			return
 		end
+		if origStashed[inst] == nil then
+			origStashed[inst] = inst.Parent or char
+		end
+		pcall(function() inst.Parent = nil end)
 	end
 
-	local function removeOrigAccessory(acc)
-		if not acc then return end
-		origHiddenAcc[acc] = true
-		pcall(function() acc.Parent = nil end)
+	local function removeOrigItem(inst, label)
+		if not inst then return end
+		local char = getCharParts(LocalPlayer)
+		if char then snapshotOriginal(char) end
+		stashOrigInstance(inst, char)
+		if char then rebakeCharacter(char) end
 		BlueSix:PlaySFX("toggle_off", 1.0, 0.85)
-		logActivity(("Hidden original item: %s"):format(tostring(acc.Name)), "info")
+		logActivity(("Removed original item: %s"):format(tostring(label or inst.Name)), "info")
 		if wearingRefresh then wearingRefresh() end
 		if schedulePreviewRefresh then schedulePreviewRefresh() end
 	end
@@ -2197,30 +2258,34 @@ do
 				end
 			elseif obj:IsA("Shirt") then
 				local cur = char:FindFirstChildOfClass("Shirt")
-				if cur then cur:Destroy() end
+				if cur then stashOrigInstance(cur, char) end
 				obj:SetAttribute("BlueSixAssetId", assetId)
 				obj.Parent = char
+				rebakeCharacter(char)
 				table.insert(bucket, obj)
 				ok = true
 			elseif obj:IsA("Pants") then
 				local cur = char:FindFirstChildOfClass("Pants")
-				if cur then cur:Destroy() end
+				if cur then stashOrigInstance(cur, char) end
 				obj:SetAttribute("BlueSixAssetId", assetId)
 				obj.Parent = char
+				rebakeCharacter(char)
 				table.insert(bucket, obj)
 				ok = true
 			elseif obj:IsA("ShirtGraphic") then
 				local cur = char:FindFirstChildOfClass("ShirtGraphic")
-				if cur then cur:Destroy() end
+				if cur then stashOrigInstance(cur, char) end
 				obj:SetAttribute("BlueSixAssetId", assetId)
 				obj.Parent = char
+				rebakeCharacter(char)
 				table.insert(bucket, obj)
 				ok = true
 			elseif obj:IsA("BodyColors") then
 				local cur = char:FindFirstChildOfClass("BodyColors")
-				if cur then cur:Destroy() end
+				if cur then stashOrigInstance(cur, char) end
 				obj:SetAttribute("BlueSixAssetId", assetId)
 				obj.Parent = char
+				rebakeCharacter(char)
 				table.insert(bucket, obj)
 				ok = true
 			elseif obj:IsA("Decal") then
@@ -2335,32 +2400,65 @@ do
 		table.clear(addedInstances)
 		table.clear(wornAssets)
 		table.clear(pendingWear)
-		restoreOrigHiddenAcc()
 		local char = getCharParts(LocalPlayer)
-		if char and origChar == char then
+		if char then
+			-- 1) Remove any remaining BlueSix-equipped instances on character or Head
 			pcall(function()
 				for _, ch in ipairs(char:GetChildren()) do
-					if ch:IsA("Shirt") or ch:IsA("Pants") or ch:IsA("ShirtGraphic") or ch:IsA("BodyColors") then
-						ch:Destroy()
-					elseif ch:GetAttribute("BlueSixAssetId") then
+					if ch:GetAttribute("BlueSixAssetId") ~= nil then
 						ch:Destroy()
 					end
 				end
-				for _, cl in ipairs(origClothes) do
-					cl:Clone().Parent = char
-				end
-				if origFaceTex then
-					local head = char:FindFirstChild("Head")
-					if head then
-						local face = head:FindFirstChild("face") or head:FindFirstChildOfClass("Decal")
-						if face then face.Texture = origFaceTex end
+				local head = char:FindFirstChild("Head")
+				if head then
+					for _, ch in ipairs(head:GetChildren()) do
+						if ch:GetAttribute("BlueSixAssetId") ~= nil then
+							ch:Destroy()
+						end
 					end
 				end
 			end)
+			-- 2) Restore all non-destructively stashed original clothes & accessories
+			for inst, origParent in pairs(origStashed) do
+				pcall(function()
+					inst.Parent = origParent or char
+				end)
+			end
+			table.clear(origStashed)
+			-- 3) Fallback template restore if original clothes are missing
+			if origChar == char then
+				pcall(function()
+					if origTemplates.Shirt and not char:FindFirstChildOfClass("Shirt") then
+						local s = Instance.new("Shirt")
+						s.ShirtTemplate = origTemplates.Shirt
+						s.Parent = char
+					end
+					if origTemplates.Pants and not char:FindFirstChildOfClass("Pants") then
+						local p = Instance.new("Pants")
+						p.PantsTemplate = origTemplates.Pants
+						p.Parent = char
+					end
+					if origTemplates.ShirtGraphic and not char:FindFirstChildOfClass("ShirtGraphic") then
+						local g = Instance.new("ShirtGraphic")
+						g.Graphic = origTemplates.ShirtGraphic
+						g.Parent = char
+					end
+					if origTemplates.Face then
+						local head = char:FindFirstChild("Head")
+						if head then
+							local face = head:FindFirstChild("face") or head:FindFirstChildOfClass("Decal")
+							if face then face.Texture = origTemplates.Face end
+						end
+					end
+				end)
+			end
+			rebakeCharacter(char)
+		else
+			table.clear(origStashed)
 		end
 		if marketRefreshGrid then marketRefreshGrid() end
 		if wearingRefresh then wearingRefresh() end
-		if schedulePreviewRefresh then schedulePreviewRefresh() end
+		if refreshAvatarPreview then refreshAvatarPreview() end
 		if not silent then
 			BlueSix:PlaySFX("toggle_off")
 			logActivity("Avatar reset to original", "info")
@@ -2374,11 +2472,13 @@ do
 		coreConnect(caSig2, function(newChar)
 			clearOrigSnapshot()
 			table.clear(addedInstances)
+			pcall(function() newChar:WaitForChild("Humanoid", 3) end)
+			pcall(function() newChar:WaitForChild("Head", 3) end)
+			task.wait(0.25)
+			snapshotOriginal(newChar)
 			local copy = {}
 			for _, rec in pairs(wornAssets) do table.insert(copy, rec) end
 			if #copy > 0 then
-				pcall(function() newChar:WaitForChild("Head", 3) end)
-				task.wait(0.35)
 				for _, rec in ipairs(copy) do
 					wearAssetSync(rec.id, rec.name, false)
 				end
@@ -2531,58 +2631,23 @@ do
 	local function searchRobloxCatalog(keyword, category, sortMode)
 		local results = {}
 		local errNotes = {}
-		local catParam = CATALOG_HTTP[category or "All"] or CATALOG_HTTP.All
-		local sortParam = (sortMode == "New") and "SortType=3" or "SortType=2"
 		local kw = tostring(keyword or "")
-		local kwParam = (kw ~= "") and ("&Keyword=" .. urlEncode(kw)) or ""
-		local query = ("%s&%s&Limit=30%s"):format(catParam, sortParam, kwParam)
 
-		-- 1) Verified HTTP endpoints (roproxy first to avoid roblox.com in-game blocks/429s)
-		for _, host in ipairs({ "https://catalog.roproxy.com", "https://catalog.roblox.com" }) do
-			local url = host .. "/v1/search/items/details?" .. query
-			local body, httpErr = httpGetRaw(url)
-			if body then
-				local okJ, data = pcall(function() return HttpService:JSONDecode(body) end)
-				if okJ and type(data) == "table" and type(data.data) == "table" then
-					for _, item in ipairs(data.data) do
-						if item.id and item.itemType ~= "Bundle" then
-							table.insert(results, {
-								id = item.id,
-								name = tostring(item.name or ("Item " .. tostring(item.id))),
-								price = item.price,
-							})
-						end
-					end
-					if #results > 0 then
-						lastCatalogErr = nil
-						return results, nil
-					end
-					-- Valid empty response (no matching keyword)
-					if kw ~= "" then
-						lastCatalogErr = nil
-						return results, nil
-					end
-				else
-					table.insert(errNotes, "JSON parse failed")
-				end
-			elseif httpErr then
-				table.insert(errNotes, httpErr)
-			end
-		end
-
-		-- 2) Fallback: native Roblox AvatarEditorService
+		-- 1) Primary: native Roblox AvatarEditorService (authenticated client — avoids HTTP 403)
 		if AvatarEditorService then
 			local ok, aesErr = pcall(function()
 				local params = CatalogSearchParams.new()
 				params.SearchKeyword = kw
-				params.Limit = 30
+				pcall(function() params.Limit = 30 end)
 				params.IncludeOffSale = false
 				if sortMode == "New" then
-					params.SortType = Enum.CatalogSortType.RecentlyCreated
+					local okS = pcall(function() params.SortType = Enum.CatalogSortType.RecentlyCreated end)
+					if not okS then pcall(function() params.SortType = Enum.CatalogSortType.Relevance end) end
 				else
-					params.SortType = Enum.CatalogSortType.BestSelling
+					local okS = pcall(function() params.SortType = Enum.CatalogSortType.Bestselling end)
+					if not okS then pcall(function() params.SortType = Enum.CatalogSortType.Relevance end) end
 				end
-				if category and CATALOG_TYPES[category] then
+				if category and category ~= "All" and CATALOG_TYPES[category] then
 					local list = {}
 					for _, tName in ipairs(CATALOG_TYPES[category]) do
 						local okE, e = pcall(function() return Enum.AvatarAssetType[tName] end)
@@ -2606,11 +2671,47 @@ do
 				lastCatalogErr = nil
 				return results, nil
 			elseif not ok and aesErr then
-				table.insert(errNotes, tostring(aesErr))
+				table.insert(errNotes, "AES: " .. tostring(aesErr))
 			end
 		end
 
-		lastCatalogErr = (#errNotes > 0) and errNotes[1] or "No results"
+		-- 2) HTTP Fallback: catalog.roblox.com first, then catalog.roproxy.com (JSON-validated, browser UA)
+		local catParam = CATALOG_HTTP[category or "All"] or CATALOG_HTTP.All
+		local sortParam = (sortMode == "New") and "SortType=3" or "SortType=2"
+		local kwParam = (kw ~= "") and ("&Keyword=" .. urlEncode(kw)) or ""
+		local query = ("%s&%s&Limit=30%s"):format(catParam, sortParam, kwParam)
+
+		for _, host in ipairs({ "https://catalog.roblox.com", "https://catalog.roproxy.com" }) do
+			local url = host .. "/v1/search/items/details?" .. query
+			local body, httpErr = httpGetRaw(url, true)
+			if body then
+				local okJ, data = pcall(function() return HttpService:JSONDecode(body) end)
+				if okJ and type(data) == "table" and type(data.data) == "table" then
+					for _, item in ipairs(data.data) do
+						if item.id and item.itemType ~= "Bundle" then
+							table.insert(results, {
+								id = item.id,
+								name = tostring(item.name or ("Item " .. tostring(item.id))),
+								price = item.price,
+							})
+						end
+					end
+					if #results > 0 or kw ~= "" then
+						lastCatalogErr = nil
+						return results, nil
+					end
+				else
+					table.insert(errNotes, host .. ": JSON parse failed")
+				end
+			elseif httpErr then
+				table.insert(errNotes, host .. ": " .. httpErr)
+			end
+		end
+
+		lastCatalogErr = (#errNotes > 0) and errNotes[#errNotes] or "No results"
+		if #errNotes > 0 then
+			logActivity("Catalog fallback errors: " .. table.concat(errNotes, " | "), "error")
+		end
 		return results, lastCatalogErr
 	end
 
@@ -2678,19 +2779,19 @@ do
 		local root = getGuiRoot()
 		if root then pcall(function() gui.Parent = root end) end
 
+		-- Invisible outer container matching Base UI (Window.Main)
 		local main = Instance.new("Frame")
 		main.Name = "Main"
 		main.Active = true
 		main.AnchorPoint = Vector2.new(0.5, 0.5)
 		main.Position = pos
 		main.Size = UDim2.fromOffset(w, h)
-		main.BackgroundColor3 = BlueSix.Theme.Background
-		main.BackgroundTransparency = getHudGlassAlpha()
+		main.BackgroundTransparency = 1
+		main.Visible = false
 		main.Parent = gui
-		local mc = Instance.new("UICorner"); mc.CornerRadius = UDim.new(0, 18); mc.Parent = main
 		local mScale = Instance.new("UIScale"); mScale.Scale = 1; mScale.Parent = main
 
-		-- BlueSix 9-slice soft outer shadow (zero colored border)
+		-- BlueSix 9-slice soft outer shadow (matches Base UI proportions)
 		local shadowImg = nil
 		pcall(function()
 			local img = BlueSix:GetIcon("shadow")
@@ -2699,7 +2800,7 @@ do
 				shadowImg.Name = "Shadow"
 				shadowImg.AnchorPoint = Vector2.new(0.5, 0.5)
 				shadowImg.Position = UDim2.fromScale(0.5, 0.5)
-				shadowImg.Size = UDim2.new(1, 144, 1, 144)
+				shadowImg.Size = UDim2.new(1, 72, 1, 72)
 				shadowImg.BackgroundTransparency = 1
 				shadowImg.Image = img
 				shadowImg.ScaleType = Enum.ScaleType.Slice
@@ -2711,23 +2812,47 @@ do
 			end
 		end)
 
-		-- Subtle diagonal frosted-glass sheen (matches BlueSix main window)
+		-- CanvasGroup body matching Base UI (Window.Body) so all 2D controls fade cleanly together
+		local body = Instance.new("CanvasGroup")
+		body.Name = "Body"
+		body.Size = UDim2.fromScale(1, 1)
+		body.BackgroundColor3 = BlueSix.Theme.Background
+		body.BackgroundTransparency = getHudGlassAlpha()
+		body.ClipsDescendants = true
+		body.GroupTransparency = 0
+		body.ZIndex = 1
+		body.Parent = main
+		local bc = Instance.new("UICorner"); bc.CornerRadius = UDim.new(0, 18); bc.Parent = body
+
+		-- Subtle frosted-glass sheen matching Base UI
 		local sheen = Instance.new("Frame")
-		sheen.Name = "GlassSheen"
+		sheen.Name = "Sheen"
 		sheen.Size = UDim2.fromScale(1, 1)
-		sheen.BackgroundColor3 = Color3.new(1, 1, 1)
-		sheen.BackgroundTransparency = 0
+		sheen.BackgroundColor3 = BlueSix.Theme.Glow or Color3.new(1, 1, 1)
+		sheen.BackgroundTransparency = 0.955
 		sheen.ZIndex = 0
-		sheen.Parent = main
-		local scC = Instance.new("UICorner"); scC.CornerRadius = UDim.new(0, 18); scC.Parent = sheen
+		sheen.Parent = body
 		local sGrad = Instance.new("UIGradient")
-		sGrad.Rotation = 128
+		sGrad.Rotation = 120
 		sGrad.Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0.945),
-			NumberSequenceKeypoint.new(0.38, 1),
-			NumberSequenceKeypoint.new(1, 0.975),
+			NumberSequenceKeypoint.new(0, 0),
+			NumberSequenceKeypoint.new(0.4, 0.8),
+			NumberSequenceKeypoint.new(1, 1),
 		})
 		sGrad.Parent = sheen
+
+		-- Dark morph blob matching Base UI (Window.Blob)
+		local blob = Instance.new("Frame")
+		blob.Name = "MorphBlob"
+		blob.AnchorPoint = Vector2.new(0.5, 0.5)
+		blob.Position = pos
+		blob.Size = UDim2.fromOffset(0, 0)
+		blob.BackgroundColor3 = BlueSix.Theme.Island or BlueSix.Theme.Background
+		blob.BackgroundTransparency = 0
+		blob.Visible = false
+		blob.ZIndex = 60
+		blob.Parent = gui
+		local blobCorner = Instance.new("UICorner"); blobCorner.CornerRadius = UDim.new(0, 9); blobCorner.Parent = blob
 
 		-- Header (draggable)
 		local head = Instance.new("Frame")
@@ -2735,7 +2860,7 @@ do
 		head.Size = UDim2.new(1, 0, 0, 44)
 		head.BackgroundTransparency = 1
 		head.ZIndex = 2
-		head.Parent = main
+		head.Parent = body
 		local dot = Instance.new("Frame")
 		dot.AnchorPoint = Vector2.new(0, 0.5)
 		dot.Position = UDim2.new(0, 14, 0.5, 0)
@@ -2757,58 +2882,139 @@ do
 		tLbl.Text = titleText
 		tLbl.ZIndex = 3
 		tLbl.Parent = head
+
+		-- Base UI style crossed-bar close button
 		local closeBtn = Instance.new("TextButton")
 		closeBtn.AutoButtonColor = false
-		closeBtn.Text = "×"
-		closeBtn.Font = Enum.Font.GothamMedium
-		closeBtn.TextSize = 18
-		closeBtn.TextColor3 = BlueSix.Theme.SubText
+		closeBtn.Text = ""
 		closeBtn.BackgroundColor3 = BlueSix.Theme.Surface
 		closeBtn.BackgroundTransparency = 0.925
 		closeBtn.AnchorPoint = Vector2.new(1, 0.5)
 		closeBtn.Position = UDim2.new(1, -10, 0.5, 0)
-		closeBtn.Size = UDim2.fromOffset(28, 28)
+		closeBtn.Size = UDim2.fromOffset(30, 30)
 		closeBtn.ZIndex = 3
 		closeBtn.Parent = head
 		local cc = Instance.new("UICorner"); cc.CornerRadius = UDim.new(0, 9); cc.Parent = closeBtn
-		attachDynamicFx(closeBtn, 0.925, 0.85, 0.92)
+		local closeBars = {}
+		for _, rot in ipairs({ 45, -45 }) do
+			local bar = Instance.new("Frame")
+			bar.AnchorPoint = Vector2.new(0.5, 0.5)
+			bar.Position = UDim2.fromScale(0.5, 0.5)
+			bar.Size = UDim2.fromOffset(12, 2)
+			bar.Rotation = rot
+			bar.BackgroundColor3 = BlueSix.Theme.SubText
+			bar.BorderSizePixel = 0
+			bar.ZIndex = 4
+			bar.Parent = closeBtn
+			local brc = Instance.new("UICorner"); brc.CornerRadius = UDim.new(1, 0); brc.Parent = bar
+			table.insert(closeBars, bar)
+		end
+		attachDynamicFx(closeBtn, 0.925, 0.85, 0.90)
 		closeBtn.Activated:Connect(function()
 			BlueSix:PlaySFX("click", 0.95)
 			if onClose then onClose() end
 		end)
 
 		local animSeq = 0
-		local function setOpen(open, instant)
+		local function setOpen(open, instant, extraFadeCb)
 			animSeq += 1
 			local mySeq = animSeq
 			local targetGlass = getHudGlassAlpha()
 			local targetShadow = BlueSix.Theme.ShadowTransparency or 0.30
+			local islandCol = BlueSix.Theme.Island or BlueSix.Theme.Background
 			if open then
 				gui.Enabled = true
+				body.BackgroundColor3 = BlueSix.Theme.Background
+				body.BackgroundTransparency = targetGlass
 				if instant then
+					blob.Visible = false
 					mScale.Scale = 1
-					main.BackgroundTransparency = targetGlass
+					body.GroupTransparency = 0
 					if shadowImg then shadowImg.ImageTransparency = targetShadow end
+					if extraFadeCb then extraFadeCb(0, 0) end
+					main.Visible = true
 				else
 					BlueSix:PlaySFX("open", 1.0, 0.85)
-					mScale.Scale = 0.90
-					main.BackgroundTransparency = 1
-					if shadowImg then shadowImg.ImageTransparency = 1 end
-					uiTween(mScale, TweenInfo.new(0.42, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 })
-					uiTween(main, 0.28, { BackgroundTransparency = targetGlass })
-					if shadowImg then uiTween(shadowImg, 0.32, { ImageTransparency = targetShadow }) end
+					main.Visible = false
+					if extraFadeCb then extraFadeCb(1, 0) end
+					blob.Position = main.Position
+					blob.Size = UDim2.fromOffset(18, 18)
+					blobCorner.CornerRadius = UDim.new(0, 9)
+					blob.BackgroundColor3 = islandCol
+					blob.BackgroundTransparency = 0
+					blob.Visible = true
+					task.spawn(function()
+						-- Phase 1: pop dark orb
+						uiTween(blob, TweenInfo.new(0.14, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(54, 54) })
+						uiTween(blobCorner, TweenInfo.new(0.14, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { CornerRadius = UDim.new(0, 27) })
+						task.wait(0.14)
+						if animSeq ~= mySeq then return end
+						-- Phase 2: morph & expand into glass HUD
+						uiTween(blob, TweenInfo.new(0.34, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+							Size = UDim2.fromOffset(w, h),
+							BackgroundColor3 = BlueSix.Theme.Background,
+							BackgroundTransparency = targetGlass,
+						})
+						uiTween(blobCorner, TweenInfo.new(0.34, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { CornerRadius = UDim.new(0, 18) })
+						task.wait(0.17)
+						if animSeq ~= mySeq then return end
+						-- Phase 3: reveal CanvasGroup body + shadow + optional ViewportFrame
+						body.GroupTransparency = 1
+						mScale.Scale = 0.97
+						if shadowImg then shadowImg.ImageTransparency = 1 end
+						main.Visible = true
+						uiTween(body, 0.24, { GroupTransparency = 0 })
+						uiTween(mScale, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 })
+						if shadowImg then uiTween(shadowImg, 0.26, { ImageTransparency = targetShadow }) end
+						if extraFadeCb then extraFadeCb(0, 0.24) end
+						task.wait(0.18)
+						if animSeq ~= mySeq then return end
+						-- Phase 4: fade out morph blob
+						uiTween(blob, 0.16, { BackgroundTransparency = 1 })
+						task.wait(0.16)
+						if animSeq == mySeq then blob.Visible = false end
+					end)
 				end
 			else
 				if not gui.Enabled then return end
 				if instant then
+					blob.Visible = false
+					main.Visible = false
 					gui.Enabled = false
 				else
 					BlueSix:PlaySFX("close", 1.0, 0.85)
-					uiTween(mScale, TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.In), { Scale = 0.92 })
-					uiTween(main, 0.20, { BackgroundTransparency = 1 })
-					if shadowImg then uiTween(shadowImg, 0.20, { ImageTransparency = 1 }) end
-					task.delay(0.23, function()
-						if animSeq == mySeq then gui.Enabled = false end
+					blob.Position = main.Position
+					blob.Size = UDim2.fromOffset(w, h)
+					blobCorner.CornerRadius = UDim.new(0, 18)
+					blob.BackgroundColor3 = BlueSix.Theme.Background
+					blob.BackgroundTransparency = targetGlass
+					blob.Visible = true
+					uiTween(body, 0.16, { GroupTransparency = 1 })
+					if shadowImg then uiTween(shadowImg, 0.16, { ImageTransparency = 1 }) end
+					if extraFadeCb then extraFadeCb(1, 0.16) end
+					task.spawn(function()
+						-- Phase 1: collapse into dark orb
+						uiTween(blob, TweenInfo.new(0.26, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut), {
+							Size = UDim2.fromOffset(48, 48),
+							BackgroundColor3 = islandCol,
+							BackgroundTransparency = 0,
+						})
+						uiTween(blobCorner, TweenInfo.new(0.26, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut), { CornerRadius = UDim.new(0, 24) })
+						task.wait(0.14)
+						if animSeq ~= mySeq then return end
+						main.Visible = false
+						task.wait(0.12)
+						if animSeq ~= mySeq then return end
+						-- Phase 2: shrink orb away
+						uiTween(blob, TweenInfo.new(0.16, Enum.EasingStyle.Back, Enum.EasingDirection.In), {
+							Size = UDim2.fromOffset(0, 0),
+							BackgroundTransparency = 1,
+						})
+						task.wait(0.16)
+						if animSeq == mySeq then
+							blob.Visible = false
+							gui.Enabled = false
+						end
 					end)
 				end
 			end
@@ -2836,20 +3042,21 @@ do
 
 		BlueSix:OnThemeChanged(function()
 			pcall(function()
-				main.BackgroundColor3 = BlueSix.Theme.Background
-				if gui.Enabled then main.BackgroundTransparency = getHudGlassAlpha() end
+				body.BackgroundColor3 = BlueSix.Theme.Background
+				if gui.Enabled and main.Visible then body.BackgroundTransparency = getHudGlassAlpha() end
+				sheen.BackgroundColor3 = BlueSix.Theme.Glow or Color3.new(1, 1, 1)
 				if shadowImg then
 					shadowImg.ImageColor3 = BlueSix.Theme.Shadow or Color3.new(0, 0, 0)
-					if gui.Enabled then shadowImg.ImageTransparency = BlueSix.Theme.ShadowTransparency or 0.30 end
+					if gui.Enabled and main.Visible then shadowImg.ImageTransparency = BlueSix.Theme.ShadowTransparency or 0.30 end
 				end
 				dot.BackgroundColor3 = BlueSix.Theme.Accent
 				tLbl.TextColor3 = BlueSix.Theme.Text
-				closeBtn.TextColor3 = BlueSix.Theme.SubText
 				closeBtn.BackgroundColor3 = BlueSix.Theme.Surface
+				for _, bar in ipairs(closeBars) do bar.BackgroundColor3 = BlueSix.Theme.SubText end
 			end)
 		end)
 
-		return gui, main, setOpen
+		return gui, body, setOpen, main
 	end
 
 	local function makePillButton(parent, text, pos, size, onClick)
@@ -3239,11 +3446,11 @@ do
 	end)
 
 	-- === 3D Avatar & Currently Wearing HUD (Catalog Avatar Creator style) ===
-	local wearGui, wearMain, setWearOpen = makeFloatingHUD("BlueSixWearingHUD", "Wearing & 3D Preview", 564, 424, UDim2.new(0.50, 0, 0.52, 0), function()
+	local wearGui, wearMain, setWearOpen, wearOuter = makeFloatingHUD("BlueSixWearingHUD", "Wearing & 3D Preview", 564, 424, UDim2.new(0.50, 0, 0.52, 0), function()
 		if BlueSix.Options.HUD_Wearing then BlueSix.Options.HUD_Wearing:Set(false) end
 	end)
 
-	-- Left: Interactive 3D ViewportFrame preview
+	-- Left: Interactive 3D ViewportFrame preview (sibling on wearOuter so CanvasGroup never clips 3D render)
 	local vpCard = Instance.new("Frame")
 	vpCard.BackgroundColor3 = BlueSix.Theme.Surface
 	vpCard.BackgroundTransparency = 0.94
@@ -3256,12 +3463,13 @@ do
 	local vpFrame = Instance.new("ViewportFrame")
 	vpFrame.Active = true
 	vpFrame.BackgroundTransparency = 1
-	vpFrame.Size = UDim2.new(1, 0, 1, 0)
+	vpFrame.Position = UDim2.fromOffset(12, 46)
+	vpFrame.Size = UDim2.fromOffset(244, 330)
 	vpFrame.Ambient = Color3.fromRGB(205, 210, 225)
 	vpFrame.LightColor = Color3.fromRGB(255, 255, 255)
 	vpFrame.LightDirection = Vector3.new(-1, -1, -1)
 	vpFrame.ZIndex = 4
-	vpFrame.Parent = vpCard
+	vpFrame.Parent = wearOuter
 	local vpCorner = Instance.new("UICorner"); vpCorner.CornerRadius = UDim.new(0, 14); vpCorner.Parent = vpFrame
 
 	local vpCam = Instance.new("Camera")
@@ -3305,7 +3513,7 @@ do
 		end)
 	end
 
-	local function refreshAvatarPreview()
+	refreshAvatarPreview = function()
 		local container = vpWorld or vpFrame
 		if vpModel then pcall(function() vpModel:Destroy() end); vpModel = nil end
 		local char = getCharParts(LocalPlayer)
@@ -3493,17 +3701,37 @@ do
 					logActivity(("Removed item #%d"):format(id), "info")
 				end)
 		end
-		-- 2) Original character accessories (allows hiding/removing them client-side)
+		-- 2) Original character classic clothing & accessories (allows removing/hiding them client-side)
 		local char = getCharParts(LocalPlayer)
 		if char then
+			local classicIcon = BlueSix:GetIcon("avatar") or ""
 			for _, ch in ipairs(char:GetChildren()) do
-				if (ch:IsA("Accessory") or ch:IsA("Hat") or ch:IsA("Accoutrement")) and not ch:GetAttribute("BlueSixAssetId") then
-					count += 1
-					local accRef = ch
-					makeWornRow(count, tostring(accRef.Name), "ORIGINAL ACCESSORY",
-						BlueSix:GetIcon("avatar") or "", false, function()
-							removeOrigAccessory(accRef)
+				if ch:GetAttribute("BlueSixAssetId") == nil then
+					if ch:IsA("Shirt") then
+						count += 1
+						local ref = ch
+						makeWornRow(count, "Classic Shirt", "ORIGINAL CLOTHING", classicIcon, false, function()
+							removeOrigItem(ref, "Classic Shirt")
 						end)
+					elseif ch:IsA("Pants") then
+						count += 1
+						local ref = ch
+						makeWornRow(count, "Classic Pants", "ORIGINAL CLOTHING", classicIcon, false, function()
+							removeOrigItem(ref, "Classic Pants")
+						end)
+					elseif ch:IsA("ShirtGraphic") then
+						count += 1
+						local ref = ch
+						makeWornRow(count, "Classic T-Shirt", "ORIGINAL CLOTHING", classicIcon, false, function()
+							removeOrigItem(ref, "Classic T-Shirt")
+						end)
+					elseif ch:IsA("Accessory") or ch:IsA("Hat") or ch:IsA("Accoutrement") then
+						count += 1
+						local accRef = ch
+						makeWornRow(count, tostring(accRef.Name), "ORIGINAL ACCESSORY", classicIcon, false, function()
+							removeOrigItem(accRef, accRef.Name)
+						end)
+					end
 				end
 			end
 		end
@@ -3515,7 +3743,7 @@ do
 			empty.Font = Enum.Font.Gotham
 			empty.TextSize = 11
 			empty.TextColor3 = BlueSix.Theme.SubText
-			empty.Text = "No removable accessories worn"
+			empty.Text = "No removable items worn"
 			empty.ZIndex = 4
 			empty.Parent = wearList
 		end
@@ -3545,7 +3773,13 @@ do
 		if on and #marketItems == 0 then fetchMarket(false) end
 	end
 	CoreCleanup.SetWearingHud = function(on)
-		setWearOpen(on and true or false)
+		setWearOpen(on and true or false, false, function(alpha, dur)
+			if dur <= 0 then
+				pcall(function() vpFrame.ImageTransparency = alpha end)
+			else
+				uiTween(vpFrame, dur, { ImageTransparency = alpha })
+			end
+		end)
 		if on then
 			wearingRefresh()
 			refreshAvatarPreview()
