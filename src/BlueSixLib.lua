@@ -2007,12 +2007,12 @@ function Library:PlayIntro(o, onDone)
 
 	local center = Create("Frame", {
 		Name = "Center", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(420, 310), BackgroundTransparency = 1, ZIndex = 2, Parent = gui,
+		Size = UDim2.fromOffset(460, 340), BackgroundTransparency = 1, ZIndex = 2, Parent = gui,
 	})
 
 	local logoWrap = Create("Frame", {
-		Name = "LogoWrap", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, -26),
-		Size = UDim2.fromOffset(172, 172), BackgroundTransparency = 1, ZIndex = 3, Parent = center,
+		Name = "LogoWrap", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, -52),
+		Size = UDim2.fromOffset(176, 176), BackgroundTransparency = 1, ZIndex = 3, Parent = center,
 	})
 	local logoScale = Create("UIScale", { Scale = 0, Parent = logoWrap })
 	local logoImg = self:GetIcon(o.Logo or "logo")
@@ -2036,27 +2036,159 @@ function Library:PlayIntro(o, onDone)
 		logo = fb
 	end
 
-	local titleLbl = Label({
-		Text = titleText, TextSize = 24, Weight = Enum.FontWeight.Bold, Color = "Text",
-		AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.5, 76),
-		Size = UDim2.new(1, 0, 0, 28), TextXAlignment = Enum.TextXAlignment.Center,
-		TextTransparency = 1, ZIndex = 3, Parent = center,
+	-- Per-character Unicode-safe wave text builder
+	local function buildWaveText(parent, text, opts)
+		opts = opts or {}
+		local size = opts.TextSize or 16
+		local weight = opts.Weight or Enum.FontWeight.Medium
+		local bold = (weight == Enum.FontWeight.Bold or weight == Enum.FontWeight.ExtraBold or weight == Enum.FontWeight.Heavy)
+		local tracking = opts.Tracking or 0.6
+		local baseColor = opts.Color or Theme.Text
+		local align = opts.Align or "Center"
+		local height = opts.Height or math.ceil(size * 1.45)
+
+		local holder = Create("Frame", {
+			BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, height),
+			ZIndex = opts.ZIndex or 3, Parent = parent,
+		})
+		local raw = {}
+		local totalW = 0
+		local str = tostring(text or "")
+		local okUtf = pcall(function()
+			for _, cp in utf8.codes(str) do
+				local ch = utf8.char(cp)
+				local w = (ch == " ") and math.ceil(size * 0.32) or math.max(4, TextWidth(ch, size, bold))
+				table.insert(raw, { ch = ch, w = w })
+				totalW += w + tracking
+			end
+		end)
+		if not okUtf then
+			for i = 1, #str do
+				local ch = str:sub(i, i)
+				local w = (ch == " ") and math.ceil(size * 0.32) or math.max(4, TextWidth(ch, size, bold))
+				table.insert(raw, { ch = ch, w = w })
+				totalW += w + tracking
+			end
+		end
+		if #raw > 0 then totalW -= tracking end
+
+		local x = (align == "Center") and -totalW / 2 or 0
+		local chars = {}
+		local idx = 0
+		local ff = Font.new(FONT_FAMILY, weight)
+		for _, item in ipairs(raw) do
+			if item.ch ~= " " then
+				idx += 1
+				local baseX = (align == "Center") and (x + item.w / 2) or (x + item.w / 2)
+				local lbl = Create("TextLabel", {
+					BackgroundTransparency = 1, Text = item.ch, TextSize = size, FontFace = ff,
+					TextColor3 = baseColor, TextTransparency = 1,
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Position = (align == "Center") and UDim2.new(0.5, baseX, 0.5, 6) or UDim2.new(0, baseX, 0.5, 4),
+					Size = UDim2.fromOffset(item.w + 6, height),
+					TextXAlignment = Enum.TextXAlignment.Center, TextYAlignment = Enum.TextYAlignment.Center,
+					ZIndex = opts.ZIndex or 3, Parent = holder,
+				})
+				table.insert(chars, {
+					lbl = lbl, align = align, baseX = baseX, baseY = 0,
+					index = idx, color = baseColor, alpha = 1,
+				})
+			end
+			x += item.w + tracking
+		end
+
+		local obj = { holder = holder, chars = chars, baseColor = baseColor }
+		function obj:setAlpha(alpha, dur, stagger)
+			for i, c in ipairs(self.chars) do
+				local delay = (stagger and stagger > 0) and ((i - 1) * stagger) or 0
+				local function apply()
+					if not c.lbl.Parent then return end
+					if dur and dur > 0 then
+						Tween(c.lbl, TweenInfo.new(dur, EASE.Quint, alpha < 0.5 and DIR.Out or DIR.In), { TextTransparency = alpha })
+					else
+						c.lbl.TextTransparency = alpha
+					end
+				end
+				if delay > 0 then task.delay(delay, apply) else apply() end
+			end
+		end
+		function obj:setColor(col)
+			self.baseColor = col
+			for _, c in ipairs(self.chars) do c.color = col end
+		end
+		function obj:destroy()
+			pcall(function() self.holder:Destroy() end)
+		end
+		return obj
+	end
+
+	-- Upgraded Title Wave
+	local titleHolder = Create("Frame", {
+		Name = "TitleWave", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.5, 48),
+		Size = UDim2.new(1, 0, 0, 44), BackgroundTransparency = 1, ZIndex = 3, Parent = center,
+	})
+	local titleWave = buildWaveText(titleHolder, titleText, {
+		TextSize = 34, Weight = Enum.FontWeight.ExtraBold, Tracking = 2,
+		Color = Theme.Text, Align = "Center", Height = 44, ZIndex = 3,
 	})
 
+	-- Remade Frosted-Glass Capsule Loading Bar
+	local barWrap = Create("Frame", {
+		Name = "BarWrap", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.5, 104),
+		Size = UDim2.fromOffset(360, 12), BackgroundTransparency = 1, ZIndex = 3, Parent = center,
+	})
+	local barScale = Create("UIScale", { Scale = 0.90, Parent = barWrap })
+	local barShadow = Shadow(barWrap, 18, 2, "pill")
+	if barShadow then barShadow.ImageTransparency = 1 end
+
 	local barTrack = Create("Frame", {
-		Name = "Bar", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.5, 112),
-		Size = UDim2.fromOffset(330, 6), BackgroundColor3 = Color3.new(1, 1, 1),
-		BackgroundTransparency = 1, ClipsDescendants = true, ZIndex = 3, Parent = center,
+		Name = "Bar", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Theme.Surface,
+		BackgroundTransparency = 1, ClipsDescendants = true, ZIndex = 3, Parent = barWrap,
+	}, {
+		Create("UIPadding", {
+			PaddingTop = UDim.new(0, 2), PaddingBottom = UDim.new(0, 2),
+			PaddingLeft = UDim.new(0, 2), PaddingRight = UDim.new(0, 2),
+		}),
+		Create("UIGradient", {
+			Rotation = 90,
+			Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 0.25),
+			}),
+		}),
 	})
 	Corner(barTrack, UDim.new(1, 0))
+
+	local accentSoft = Theme.Accent:Lerp(Color3.new(1, 1, 1), 0.12)
 	local barFill = Create("Frame", {
-		Name = "Fill", Size = UDim2.fromScale(0, 1), BackgroundColor3 = Theme.Accent,
+		Name = "Fill", Size = UDim2.fromScale(0, 1), BackgroundColor3 = Color3.new(1, 1, 1),
 		BackgroundTransparency = 1, ClipsDescendants = true, ZIndex = 4, Parent = barTrack,
+	}, {
+		Create("UIGradient", {
+			Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, accentSoft),
+				ColorSequenceKeypoint.new(1, Color3.new(1, 1, 1)),
+			}),
+		}),
 	})
 	Corner(barFill, UDim.new(1, 0))
+
+	local barGlow = Create("Frame", {
+		Name = "TipGlow", AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.fromScale(1, 0.5),
+		Size = UDim2.fromOffset(28, 14), BackgroundColor3 = Color3.new(1, 1, 1),
+		BackgroundTransparency = 1, ZIndex = 5, Parent = barFill,
+	}, {
+		Create("UIGradient", {
+			Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0),
+			}),
+		}),
+	})
+	Corner(barGlow, UDim.new(1, 0))
+
 	local barSheen = Create("Frame", {
-		Size = UDim2.fromScale(0.35, 1), Position = UDim2.fromScale(-0.35, 0),
-		BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.55, ZIndex = 5, Parent = barFill,
+		Name = "Sheen", AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromScale(0.38, 2),
+		Position = UDim2.fromScale(-0.35, 0.5), Rotation = 18,
+		BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.52, ZIndex = 6, Parent = barFill,
 	}, {
 		Create("UIGradient", {
 			Transparency = NumberSequence.new({
@@ -2065,38 +2197,108 @@ function Library:PlayIntro(o, onDone)
 		}),
 	})
 
-	local statusLbl = Label({
-		Text = subText, TextSize = 13, Color = "SubText",
-		AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.5, 128),
-		Size = UDim2.new(1, 0, 0, 18), TextXAlignment = Enum.TextXAlignment.Center,
-		TextTransparency = 1, ZIndex = 3, Parent = center,
+	-- Meta row: Status wave text (left) + live monospace percentage (right)
+	local metaRow = Create("Frame", {
+		Name = "MetaRow", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.5, 126),
+		Size = UDim2.fromOffset(360, 26), BackgroundTransparency = 1, ZIndex = 3, Parent = center,
 	})
+	local statusHolder = Create("Frame", {
+		Name = "StatusWave", Size = UDim2.new(1, -56, 1, 0),
+		BackgroundTransparency = 1, ZIndex = 3, Parent = metaRow,
+	})
+	local statusWave = buildWaveText(statusHolder, subText, {
+		TextSize = 15, Weight = Enum.FontWeight.Medium, Tracking = 0.5,
+		Color = Theme.SubText, Align = "Left", Height = 26, ZIndex = 3,
+	})
+	local pctLbl = Label({
+		Text = "0%", TextSize = 13, Color = "Text",
+		FontFace = Font.new("rbxasset://fonts/families/RobotoMono.json", Enum.FontWeight.SemiBold),
+		AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0),
+		Size = UDim2.fromOffset(52, 22), TextXAlignment = Enum.TextXAlignment.Right,
+		TextTransparency = 1, ZIndex = 3, Parent = metaRow,
+	})
+
+	-- Single RenderStepped wave + live percentage loop
+	local waveStart = os.clock()
+	local waveActive = true
+	local brightAccent = Theme.Accent:Lerp(Color3.new(1, 1, 1), 0.35)
+	if self._IntroWaveConn then pcall(function() self._IntroWaveConn:Disconnect() end) end
+	local waveConn
+	waveConn = RunService.RenderStepped:Connect(function()
+		if not waveActive or self.Unloaded then
+			if waveConn then waveConn:Disconnect() end
+			if self._IntroWaveConn == waveConn then self._IntroWaveConn = nil end
+			return
+		end
+		local t = os.clock() - waveStart
+		-- Title wave
+		for _, c in ipairs(titleWave.chars) do
+			local phase = t * 4.0 - c.index * 0.45
+			local dy = math.sin(phase) * 3.6
+			local crest = math.max(0, math.sin(phase))
+			c.lbl.Position = UDim2.new(0.5, c.baseX, 0.5, dy)
+			c.lbl.TextColor3 = titleWave.baseColor:Lerp(brightAccent, crest * 0.45)
+		end
+		-- Status wave
+		if statusWave then
+			for _, c in ipairs(statusWave.chars) do
+				local phase = t * 5.2 - c.index * 0.34
+				local dy = math.sin(phase) * 2.4
+				local crest = math.max(0, math.sin(phase))
+				c.lbl.Position = UDim2.new(0, c.baseX, 0.5, dy)
+				c.lbl.TextColor3 = statusWave.baseColor:Lerp(Theme.Text, crest * 0.65)
+			end
+		end
+		-- Live percentage & tip bloom pulse
+		local pct = math.clamp(math.floor(barFill.Size.X.Scale * 100 + 0.5), 0, 100)
+		pctLbl.Text = tostring(pct) .. "%"
+		if pct > 0 then
+			barGlow.BackgroundTransparency = 0.35 + 0.2 * math.sin(t * 6)
+		end
+	end)
+	self._IntroWaveConn = waveConn
+
+	local function setStatusWave(newText, isReady)
+		if statusWave then
+			statusWave:destroy()
+			statusWave = nil
+		end
+		local col = isReady and Theme.Accent:Lerp(Theme.Text, 0.25) or Theme.SubText
+		statusWave = buildWaveText(statusHolder, newText, {
+			TextSize = 15, Weight = isReady and Enum.FontWeight.SemiBold or Enum.FontWeight.Medium,
+			Tracking = 0.5, Color = col, Align = "Left", Height = 26, ZIndex = 3,
+		})
+		statusWave:setAlpha(0, 0.28, 0.015)
+	end
 
 	local done = false
 	task.spawn(function()
 		-- 1) Dim & blur screen + dynamic lift & pop-in for logo (no framing box)
-		logoWrap.Position = UDim2.new(0.5, 0, 0.5, 0)
+		logoWrap.Position = UDim2.new(0.5, 0, 0.5, -24)
 		Tween(backdrop, TweenInfo.new(0.90, EASE.Quart, DIR.Out), { BackgroundTransparency = 0.36 })
 		if blur then Tween(blur, TweenInfo.new(0.90, EASE.Quart, DIR.Out), { Size = 24 }) end
 		Tween(logoScale, TweenInfo.new(0.95, EASE.Back, DIR.Out), { Scale = 1 })
-		Tween(logoWrap, TweenInfo.new(0.95, EASE.Quint, DIR.Out), { Position = UDim2.new(0.5, 0, 0.5, -26) })
+		Tween(logoWrap, TweenInfo.new(0.95, EASE.Quint, DIR.Out), { Position = UDim2.new(0.5, 0, 0.5, -52) })
 		if logo:IsA("ImageLabel") then
 			Tween(logo, TweenInfo.new(0.65, EASE.Quint, DIR.Out), { ImageTransparency = 0 })
 		end
-		Tween(titleLbl, TweenInfo.new(0.75, EASE.Quint, DIR.Out), { TextTransparency = 0, Position = UDim2.new(0.5, 0, 0.5, 68) })
-		Tween(barTrack, TweenInfo.new(0.72, EASE.Quint, DIR.Out), { BackgroundTransparency = 0.85 })
+		titleWave:setAlpha(0, 0.45, 0.035)
+		Tween(barScale, TweenInfo.new(0.72, EASE.Back, DIR.Out), { Scale = 1 })
+		Tween(barTrack, TweenInfo.new(0.72, EASE.Quint, DIR.Out), { BackgroundTransparency = 0.86 })
+		if barShadow then Tween(barShadow, TweenInfo.new(0.72, EASE.Quint, DIR.Out), { ImageTransparency = Theme.ShadowTransparency or 0.30 }) end
 		Tween(barFill, TweenInfo.new(0.60, EASE.Quint, DIR.Out), { BackgroundTransparency = 0 })
-		Tween(statusLbl, TweenInfo.new(0.72, EASE.Quint, DIR.Out), { TextTransparency = 0 })
+		statusWave:setAlpha(0, 0.40, 0.018)
+		Tween(pctLbl, TweenInfo.new(0.65, EASE.Quint, DIR.Out), { TextTransparency = 0 })
 		task.wait(0.55)
 		if self.Unloaded then done = true end
 
 		-- 2) Smooth progress bar + dynamic spin-pulse -> pause -> spin-pulse loop
 		local rot = 0
 		local stages = {
-			{ pct = 0.28, dur = duration * 0.26, label = subText },
-			{ pct = 0.62, dur = duration * 0.32, label = "Loading assets..." },
-			{ pct = 0.88, dur = duration * 0.26, label = "Setting up UI..." },
-			{ pct = 1.00, dur = duration * 0.16, label = readyText },
+			{ pct = 0.28, dur = duration * 0.26, label = subText, ready = false },
+			{ pct = 0.62, dur = duration * 0.32, label = "Loading assets...", ready = false },
+			{ pct = 0.88, dur = duration * 0.26, label = "Setting up UI...", ready = false },
+			{ pct = 1.00, dur = duration * 0.16, label = readyText, ready = true },
 		}
 		local spinRunning = true
 		task.spawn(function()
@@ -2118,15 +2320,15 @@ function Library:PlayIntro(o, onDone)
 			local sweeps = 0
 			while spinRunning and not self.Unloaded and sweeps < 8 do
 				sweeps += 1
-				barSheen.Position = UDim2.fromScale(-0.35, 0)
-				Tween(barSheen, TweenInfo.new(1.15, EASE.Quad, DIR.InOut), { Position = UDim2.fromScale(1.05, 0) })
+				barSheen.Position = UDim2.fromScale(-0.35, 0.5)
+				Tween(barSheen, TweenInfo.new(1.15, EASE.Quad, DIR.InOut), { Position = UDim2.fromScale(1.35, 0.5) })
 				task.wait(1.30)
 			end
 		end)
 
-		for _, st in ipairs(stages) do
+		for idx, st in ipairs(stages) do
 			if self.Unloaded then break end
-			statusLbl.Text = st.label
+			if idx > 1 then setStatusWave(st.label, st.ready) end
 			Tween(barFill, TweenInfo.new(st.dur, EASE.Sine, DIR.InOut), { Size = UDim2.fromScale(st.pct, 1) })
 			task.wait(st.dur)
 		end
@@ -2134,12 +2336,16 @@ function Library:PlayIntro(o, onDone)
 		spinRunning = false
 		done = true
 		if self.Unloaded then
+			waveActive = false
+			if waveConn then pcall(function() waveConn:Disconnect() end) end
+			if self._IntroWaveConn == waveConn then self._IntroWaveConn = nil end
 			if blur then pcall(function() blur:Destroy() end) end
 			if gui then pcall(function() gui:Destroy() end) end
 			return
 		end
 
 		-- 3) Hold on Ready, play completion SFX & smooth cinematic outro
+		pctLbl.Text = "100%"
 		self:PlaySFX(self.Sounds.ready and "ready" or "notify")
 		task.wait(0.45)
 		Tween(logoScale, TweenInfo.new(0.26, EASE.Quint, DIR.Out), { Scale = 1.09 })
@@ -2147,12 +2353,16 @@ function Library:PlayIntro(o, onDone)
 
 		local outInfo = TweenInfo.new(0.72, EASE.Back, DIR.In)
 		Tween(logoScale, outInfo, { Scale = 0 })
-		Tween(logoWrap, TweenInfo.new(0.72, EASE.Quint, DIR.In), { Rotation = rot + 120, Position = UDim2.new(0.5, 0, 0.5, -8) })
+		Tween(logoWrap, TweenInfo.new(0.72, EASE.Quint, DIR.In), { Rotation = rot + 120, Position = UDim2.new(0.5, 0, 0.5, -24) })
 		if logo:IsA("ImageLabel") then Tween(logo, TweenInfo.new(0.60, EASE.Quint, DIR.In), { ImageTransparency = 1 }) end
-		Tween(titleLbl, TweenInfo.new(0.50, EASE.Quint, DIR.In), { TextTransparency = 1, Position = UDim2.new(0.5, 0, 0.5, 80) })
+		titleWave:setAlpha(1, 0.45, 0)
+		if statusWave then statusWave:setAlpha(1, 0.42, 0) end
+		Tween(pctLbl, TweenInfo.new(0.42, EASE.Quint, DIR.In), { TextTransparency = 1 })
+		Tween(barScale, TweenInfo.new(0.48, EASE.Back, DIR.In), { Scale = 0.90 })
 		Tween(barTrack, TweenInfo.new(0.48, EASE.Quint, DIR.In), { BackgroundTransparency = 1 })
 		Tween(barFill, TweenInfo.new(0.48, EASE.Quint, DIR.In), { BackgroundTransparency = 1 })
-		Tween(statusLbl, TweenInfo.new(0.48, EASE.Quint, DIR.In), { TextTransparency = 1 })
+		Tween(barGlow, TweenInfo.new(0.40, EASE.Quint, DIR.In), { BackgroundTransparency = 1 })
+		if barShadow then Tween(barShadow, TweenInfo.new(0.48, EASE.Quint, DIR.In), { ImageTransparency = 1 }) end
 		task.wait(0.38)
 
 		Tween(backdrop, TweenInfo.new(0.95, EASE.Quart, DIR.Out), { BackgroundTransparency = 1 })
@@ -2160,6 +2370,9 @@ function Library:PlayIntro(o, onDone)
 		if type(onDone) == "function" then SafeCall(onDone) end
 		task.wait(0.98)
 
+		waveActive = false
+		if waveConn then pcall(function() waveConn:Disconnect() end) end
+		if self._IntroWaveConn == waveConn then self._IntroWaveConn = nil end
 		if blur then pcall(function() blur:Destroy() end) end
 		if gui then pcall(function() gui:Destroy() end) end
 		if self._IntroGui == gui then self._IntroGui = nil end
@@ -3055,6 +3268,7 @@ function Library:Unload()
 	for _, c in ipairs(self.Connections) do pcall(function() c:Disconnect() end) end
 	self.Connections = {}
 	for _, w in ipairs(self.Windows) do pcall(function() w.Gui:Destroy() end) end
+	if self._IntroWaveConn then pcall(function() self._IntroWaveConn:Disconnect() end); self._IntroWaveConn = nil end
 	if self._IntroGui then pcall(function() self._IntroGui:Destroy() end); self._IntroGui = nil end
 	if self._IntroBlur then pcall(function() self._IntroBlur:Destroy() end); self._IntroBlur = nil end
 	for _, snd in pairs(self.SoundPool) do pcall(function() snd:Destroy() end) end
