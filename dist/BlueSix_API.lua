@@ -3290,7 +3290,7 @@ local Window = BlueSix:CreateWindow({
 })
 
 local Tabs = {
-	Profile  = Window:AddTab({ Name = "Profile",     Icon = "profile",    Description = "Your account at a glance" }),
+	Profile  = Window:AddTab({ Name = "Profile",     Icon = "profile",    Description = "Account overview & current experience", Columns = 1 }),
 	Home     = Window:AddTab({ Name = "Home",        Icon = "home",       Description = "Welcome back  •  Extensible API + Auto Run + Floating HUDs" }),
 	Aim      = Window:AddTab({ Name = "Aim",         Icon = "aim",        Description = "Aim assistance settings" }),
 	Vision   = Window:AddTab({ Name = "Vision",      Icon = "vision",     Description = "ESP & visual settings" }),
@@ -3438,156 +3438,730 @@ end
 
 -- Profile
 do
+	local TweenService = getServiceSafe("TweenService")
+	local RunService = getServiceSafe("RunService")
+	local root = Tabs.Profile.Left
+	local pUI = { surfaces = {}, texts = {}, subTexts = {}, accents = {}, fadeBgs = {}, islandBgs = {}, rowHover = {} }
+	local startClock = os.clock()
+
+	local clipboardFn = (typeof(setclipboard) == "function" and setclipboard)
+		or (typeof(toclipboard) == "function" and toclipboard)
+		or (typeof(syn) == "table" and typeof(syn.write_clipboard) == "function" and syn.write_clipboard)
+		or nil
+
+	local function copyValue(val, label)
+		local s = tostring(val or "")
+		if clipboardFn then pcall(clipboardFn, s) end
+		pcall(function() BlueSix:PlaySFX("click") end)
+		BlueSix:Notify({ Title = "Copied", Content = label .. " copied to clipboard", Duration = 2 })
+	end
+
+	local function corner(parent, r)
+		local c = Instance.new("UICorner")
+		c.CornerRadius = typeof(r) == "UDim" and r or UDim.new(0, r or 12)
+		c.Parent = parent
+		return c
+	end
+
+	local function pad(parent, t, b, l, r)
+		local p = Instance.new("UIPadding")
+		p.PaddingTop = UDim.new(0, t or 0)
+		p.PaddingBottom = UDim.new(0, b or 0)
+		p.PaddingLeft = UDim.new(0, l or 0)
+		p.PaddingRight = UDim.new(0, r or 0)
+		p.Parent = parent
+		return p
+	end
+
+	local function wireHover(btn, idleT, hoverT)
+		local info = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		btn.MouseEnter:Connect(function()
+			if TweenService then
+				pcall(function() TweenService:Create(btn, info, { BackgroundTransparency = hoverT }):Play() end)
+			else
+				btn.BackgroundTransparency = hoverT
+			end
+		end)
+		btn.MouseLeave:Connect(function()
+			if TweenService then
+				pcall(function() TweenService:Create(btn, info, { BackgroundTransparency = idleT }):Play() end)
+			else
+				btn.BackgroundTransparency = idleT
+			end
+		end)
+	end
+
+	local function makeGlassCard(parent, name, size, radius, transp, layoutOrder)
+		local f = Instance.new("Frame")
+		f.Name = name
+		f.BackgroundColor3 = BlueSix.Theme.Surface
+		f.BackgroundTransparency = transp or 0.945
+		f.BorderSizePixel = 0
+		f.Size = size
+		f.LayoutOrder = layoutOrder or 0
+		f.ZIndex = 2
+		f.Parent = parent
+		corner(f, radius or 14)
+		table.insert(pUI.surfaces, f)
+		return f
+	end
+
+	local function makeLabel(parent, text, sz, weight, isSub, pos, size, xAlign, z)
+		local l = Instance.new("TextLabel")
+		l.BackgroundTransparency = 1
+		l.Text = tostring(text or "")
+		l.TextSize = sz or 12
+		l.Font = weight or Enum.Font.Gotham
+		l.TextColor3 = isSub and BlueSix.Theme.SubText or BlueSix.Theme.Text
+		if pos then l.Position = pos end
+		if size then l.Size = size end
+		l.TextXAlignment = xAlign or Enum.TextXAlignment.Left
+		l.TextTruncate = Enum.TextTruncate.AtEnd
+		l.ZIndex = z or 3
+		l.Parent = parent
+		table.insert(isSub and pUI.subTexts or pUI.texts, l)
+		return l
+	end
+
+	local function makeActionPill(parent, text, onClick, layoutOrder)
+		local b = Instance.new("TextButton")
+		b.AutoButtonColor = false
+		b.Name = text
+		b.BackgroundColor3 = BlueSix.Theme.Surface
+		b.BackgroundTransparency = 0.90
+		b.BorderSizePixel = 0
+		b.AutomaticSize = Enum.AutomaticSize.X
+		b.Size = UDim2.fromOffset(0, 24)
+		b.Font = Enum.Font.GothamMedium
+		b.TextSize = 10
+		b.TextColor3 = BlueSix.Theme.Text
+		b.Text = text
+		b.LayoutOrder = layoutOrder or 0
+		b.ZIndex = 5
+		b.Parent = parent
+		corner(b, UDim.new(1, 0))
+		pad(b, 0, 0, 10, 10)
+		wireHover(b, 0.90, 0.78)
+		b.Activated:Connect(onClick)
+		table.insert(pUI.surfaces, b)
+		table.insert(pUI.texts, b)
+		return b
+	end
+
+	local function makeBadge(parent, text, bgColor, txtColor, layoutOrder)
+		local f = Instance.new("Frame")
+		f.BackgroundColor3 = bgColor
+		f.BackgroundTransparency = 0.80
+		f.BorderSizePixel = 0
+		f.AutomaticSize = Enum.AutomaticSize.X
+		f.Size = UDim2.fromOffset(0, 18)
+		f.LayoutOrder = layoutOrder or 0
+		f.ZIndex = 5
+		f.Parent = parent
+		corner(f, UDim.new(1, 0))
+		pad(f, 0, 0, 7, 7)
+		local l = Instance.new("TextLabel")
+		l.BackgroundTransparency = 1
+		l.AutomaticSize = Enum.AutomaticSize.X
+		l.Size = UDim2.fromScale(0, 1)
+		l.Font = Enum.Font.GothamBold
+		l.TextSize = 9
+		l.TextColor3 = txtColor
+		l.Text = text
+		l.ZIndex = 6
+		l.Parent = f
+		return f, l
+	end
+
 	local function playerCountText()
 		local count = #Players:GetPlayers()
 		local maxP = getProp(Players, "MaxPlayers", "?")
 		return ("%d / %s"):format(count, tostring(maxP))
 	end
 
-	-- LEFT: Game info
-	local GameSec = Tabs.Profile:AddSection({ Name = "Game Info", Side = "Left" })
-	local gameBanner = GameSec:AddImage({
-		Name = "GameBanner",
-		Image = ("rbxthumb://type=GameThumbnail&id=%d&w=768&h=432"):format(tonumber(game.PlaceId) or 0),
-		Height = 152,
-		ImageSize = UDim2.new(1, -12, 1, -12),
-		CornerRadius = 8,
-		ScaleType = Enum.ScaleType.Crop,
-	})
-	if tonumber(game.PlaceId) == 0 and tonumber(getProp(game, "GameId", 0)) > 0 then
-		gameBanner:Set(("rbxthumb://type=GameIcon&id=%d&w=150&h=150"):format(tonumber(game.GameId)))
+	local function fmtUptime(sec)
+		sec = math.max(0, math.floor(sec))
+		local h = math.floor(sec / 3600)
+		local m = math.floor((sec % 3600) / 60)
+		local s = sec % 60
+		return ("%02d:%02d:%02d"):format(h, m, s)
 	end
-	local gameMeta = {
-		Name = "Loading...",
-		Creator = "Unknown",
-		Description = "",
-		Created = "-",
-		Updated = "-",
-	}
-	local gameParagraph = GameSec:AddParagraph({ Title = gameMeta.Name, Content = "" })
-	local function renderGameInfo()
-		local jobId = tostring(getProp(game, "JobId", ""))
-		local shortJob = jobId ~= "" and (string.sub(jobId, 1, 20) .. (#jobId > 20 and "..." or "")) or "N/A"
-		local lines = {
-			("Creator: %s"):format(escapeRich(gameMeta.Creator)),
-			("Place ID: %s"):format(tostring(getProp(game, "PlaceId", 0))),
-			("Universe ID: %s"):format(tostring(getProp(game, "GameId", 0))),
-			("Version: %s"):format(tostring(getProp(game, "PlaceVersion", 0))),
-			("Players: %s"):format(playerCountText()),
-			("Job ID: %s"):format(shortJob),
-			("Created: %s  •  Updated: %s"):format(gameMeta.Created, gameMeta.Updated),
-		}
-		if gameMeta.Description ~= "" then
-			table.insert(lines, "\n" .. escapeRich(gameMeta.Description))
-		end
-		gameParagraph:Set(gameMeta.Name, table.concat(lines, "\n"))
-	end
-	renderGameInfo()
 
-	GameSec:AddButton({ Name = "Copy Job ID", Description = "Copy current server Job ID", Callback = function()
-		if setclipboard then setclipboard(tostring(getProp(game, "JobId", ""))) end
-		BlueSix:Notify({ Title = "Copied", Content = "Job ID copied to clipboard", Duration = 2 })
-	end })
-
-	task.spawn(function()
-		local ok, info = pcall(function()
-			return game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId)
-		end)
-		if ok and type(info) == "table" then
-			gameMeta.Name = tostring(info.Name or ("Place " .. tostring(game.PlaceId)))
-			if type(info.Creator) == "table" then
-				gameMeta.Creator = ("%s (%s)"):format(tostring(info.Creator.Name or "Unknown"), tostring(info.Creator.CreatorType or "User"))
-			end
-			local desc = tostring(info.Description or ""):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
-			if #desc > 140 then desc = string.sub(desc, 1, 137) .. "..." end
-			gameMeta.Description = desc
-			gameMeta.Created = tostring(info.Created or "-"):sub(1, 10)
-			gameMeta.Updated = tostring(info.Updated or "-"):sub(1, 10)
-		else
-			gameMeta.Name = "Place " .. tostring(getProp(game, "PlaceId", 0))
+	local executorName = "Executor"
+	pcall(function()
+		if typeof(identifyexecutor) == "function" then
+			local n, v = identifyexecutor()
+			if n then executorName = v and (tostring(n) .. " " .. tostring(v)) or tostring(n) end
+		elseif typeof(getexecutorname) == "function" then
+			local n = getexecutorname()
+			if n then executorName = tostring(n) end
 		end
-		renderGameInfo()
 	end)
 
-	Players.PlayerAdded:Connect(function() renderGameInfo() end)
-	Players.PlayerRemoving:Connect(function() task.defer(renderGameInfo) end)
-
-	-- RIGHT: Avatar + Full account info
-	local Account = Tabs.Profile:AddSection({ Name = "Account", Side = "Right" })
 	local userId = tonumber(getProp(LocalPlayer, "UserId", 0)) or 0
-	local avatar = Account:AddImage({
-		Name = "Avatar",
-		Image = ("rbxthumb://type=AvatarHeadShot&id=%d&w=420&h=420"):format(userId),
-		Height = 132,
-		ImageSize = UDim2.fromOffset(112, 112),
-		CornerRadius = UDim.new(1, 0),
-	})
-	task.spawn(function()
-		local ok, url = pcall(function()
-			return Players:GetUserThumbnailAsync(userId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size420x420)
-		end)
-		if ok and url and url ~= "" then
-			if ProfileUI.SetRealAvatar then ProfileUI.SetRealAvatar(url) end
-		end
-	end)
-
+	local placeId = tonumber(getProp(game, "PlaceId", 0)) or 0
+	local gameId = tonumber(getProp(game, "GameId", 0)) or 0
+	local placeVer = tonumber(getProp(game, "PlaceVersion", 0)) or 0
 	local accountAge = tonumber(getProp(LocalPlayer, "AccountAge", 0)) or 0
 	local createdEst = os.date("%Y-%m-%d", os.time() - accountAge * 86400)
 	local membership = getProp(LocalPlayer, "MembershipType", nil)
 	local membershipText = (membership and membership.Name) or "None"
-	local verified = getProp(LocalPlayer, "HasVerifiedBadge", false) and "Yes" or "No"
+	local hasVerified = getProp(LocalPlayer, "HasVerifiedBadge", false) == true
 	local locale = tostring(getProp(LocalPlayer, "LocaleId", "Unknown"))
 	local teamObj = getProp(LocalPlayer, "Team", nil)
 	local teamText = (teamObj and teamObj.Name) or "None"
-
-	local accountParagraph = Account:AddParagraph({
-		Title = "",
-		Content = "",
-	})
 	local realAvatarUrl = ("rbxthumb://type=AvatarHeadShot&id=%d&w=420&h=420"):format(userId)
-	local realDisplayName = escapeRich(getProp(LocalPlayer, "DisplayName", LocalPlayer.Name))
-	local realUsername = escapeRich(LocalPlayer.Name)
+	local realDisplayName = tostring(getProp(LocalPlayer, "DisplayName", LocalPlayer.Name))
+	local realUsername = tostring(LocalPlayer.Name)
+	local bannerUrl = placeId > 0
+		and ("rbxthumb://type=GameThumbnail&id=%d&w=768&h=432"):format(placeId)
+		or (gameId > 0 and ("rbxthumb://type=GameIcon&id=%d&w=150&h=150"):format(gameId) or "")
+
+	-- 1. HERO PROFILE CARD
+	local heroCard = makeGlassCard(root, "HeroCard", UDim2.new(1, 0, 0, 148), 16, 0.94, 1)
+	heroCard.ClipsDescendants = true
+
+	local heroBanner = Instance.new("ImageLabel")
+	heroBanner.Name = "Banner"
+	heroBanner.BackgroundColor3 = BlueSix.Theme.Background
+	heroBanner.BackgroundTransparency = 0.45
+	heroBanner.Size = UDim2.new(1, 0, 0, 72)
+	heroBanner.Image = bannerUrl
+	heroBanner.ImageTransparency = 0.38
+	heroBanner.ScaleType = Enum.ScaleType.Crop
+	heroBanner.ZIndex = 2
+	heroBanner.Parent = heroCard
+	table.insert(pUI.fadeBgs, heroBanner)
+
+	local bannerFade = Instance.new("Frame")
+	bannerFade.BackgroundColor3 = BlueSix.Theme.Background
+	bannerFade.BackgroundTransparency = 0
+	bannerFade.BorderSizePixel = 0
+	bannerFade.Size = UDim2.new(1, 0, 0, 74)
+	bannerFade.ZIndex = 3
+	bannerFade.Parent = heroCard
+	local bfGrad = Instance.new("UIGradient")
+	bfGrad.Rotation = 90
+	bfGrad.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.82),
+		NumberSequenceKeypoint.new(0.55, 0.42),
+		NumberSequenceKeypoint.new(1, 0.08),
+	})
+	bfGrad.Parent = bannerFade
+	table.insert(pUI.fadeBgs, bannerFade)
+
+	local onlinePill = Instance.new("Frame")
+	onlinePill.Name = "OnlinePill"
+	onlinePill.AnchorPoint = Vector2.new(1, 0)
+	onlinePill.Position = UDim2.new(1, -12, 0, 10)
+	onlinePill.AutomaticSize = Enum.AutomaticSize.X
+	onlinePill.Size = UDim2.fromOffset(0, 22)
+	onlinePill.BackgroundColor3 = BlueSix.Theme.Island
+	onlinePill.BackgroundTransparency = 0.25
+	onlinePill.BorderSizePixel = 0
+	onlinePill.ZIndex = 5
+	onlinePill.Parent = heroCard
+	corner(onlinePill, UDim.new(1, 0))
+	pad(onlinePill, 0, 0, 9, 10)
+	local opLayout = Instance.new("UIListLayout")
+	opLayout.FillDirection = Enum.FillDirection.Horizontal
+	opLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+	opLayout.Padding = UDim.new(0, 6)
+	opLayout.Parent = onlinePill
+	table.insert(pUI.islandBgs, onlinePill)
+
+	local onlineDot = Instance.new("Frame")
+	onlineDot.BackgroundColor3 = Color3.fromRGB(52, 211, 153)
+	onlineDot.Size = UDim2.fromOffset(7, 7)
+	onlineDot.BorderSizePixel = 0
+	onlineDot.LayoutOrder = 1
+	onlineDot.ZIndex = 6
+	onlineDot.Parent = onlinePill
+	corner(onlineDot, UDim.new(1, 0))
+
+	local onlineLbl = Instance.new("TextLabel")
+	onlineLbl.BackgroundTransparency = 1
+	onlineLbl.AutomaticSize = Enum.AutomaticSize.X
+	onlineLbl.Size = UDim2.fromScale(0, 1)
+	onlineLbl.Font = Enum.Font.RobotoMono
+	onlineLbl.TextSize = 10
+	onlineLbl.TextColor3 = Color3.fromRGB(235, 238, 245)
+	onlineLbl.Text = "Online  •  00:00:00"
+	onlineLbl.LayoutOrder = 2
+	onlineLbl.ZIndex = 6
+	onlineLbl.Parent = onlinePill
+
+	local avatarWrap = Instance.new("Frame")
+	avatarWrap.Name = "AvatarWrap"
+	avatarWrap.BackgroundTransparency = 1
+	avatarWrap.Position = UDim2.fromOffset(16, 30)
+	avatarWrap.Size = UDim2.fromOffset(92, 92)
+	avatarWrap.ZIndex = 5
+	avatarWrap.Parent = heroCard
+
+	local avatarHalo = Instance.new("Frame")
+	avatarHalo.AnchorPoint = Vector2.new(0.5, 0.5)
+	avatarHalo.Position = UDim2.fromScale(0.5, 0.5)
+	avatarHalo.Size = UDim2.fromOffset(90, 90)
+	avatarHalo.BackgroundColor3 = BlueSix.Theme.Surface
+	avatarHalo.BackgroundTransparency = 0.80
+	avatarHalo.BorderSizePixel = 0
+	avatarHalo.ZIndex = 5
+	avatarHalo.Parent = avatarWrap
+	corner(avatarHalo, UDim.new(1, 0))
+	table.insert(pUI.surfaces, avatarHalo)
+
+	local avatarImg = Instance.new("ImageLabel")
+	avatarImg.Name = "Avatar"
+	avatarImg.AnchorPoint = Vector2.new(0.5, 0.5)
+	avatarImg.Position = UDim2.fromScale(0.5, 0.5)
+	avatarImg.Size = UDim2.fromOffset(80, 80)
+	avatarImg.BackgroundColor3 = BlueSix.Theme.Background
+	avatarImg.BackgroundTransparency = 0.15
+	avatarImg.Image = realAvatarUrl
+	avatarImg.ScaleType = Enum.ScaleType.Crop
+	avatarImg.ZIndex = 6
+	avatarImg.Parent = avatarWrap
+	corner(avatarImg, UDim.new(1, 0))
+	table.insert(pUI.fadeBgs, avatarImg)
+
+	local avatarStatus = Instance.new("Frame")
+	avatarStatus.AnchorPoint = Vector2.new(1, 1)
+	avatarStatus.Position = UDim2.new(1, -7, 1, -7)
+	avatarStatus.Size = UDim2.fromOffset(14, 14)
+	avatarStatus.BackgroundColor3 = Color3.fromRGB(52, 211, 153)
+	avatarStatus.BorderSizePixel = 0
+	avatarStatus.ZIndex = 7
+	avatarStatus.Parent = avatarWrap
+	corner(avatarStatus, UDim.new(1, 0))
+
+	task.spawn(function()
+		local ok, url = pcall(function()
+			return Players:GetUserThumbnailAsync(userId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size420x420)
+		end)
+		if ok and url and url ~= "" and ProfileUI.SetRealAvatar then
+			ProfileUI.SetRealAvatar(url)
+		end
+	end)
+
+	local idBlock = Instance.new("Frame")
+	idBlock.Name = "Identity"
+	idBlock.BackgroundTransparency = 1
+	idBlock.Position = UDim2.fromOffset(122, 66)
+	idBlock.Size = UDim2.new(1, -134, 0, 74)
+	idBlock.ZIndex = 5
+	idBlock.Parent = heroCard
+
+	local nameRow = Instance.new("Frame")
+	nameRow.BackgroundTransparency = 1
+	nameRow.Size = UDim2.new(1, 0, 0, 24)
+	nameRow.ZIndex = 5
+	nameRow.Parent = idBlock
+	local nrLayout = Instance.new("UIListLayout")
+	nrLayout.FillDirection = Enum.FillDirection.Horizontal
+	nrLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+	nrLayout.Padding = UDim.new(0, 6)
+	nrLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	nrLayout.Parent = nameRow
+
+	local heroName = makeLabel(nameRow, realDisplayName, 17, Enum.Font.GothamBold, false, nil, UDim2.fromOffset(0, 22), Enum.TextXAlignment.Left, 6)
+	heroName.AutomaticSize = Enum.AutomaticSize.X
+	heroName.LayoutOrder = 1
+
+	if hasVerified then
+		makeBadge(nameRow, "VERIFIED", Color3.fromRGB(56, 189, 248), Color3.fromRGB(125, 211, 252), 2)
+	end
+	if membershipText == "Premium" then
+		makeBadge(nameRow, "PREMIUM", Color3.fromRGB(251, 191, 36), Color3.fromRGB(253, 224, 71), 3)
+	else
+		local mb, ml = makeBadge(nameRow, "STANDARD", BlueSix.Theme.Surface, BlueSix.Theme.SubText, 3)
+		table.insert(pUI.surfaces, mb)
+		table.insert(pUI.subTexts, ml)
+	end
+	local eb, el = makeBadge(nameRow, executorName:upper(), BlueSix.Theme.Surface, BlueSix.Theme.Text, 4)
+	table.insert(pUI.surfaces, eb)
+	table.insert(pUI.texts, el)
+
+	local heroSub = makeLabel(
+		idBlock,
+		("@%s  •  ID: %d"):format(realUsername, userId),
+		11, Enum.Font.Gotham, true,
+		UDim2.fromOffset(0, 24), UDim2.new(1, 0, 0, 16), Enum.TextXAlignment.Left, 6
+	)
+
+	local pillRow = Instance.new("Frame")
+	pillRow.BackgroundTransparency = 1
+	pillRow.Position = UDim2.fromOffset(0, 44)
+	pillRow.Size = UDim2.new(1, 0, 0, 26)
+	pillRow.ZIndex = 5
+	pillRow.Parent = idBlock
+	local prLayout = Instance.new("UIListLayout")
+	prLayout.FillDirection = Enum.FillDirection.Horizontal
+	prLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+	prLayout.Padding = UDim.new(0, 6)
+	prLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	prLayout.Parent = pillRow
+
+	makeActionPill(pillRow, "Copy ID", function() copyValue(userId, "User ID") end, 1)
+	makeActionPill(pillRow, "Copy @User", function() copyValue("@" .. realUsername, "Username") end, 2)
+	makeActionPill(pillRow, "Copy Job", function() copyValue(getProp(game, "JobId", ""), "Job ID") end, 3)
+
+	-- 2. STATS BENTO STRIP (4 KPI tiles)
+	local statsStrip = Instance.new("Frame")
+	statsStrip.Name = "StatsStrip"
+	statsStrip.BackgroundTransparency = 1
+	statsStrip.Size = UDim2.new(1, 0, 0, 66)
+	statsStrip.LayoutOrder = 2
+	statsStrip.ZIndex = 2
+	statsStrip.Parent = root
+
+	local function makeKpiTile(idx, label, value, sub)
+		local tile = makeGlassCard(statsStrip, "Tile_" .. label, UDim2.new(0.25, -6, 1, 0), 14, 0.935, idx)
+		tile.Position = UDim2.new((idx - 1) * 0.25, (idx - 1) * 2, 0, 0)
+		local hit = Instance.new("TextButton")
+		hit.AutoButtonColor = false
+		hit.BackgroundTransparency = 1
+		hit.Text = ""
+		hit.Size = UDim2.fromScale(1, 1)
+		hit.ZIndex = 3
+		hit.Parent = tile
+		pad(tile, 9, 8, 12, 10)
+		makeLabel(tile, string.upper(label), 9, Enum.Font.GothamBold, true, UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 13), Enum.TextXAlignment.Left, 4)
+		local vLbl = makeLabel(tile, value, 15, Enum.Font.GothamBold, false, UDim2.fromOffset(0, 16), UDim2.new(1, 0, 0, 20), Enum.TextXAlignment.Left, 4)
+		local sLbl = makeLabel(tile, sub, 9.5, Enum.Font.Gotham, true, UDim2.fromOffset(0, 38), UDim2.new(1, 0, 0, 13), Enum.TextXAlignment.Left, 4)
+		hit.MouseEnter:Connect(function()
+			if TweenService then pcall(function() TweenService:Create(tile, TweenInfo.new(0.15), { BackgroundTransparency = 0.87 }):Play() end) end
+		end)
+		hit.MouseLeave:Connect(function()
+			if TweenService then pcall(function() TweenService:Create(tile, TweenInfo.new(0.15), { BackgroundTransparency = 0.935 }):Play() end) end
+		end)
+		return vLbl, sLbl
+	end
+
+	makeKpiTile(1, "Account Age", ("%dd"):format(accountAge), "Est. " .. createdEst)
+	local kpiPlayers = makeKpiTile(2, "Players", playerCountText(), "Current server")
+	local kpiPing = makeKpiTile(3, "Latency", "-- ms", "Live ping")
+	local kpiTeam, kpiLocale = makeKpiTile(4, "Team / Locale", teamText, locale)
+
+	-- 3. 2-COLUMN BOTTOM BENTO GRID
+	local bento = Instance.new("Frame")
+	bento.Name = "BentoGrid"
+	bento.BackgroundTransparency = 1
+	bento.Size = UDim2.new(1, 0, 0, 0)
+	bento.AutomaticSize = Enum.AutomaticSize.Y
+	bento.LayoutOrder = 3
+	bento.ZIndex = 2
+	bento.Parent = root
+
+	local leftCol = Instance.new("Frame")
+	leftCol.Name = "LeftCol"
+	leftCol.BackgroundTransparency = 1
+	leftCol.Size = UDim2.new(0.5, -5, 0, 0)
+	leftCol.AutomaticSize = Enum.AutomaticSize.Y
+	leftCol.ZIndex = 2
+	leftCol.Parent = bento
+
+	local rightCol = Instance.new("Frame")
+	rightCol.Name = "RightCol"
+	rightCol.BackgroundTransparency = 1
+	rightCol.Position = UDim2.new(0.5, 5, 0, 0)
+	rightCol.Size = UDim2.new(0.5, -5, 0, 0)
+	rightCol.AutomaticSize = Enum.AutomaticSize.Y
+	rightCol.ZIndex = 2
+	rightCol.Parent = bento
+
+	-- LEFT: Current Experience Card
+	local expCard = makeGlassCard(leftCol, "ExperienceCard", UDim2.new(1, 0, 0, 0), 14, 0.945, 1)
+	expCard.AutomaticSize = Enum.AutomaticSize.Y
+	pad(expCard, 10, 10, 10, 10)
+	local ecLayout = Instance.new("UIListLayout")
+	ecLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	ecLayout.Padding = UDim.new(0, 8)
+	ecLayout.Parent = expCard
+
+	makeLabel(expCard, "CURRENT EXPERIENCE", 10, Enum.Font.GothamBold, true, nil, UDim2.new(1, 0, 0, 14), Enum.TextXAlignment.Left, 4).LayoutOrder = 1
+
+	local artWrap = Instance.new("Frame")
+	artWrap.BackgroundColor3 = BlueSix.Theme.Background
+	artWrap.BackgroundTransparency = 0.35
+	artWrap.Size = UDim2.new(1, 0, 0, 114)
+	artWrap.ClipsDescendants = true
+	artWrap.LayoutOrder = 2
+	artWrap.ZIndex = 3
+	artWrap.Parent = expCard
+	corner(artWrap, 11)
+	table.insert(pUI.fadeBgs, artWrap)
+
+	local expThumb = Instance.new("ImageLabel")
+	expThumb.BackgroundTransparency = 1
+	expThumb.Size = UDim2.fromScale(1, 1)
+	expThumb.Image = bannerUrl
+	expThumb.ScaleType = Enum.ScaleType.Crop
+	expThumb.ZIndex = 3
+	expThumb.Parent = artWrap
+
+	local artScrim = Instance.new("Frame")
+	artScrim.AnchorPoint = Vector2.new(0, 1)
+	artScrim.Position = UDim2.fromScale(0, 1)
+	artScrim.Size = UDim2.new(1, 0, 0, 58)
+	artScrim.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+	artScrim.BackgroundTransparency = 0
+	artScrim.BorderSizePixel = 0
+	artScrim.ZIndex = 4
+	artScrim.Parent = artWrap
+	local asGrad = Instance.new("UIGradient")
+	asGrad.Rotation = 90
+	asGrad.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(1, 0.16),
+	})
+	asGrad.Parent = artScrim
+
+	local expTitle = Instance.new("TextLabel")
+	expTitle.BackgroundTransparency = 1
+	expTitle.Position = UDim2.new(0, 10, 1, -36)
+	expTitle.Size = UDim2.new(1, -20, 0, 18)
+	expTitle.Font = Enum.Font.GothamBold
+	expTitle.TextSize = 13
+	expTitle.TextColor3 = Color3.fromRGB(250, 250, 255)
+	expTitle.TextXAlignment = Enum.TextXAlignment.Left
+	expTitle.TextTruncate = Enum.TextTruncate.AtEnd
+	expTitle.Text = "Loading..."
+	expTitle.ZIndex = 5
+	expTitle.Parent = artWrap
+
+	local expCreator = Instance.new("TextLabel")
+	expCreator.BackgroundTransparency = 1
+	expCreator.Position = UDim2.new(0, 10, 1, -19)
+	expCreator.Size = UDim2.new(1, -20, 0, 14)
+	expCreator.Font = Enum.Font.Gotham
+	expCreator.TextSize = 10
+	expCreator.TextColor3 = Color3.fromRGB(210, 214, 226)
+	expCreator.TextXAlignment = Enum.TextXAlignment.Left
+	expCreator.TextTruncate = Enum.TextTruncate.AtEnd
+	expCreator.Text = "Fetching experience info..."
+	expCreator.ZIndex = 5
+	expCreator.Parent = artWrap
+
+	local metaGrid = Instance.new("Frame")
+	metaGrid.BackgroundTransparency = 1
+	metaGrid.Size = UDim2.new(1, 0, 0, 78)
+	metaGrid.LayoutOrder = 3
+	metaGrid.ZIndex = 3
+	metaGrid.Parent = expCard
+
+	local function makeMetaCell(rowIdx, colIdx, label, val)
+		local cell = makeGlassCard(metaGrid, "Meta_" .. label, UDim2.new(0.5, -3, 0, 36), 10, 0.935, 0)
+		cell.Position = UDim2.new((colIdx - 1) * 0.5, (colIdx - 1) * 3, 0, (rowIdx - 1) * 42)
+		pad(cell, 5, 4, 9, 8)
+		makeLabel(cell, label, 8.5, Enum.Font.GothamBold, true, UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 11), Enum.TextXAlignment.Left, 4)
+		return makeLabel(cell, val, 11, Enum.Font.RobotoMono, false, UDim2.fromOffset(0, 12), UDim2.new(1, 0, 0, 15), Enum.TextXAlignment.Left, 4)
+	end
+
+	makeMetaCell(1, 1, "PLACE ID", tostring(placeId))
+	makeMetaCell(1, 2, "UNIVERSE", tostring(gameId))
+	makeMetaCell(2, 1, "VERSION", "v" .. tostring(placeVer))
+	local metaUpdated = makeMetaCell(2, 2, "UPDATED", "-")
+
+	local fullJobId = tostring(getProp(game, "JobId", ""))
+	local shortJob = fullJobId ~= "" and (string.sub(fullJobId, 1, 18) .. (#fullJobId > 18 and "..." or "")) or "N/A"
+	local jobBtn = Instance.new("TextButton")
+	jobBtn.AutoButtonColor = false
+	jobBtn.Text = ""
+	jobBtn.BackgroundColor3 = BlueSix.Theme.Surface
+	jobBtn.BackgroundTransparency = 0.935
+	jobBtn.BorderSizePixel = 0
+	jobBtn.Size = UDim2.new(1, 0, 0, 28)
+	jobBtn.LayoutOrder = 4
+	jobBtn.ZIndex = 3
+	jobBtn.Parent = expCard
+	corner(jobBtn, 9)
+	pad(jobBtn, 0, 0, 9, 9)
+	wireHover(jobBtn, 0.935, 0.85)
+	makeLabel(jobBtn, "JOB ID", 9, Enum.Font.GothamBold, true, UDim2.fromOffset(0, 0), UDim2.new(0.32, 0, 1, 0), Enum.TextXAlignment.Left, 4)
+	makeLabel(jobBtn, shortJob, 10, Enum.Font.RobotoMono, false, UDim2.fromScale(0.32, 0), UDim2.new(0.68, 0, 1, 0), Enum.TextXAlignment.Right, 4)
+	jobBtn.Activated:Connect(function() copyValue(fullJobId, "Job ID") end)
+	table.insert(pUI.surfaces, jobBtn)
+
+	local expDesc = makeLabel(expCard, "", 10.5, Enum.Font.Gotham, true, nil, UDim2.new(1, 0, 0, 0), Enum.TextXAlignment.Left, 4)
+	expDesc.AutomaticSize = Enum.AutomaticSize.Y
+	expDesc.TextWrapped = true
+	expDesc.TextTruncate = Enum.TextTruncate.None
+	expDesc.Visible = false
+	expDesc.LayoutOrder = 5
+
+	local srvRow = Instance.new("Frame")
+	srvRow.BackgroundTransparency = 1
+	srvRow.Size = UDim2.new(1, 0, 0, 30)
+	srvRow.LayoutOrder = 6
+	srvRow.ZIndex = 3
+	srvRow.Parent = expCard
+
+	local function makeHalfBtn(text, xScale, xOff, onClick)
+		local b = Instance.new("TextButton")
+		b.AutoButtonColor = false
+		b.Name = text
+		b.BackgroundColor3 = BlueSix.Theme.Surface
+		b.BackgroundTransparency = 0.90
+		b.BorderSizePixel = 0
+		b.Position = UDim2.new(xScale, xOff, 0, 0)
+		b.Size = UDim2.new(0.5, -3, 1, 0)
+		b.Font = Enum.Font.GothamMedium
+		b.TextSize = 11
+		b.TextColor3 = BlueSix.Theme.Text
+		b.Text = text
+		b.ZIndex = 4
+		b.Parent = srvRow
+		corner(b, 9)
+		wireHover(b, 0.90, 0.80)
+		b.Activated:Connect(function()
+			pcall(function() BlueSix:PlaySFX("click") end)
+			onClick()
+		end)
+		table.insert(pUI.surfaces, b)
+		table.insert(pUI.texts, b)
+		return b
+	end
+	makeHalfBtn("Server Hop", 0, 0, function()
+		if CoreCleanup.ServerHop then CoreCleanup.ServerHop() end
+	end)
+	makeHalfBtn("Rejoin", 0.5, 3, function()
+		if CoreCleanup.Rejoin then CoreCleanup.Rejoin() end
+	end)
+
+	-- RIGHT: Account Details Card
+	local accCard = makeGlassCard(rightCol, "AccountCard", UDim2.new(1, 0, 0, 0), 14, 0.945, 1)
+	accCard.AutomaticSize = Enum.AutomaticSize.Y
+	pad(accCard, 10, 10, 10, 10)
+	local acLayout = Instance.new("UIListLayout")
+	acLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	acLayout.Padding = UDim.new(0, 5)
+	acLayout.Parent = accCard
+
+	makeLabel(accCard, "ACCOUNT DETAILS", 10, Enum.Font.GothamBold, true, nil, UDim2.new(1, 0, 0, 16), Enum.TextXAlignment.Left, 4).LayoutOrder = 0
+
+	local detailRows = {}
+	local function makeDetailRow(order, key, initialVal, copyLabel, copyRawFn)
+		local r = Instance.new("TextButton")
+		r.AutoButtonColor = false
+		r.Text = ""
+		r.Name = "Row_" .. key
+		r.BackgroundColor3 = BlueSix.Theme.Surface
+		r.BackgroundTransparency = 0.935
+		r.BorderSizePixel = 0
+		r.Size = UDim2.new(1, 0, 0, 30)
+		r.LayoutOrder = order
+		r.ZIndex = 3
+		r.Parent = accCard
+		corner(r, 9)
+		pad(r, 0, 0, 10, 10)
+		wireHover(r, 0.935, 0.85)
+		makeLabel(r, key, 10.5, Enum.Font.Gotham, true, UDim2.fromOffset(0, 0), UDim2.new(0.42, 0, 1, 0), Enum.TextXAlignment.Left, 4)
+		local vLbl = makeLabel(r, initialVal, 10.5, Enum.Font.GothamMedium, false, UDim2.fromScale(0.42, 0), UDim2.new(0.58, 0, 1, 0), Enum.TextXAlignment.Right, 4)
+		table.insert(pUI.surfaces, r)
+		r.Activated:Connect(function()
+			local raw = copyRawFn and copyRawFn() or vLbl.Text
+			if raw ~= "" and raw ~= "Hidden" and raw ~= "@hidden" then
+				copyValue(raw, copyLabel or key)
+			end
+		end)
+		detailRows[key] = vLbl
+		return vLbl
+	end
+
+	local rowDisplay = makeDetailRow(1, "Display Name", realDisplayName, "Display Name", function() return BlueSix.Flags.Hide_Name and "Hidden" or realDisplayName end)
+	local rowUser = makeDetailRow(2, "Username", "@" .. realUsername, "Username", function() return BlueSix.Flags.Hide_Name and "@hidden" or ("@" .. realUsername) end)
+	local rowId = makeDetailRow(3, "User ID", tostring(userId), "User ID", function() return BlueSix.Flags.Hide_Name and "Hidden" or tostring(userId) end)
+	makeDetailRow(4, "Membership", membershipText, "Membership")
+	makeDetailRow(5, "Verified", hasVerified and "Yes" or "No", "Verified status")
+	makeDetailRow(6, "Locale", locale, "Locale")
+	makeDetailRow(7, "Created", "~" .. createdEst, "Account creation date")
+	local rowUrl = makeDetailRow(8, "Profile URL", "roblox.com/users/" .. tostring(userId), "Profile URL", function()
+		return BlueSix.Flags.Hide_Name and "Hidden" or ("https://www.roblox.com/users/" .. tostring(userId) .. "/profile")
+	end)
+
+	task.spawn(function()
+		local ok, info = pcall(function()
+			return game:GetService("MarketplaceService"):GetProductInfo(placeId)
+		end)
+		if ok and type(info) == "table" then
+			expTitle.Text = tostring(info.Name or ("Place " .. tostring(placeId)))
+			if type(info.Creator) == "table" then
+				expCreator.Text = ("by %s (%s)"):format(tostring(info.Creator.Name or "Unknown"), tostring(info.Creator.CreatorType or "User"))
+			else
+				expCreator.Text = "Roblox Experience"
+			end
+			metaUpdated.Text = tostring(info.Updated or "-"):sub(1, 10)
+			local desc = tostring(info.Description or ""):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+			if #desc > 120 then desc = string.sub(desc, 1, 117) .. "..." end
+			if desc ~= "" then
+				expDesc.Text = desc
+				expDesc.Visible = true
+			end
+		else
+			expTitle.Text = "Place " .. tostring(placeId)
+			expCreator.Text = "Roblox Experience"
+		end
+	end)
+
+	coreConnect(Players.PlayerAdded, function() kpiPlayers.Text = playerCountText() end)
+	coreConnect(Players.PlayerRemoving, function() task.defer(function() kpiPlayers.Text = playerCountText() end) end)
+	local okTeamSig, teamSig = pcall(function() return LocalPlayer:GetPropertyChangedSignal("Team") end)
+	if okTeamSig and teamSig then
+		coreConnect(teamSig, function()
+			local t = getProp(LocalPlayer, "Team", nil)
+			kpiTeam.Text = (t and t.Name) or "None"
+		end)
+	end
+
+	local lastTick = -1
+	local function updateLiveStats()
+		onlineLbl.Text = "Online  •  " .. fmtUptime(os.clock() - startClock)
+		local okP, ping = pcall(function() return LocalPlayer:GetNetworkPing() end)
+		if okP and type(ping) == "number" then
+			kpiPing.Text = ("%d ms"):format(math.max(0, math.floor(ping * 1000 + 0.5)))
+		else
+			kpiPing.Text = "-- ms"
+		end
+	end
+	updateLiveStats()
+	if RunService and RunService.RenderStepped then
+		coreConnect(RunService.RenderStepped, function()
+			local now = os.clock()
+			if now - lastTick >= 1 then
+				lastTick = now
+				updateLiveStats()
+			end
+		end)
+	end
+
 	local function renderAccount(hideName, hideAvatar)
-		avatar:Set(hideAvatar and "" or realAvatarUrl)
-		accountParagraph:Set(
-			hideName and "Hidden" or realDisplayName,
-			(
-				"Username: %s\n" ..
-				"User ID: %s\n" ..
-				"Account age: %d days (~%s)\n" ..
-				"Membership: %s\n" ..
-				"Verified badge: %s\n" ..
-				"Locale: %s\n" ..
-				"Team: %s\n" ..
-				"Profile: %s"
-			):format(
-				hideName and "@hidden" or ("@" .. realUsername),
-				hideName and "Hidden" or tostring(userId),
-				accountAge, createdEst,
-				escapeRich(membershipText),
-				verified,
-				escapeRich(locale),
-				escapeRich(teamText),
-				hideName and "Hidden" or ("roblox.com/users/" .. tostring(userId) .. "/profile")
-			)
-		)
+		avatarImg.Image = hideAvatar and "" or realAvatarUrl
+		heroName.Text = hideName and "Hidden" or realDisplayName
+		heroSub.Text = hideName and "@hidden  •  ID: Hidden" or ("@%s  •  ID: %d"):format(realUsername, userId)
+		rowDisplay.Text = hideName and "Hidden" or realDisplayName
+		rowUser.Text = hideName and "@hidden" or ("@" .. realUsername)
+		rowId.Text = hideName and "Hidden" or tostring(userId)
+		rowUrl.Text = hideName and "Hidden" or ("roblox.com/users/" .. tostring(userId))
 	end
 	renderAccount(false, false)
-
-	Account:AddButton({ Name = "Copy User ID", Description = "Copy to clipboard", Callback = function()
-		if setclipboard then setclipboard(tostring(userId)) end
-		BlueSix:Notify({ Title = "Copied", Content = "User ID copied to clipboard", Duration = 2 })
-	end })
-	Account:AddButton({ Name = "Copy Username", Description = "Copy @username", Callback = function()
-		if setclipboard then setclipboard("@" .. tostring(LocalPlayer.Name)) end
-		BlueSix:Notify({ Title = "Copied", Content = "Username copied to clipboard", Duration = 2 })
-	end })
 
 	ProfileUI.RenderAccount = renderAccount
 	ProfileUI.SetRealAvatar = function(url)
 		realAvatarUrl = url
-		if not (BlueSix.Flags.Hide_Avatar == true) then avatar:Set(url) end
+		if not (BlueSix.Flags.Hide_Avatar == true) then avatarImg.Image = url end
 	end
+
+	BlueSix:OnThemeChanged(function()
+		pcall(function()
+			for _, obj in ipairs(pUI.surfaces) do if obj and obj.Parent then obj.BackgroundColor3 = BlueSix.Theme.Surface end end
+			for _, obj in ipairs(pUI.texts) do if obj and obj.Parent then obj.TextColor3 = BlueSix.Theme.Text end end
+			for _, obj in ipairs(pUI.subTexts) do if obj and obj.Parent then obj.TextColor3 = BlueSix.Theme.SubText end end
+			for _, obj in ipairs(pUI.fadeBgs) do if obj and obj.Parent then obj.BackgroundColor3 = BlueSix.Theme.Background end end
+			for _, obj in ipairs(pUI.islandBgs) do if obj and obj.Parent then obj.BackgroundColor3 = BlueSix.Theme.Island end end
+			kpiLocale.Text = locale
+		end)
+	end)
 end
 
 -- Home
