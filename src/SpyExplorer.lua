@@ -3,7 +3,7 @@
 	Completely separate from BlueSix-Library — loads BlueSix.lua externally via loadstring.
 
 	Core upgrades:
-	- Self-contained 55 monochrome 2D icons (tabs, actions, Roblox classes, tree disclosure, grip, resize) registered via UI:AddIcon
+	- Self-contained 54 monochrome 2D icons (tabs, actions, Roblox classes, tree disclosure, resize) registered via UI:AddIcon
 	- Collision-free UID Remote Spy + re-entrancy guard (zero double logs across dual hooks)
 	- Per-argument Ignore & Block (Hydroxide), caller stack traceback, hook snippet generator
 	- DataToCode v2 serializer (nil-hole safe unpack, PhysicalProperties, Axes, Faces, DateTime, buffer)
@@ -1668,6 +1668,7 @@ do
 		-- CanvasGroup Card body (matches BlueSix Window.Body so all controls fade together smoothly)
 		local card = Instance.new("CanvasGroup")
 		card.Name = spec.id .. "Card"
+		card.Active = true
 		card.BackgroundColor3 = UI.Theme.Surface
 		card.BackgroundTransparency = baseT
 		card.BorderSizePixel = 0
@@ -1722,25 +1723,6 @@ do
 		body.ZIndex = 3
 		body.Parent = card
 
-		-- Subtle drag-grip button shown when docked
-		local gripSz = spec.gripSize or UDim2.fromOffset(18, 18)
-		local gripPos = spec.gripPos or UDim2.new(1, -22, 0, 5)
-		local gripBtn = Instance.new("TextButton")
-		gripBtn.Name = "DragGrip"
-		gripBtn.AutoButtonColor = false
-		gripBtn.Text = ""
-		gripBtn.BackgroundColor3 = UI.Theme.Surface
-		gripBtn.BackgroundTransparency = 0.90
-		gripBtn.BorderSizePixel = 0
-		gripBtn.Position = gripPos
-		gripBtn.Size = gripSz
-		gripBtn.ZIndex = 8
-		gripBtn.Parent = body
-		App.Corner(gripBtn, 6)
-		attachDynamicFx(gripBtn, 0.90, 0.72, 0.88)
-		table.insert(App.ThemeRefs.surfaces, gripBtn)
-		App.MakeIconImg(gripBtn, "act_grip", UDim2.new(0.5, -6, 0.5, -6), 12, UI.Theme.SubText, 9, false, 0.12)
-
 		-- Bottom-right resize handle (visible ONLY when detached)
 		local resizeGrip = Instance.new("TextButton")
 		resizeGrip.Name = "ResizeGrip"
@@ -1773,7 +1755,6 @@ do
 			Body = body,
 			Shadow = shadow,
 			FloatBar = floatBar,
-			GripBtn = gripBtn,
 			ResizeGrip = resizeGrip,
 			Placeholder = ph,
 			PhTitle = phTitle,
@@ -1816,7 +1797,6 @@ do
 			sheen.Visible = true
 			floatBar.Visible = true
 			resizeGrip.Visible = true
-			gripBtn.Visible = false
 			card.Parent = main
 			card.BackgroundColor3 = UI.Theme.Background
 			card.BackgroundTransparency = getGlassAlpha()
@@ -1860,7 +1840,6 @@ do
 				resizeGrip.Visible = false
 				ph.Visible = false
 				ctrl.PhHL = false
-				gripBtn.Visible = true
 				cardCorner.CornerRadius = UDim.new(0, radius)
 				card.Parent = host
 				card.BackgroundColor3 = UI.Theme.Surface
@@ -1906,7 +1885,6 @@ do
 			}
 		end
 
-		gripBtn.InputBegan:Connect(beginMove)
 		floatBar.InputBegan:Connect(beginMove)
 		card.InputBegan:Connect(function(input)
 			if ctrl.Docked and isPointerDownType(input.UserInputType) then
@@ -2048,18 +2026,17 @@ do
 		id = "Toolbar", title = "Spy Toolbar", icon = "act_live",
 		parent = panel, pos = UDim2.fromOffset(0, 0), size = UDim2.new(1, 0, 0, 34),
 		radius = 10, transp = 0.94, compact = true,
-		gripPos = UDim2.fromOffset(5, 5), gripSize = UDim2.fromOffset(18, 24),
 		rightGutter = 24, bottomGutter = 6,
 		minSize = Vector2.new(560, 78), defFloatSize = Vector2.new(740, 80),
 	})
 	local topBar = sUI.dock.Toolbar.Body
-	sUI.toggleBtn, sUI.toggleIco = App.MakeIconBtn(topBar, "SpyState", "act_play", "ON", UDim2.fromOffset(26, 5), UDim2.fromOffset(56, 24), function()
+	sUI.toggleBtn, sUI.toggleIco = App.MakeIconBtn(topBar, "SpyState", "act_play", "ON", UDim2.fromOffset(6, 5), UDim2.fromOffset(58, 24), function()
 		if UI.Options.Spy_Enabled then UI.Options.Spy_Enabled:Set(not S.Enabled)
 		else S.Enabled = not S.Enabled; if S.Enabled then S.InstallHooks() else S.Unhook() end; sUI.refreshStatus() end
 	end, { IdleT = 0.86, IconSize = 12 })
 	App.SetPillActive(sUI.toggleBtn, true)
 
-	local fx = 86
+	local fx = 70
 	for _, fSpec in ipairs({
 		{ id = "All", lbl = "All", w = 34 },
 		{ id = "RemoteEvent", lbl = "RE", w = 34 },
@@ -2095,12 +2072,11 @@ do
 		id = "Remotes", title = "Remotes", icon = "spy_tab",
 		parent = panel, pos = UDim2.fromOffset(0, 40), size = UDim2.new(0.36, -4, 1, -40),
 		radius = 12, transp = 0.945,
-		gripPos = UDim2.fromOffset(6, 4), gripSize = UDim2.fromOffset(16, 16),
 		bottomGutter = 20,
 		minSize = Vector2.new(250, 190), defFloatSize = Vector2.new(340, 410),
 	})
 	local leftPane = sUI.dock.Remotes.Body
-	sUI.statsLbl = App.MakeLabel(leftPane, "Remotes (0)  •  Calls (0)", 10, Enum.Font.RobotoMono, true, UDim2.fromOffset(26, 4), UDim2.new(1, -104, 0, 18), Enum.TextXAlignment.Left, 4)
+	sUI.statsLbl = App.MakeLabel(leftPane, "Remotes (0)  •  Calls (0)", 10, Enum.Font.RobotoMono, true, UDim2.fromOffset(10, 4), UDim2.new(1, -86, 0, 18), Enum.TextXAlignment.Left, 4)
 	sUI.resetRulesBtn = App.MakePill(leftPane, "ResetRulesBtn", "Reset Rules", UDim2.new(1, -78, 0, 3), UDim2.fromOffset(72, 18), function()
 		S.ClearRules()
 		sUI.renderAll()
@@ -2123,7 +2099,6 @@ do
 		id = "Controls", title = "Controls", icon = "act_code",
 		parent = rightPane, pos = UDim2.fromOffset(0, 0), size = UDim2.new(1, 0, 0, 72),
 		radius = 12, transp = 0.945,
-		gripPos = UDim2.new(1, -24, 0, 7), gripSize = UDim2.fromOffset(18, 18),
 		rightGutter = 24, bottomGutter = 8,
 		minSize = Vector2.new(510, 118), defFloatSize = Vector2.new(580, 122),
 	})
@@ -2139,13 +2114,13 @@ do
 	App.Corner(sUI.selBadge, 8)
 	sUI.selIco = App.MakeIconImg(sUI.selBadge, "cls_re", UDim2.fromOffset(4, 4), 20, Color3.fromRGB(251, 191, 36), 5, false, 0)
 
-	sUI.selTitle = App.MakeLabel(hdrCard, "No remote selected", 13, Enum.Font.GothamBold, false, UDim2.fromOffset(44, 6), UDim2.new(1, -74, 0, 17), Enum.TextXAlignment.Left, 4)
+	sUI.selTitle = App.MakeLabel(hdrCard, "No remote selected", 13, Enum.Font.GothamBold, false, UDim2.fromOffset(44, 6), UDim2.new(1, -54, 0, 17), Enum.TextXAlignment.Left, 4)
 	sUI.selPathBtn = Instance.new("TextButton")
 	sUI.selPathBtn.Name = "SelPathBtn"
 	sUI.selPathBtn.AutoButtonColor = false
 	sUI.selPathBtn.BackgroundTransparency = 1
 	sUI.selPathBtn.Position = UDim2.fromOffset(44, 22)
-	sUI.selPathBtn.Size = UDim2.new(1, -74, 0, 15)
+	sUI.selPathBtn.Size = UDim2.new(1, -54, 0, 15)
 	sUI.selPathBtn.Font = Enum.Font.RobotoMono
 	sUI.selPathBtn.TextSize = 9.5
 	sUI.selPathBtn.TextXAlignment = Enum.TextXAlignment.Left
@@ -2218,19 +2193,17 @@ do
 		id = "Calls", title = "Call History", icon = "act_refresh",
 		parent = rightPane, pos = UDim2.fromOffset(0, 78), size = UDim2.new(1, 0, 0, 82),
 		radius = 12, transp = 0.945,
-		gripPos = UDim2.new(1, -22, 0, 5), gripSize = UDim2.fromOffset(16, 16),
 		bottomGutter = 20,
 		minSize = Vector2.new(280, 130), defFloatSize = Vector2.new(500, 210),
 	})
 	local callCard = sUI.dock.Calls.Body
-	sUI.callScroll = App.MakeScroll(callCard, UDim2.fromOffset(4, 4), UDim2.new(1, -28, 1, -8), 3, 3, 4)
+	sUI.callScroll = App.MakeScroll(callCard, UDim2.fromOffset(4, 4), UDim2.new(1, -8, 1, -8), 3, 3, 4)
 
 	-- Inspector Card (Dockable & Resizable — 5 Sub-Tabs: Script | Args | Hook | Caller | Info)
 	sUI.dock.Inspector = Dock.Register({
 		id = "Inspector", title = "Inspector", icon = "act_copy",
 		parent = rightPane, pos = UDim2.fromOffset(0, 166), size = UDim2.new(1, 0, 1, -166),
 		radius = 12, transp = 0.945,
-		gripPos = UDim2.new(1, -132, 0, 7), gripSize = UDim2.fromOffset(20, 20),
 		bottomGutter = 20,
 		minSize = Vector2.new(430, 220), defFloatSize = Vector2.new(560, 340),
 	})
@@ -3155,12 +3128,11 @@ do
 		id = "ExpToolbar", title = "Explorer Toolbar", icon = "act_search", tab = App.Tabs.Explorer,
 		parent = panel, pos = UDim2.fromOffset(0, 0), size = UDim2.new(1, 0, 0, 34),
 		radius = 10, transp = 0.94, compact = true,
-		gripPos = UDim2.fromOffset(5, 5), gripSize = UDim2.fromOffset(18, 24),
 		rightGutter = 24, bottomGutter = 6,
 		minSize = Vector2.new(540, 78), defFloatSize = Vector2.new(740, 80),
 	})
 	local topBar = eUI.dock.Toolbar.Body
-	eUI.searchBox = App.MakeBox(topBar, "Search name, is:Part, prop:X<1, attr:K, tag:T", UDim2.fromOffset(27, 5), UDim2.new(1, -235, 0, 24), 4, true)
+	eUI.searchBox = App.MakeBox(topBar, "Search name, is:Part, prop:X<1, attr:K, tag:T", UDim2.fromOffset(6, 5), UDim2.new(1, -214, 0, 24), 4, true)
 	eUI.searchBox:GetPropertyChangedSignal("Text"):Connect(function()
 		E.Search = eUI.searchBox.Text or ""
 		E.RebuildFlat()
@@ -3193,7 +3165,6 @@ do
 		id = "ExpCrumbs", title = "Quick Jump", icon = "exp_tab", tab = App.Tabs.Explorer,
 		parent = panel, pos = UDim2.fromOffset(0, 39), size = UDim2.new(1, 0, 0, 24),
 		radius = 8, transp = 0.945, compact = true,
-		gripPos = UDim2.fromOffset(4, 3), gripSize = UDim2.fromOffset(16, 18),
 		rightGutter = 24, bottomGutter = 6,
 		minSize = Vector2.new(420, 68), defFloatSize = Vector2.new(640, 70),
 	})
@@ -3201,8 +3172,8 @@ do
 	local crumbHolder = Instance.new("Frame")
 	crumbHolder.Name = "CrumbTrail"
 	crumbHolder.BackgroundTransparency = 1
-	crumbHolder.Position = UDim2.fromOffset(24, 2)
-	crumbHolder.Size = UDim2.new(1, -122, 1, -4)
+	crumbHolder.Position = UDim2.fromOffset(6, 2)
+	crumbHolder.Size = UDim2.new(1, -104, 1, -4)
 	crumbHolder.ClipsDescendants = true
 	crumbHolder.ZIndex = 4
 	crumbHolder.Parent = crumbBar
@@ -3271,7 +3242,6 @@ do
 		id = "ExpTree", title = "Hierarchy Tree", icon = "exp_tab", tab = App.Tabs.Explorer,
 		parent = panel, pos = UDim2.fromOffset(0, 68), size = UDim2.new(0.44, -4, 1, -68),
 		radius = 12, transp = 0.945,
-		gripPos = UDim2.new(1, -20, 0, 5), gripSize = UDim2.fromOffset(16, 16),
 		bottomGutter = 20,
 		minSize = Vector2.new(260, 220), defFloatSize = Vector2.new(360, 420),
 	})
@@ -3282,7 +3252,7 @@ do
 	treeScroll.BackgroundTransparency = 1
 	treeScroll.BorderSizePixel = 0
 	treeScroll.Position = UDim2.fromOffset(4, 4)
-	treeScroll.Size = UDim2.new(1, -24, 1, -8)
+	treeScroll.Size = UDim2.new(1, -8, 1, -8)
 	treeScroll.ScrollBarThickness = 3
 	treeScroll.ScrollBarImageColor3 = UI.Theme.SubText
 	treeScroll.ScrollBarImageTransparency = 0.5
@@ -3418,7 +3388,6 @@ do
 		id = "ExpInspector", title = "Instance Inspector", icon = "act_code", tab = App.Tabs.Explorer,
 		parent = panel, pos = UDim2.new(0.44, 4, 0, 68), size = UDim2.new(0.56, -4, 1, -68),
 		radius = 12, transp = 0.945,
-		gripPos = UDim2.new(1, -154, 0, 13), gripSize = UDim2.fromOffset(18, 18),
 		bottomGutter = 20,
 		minSize = Vector2.new(420, 240), defFloatSize = Vector2.new(540, 400),
 	})
@@ -3434,8 +3403,8 @@ do
 	App.Corner(eUI.iBadge, 8)
 	eUI.iIco = App.MakeIconImg(eUI.iBadge, "cls_service", UDim2.fromOffset(5, 5), 20, Color3.fromRGB(190, 200, 220), 5, false, 0)
 
-	eUI.iTitle = App.MakeLabel(inspPane, "Select an instance", 13.5, Enum.Font.GothamBold, false, UDim2.fromOffset(48, 7), UDim2.new(1, -206, 0, 18), Enum.TextXAlignment.Left, 4)
-	eUI.iSub = App.MakeLabel(inspPane, "Click any node in the Explorer tree", 9.5, Enum.Font.RobotoMono, true, UDim2.fromOffset(48, 25), UDim2.new(1, -206, 0, 14), Enum.TextXAlignment.Left, 4)
+	eUI.iTitle = App.MakeLabel(inspPane, "Select an instance", 13.5, Enum.Font.GothamBold, false, UDim2.fromOffset(48, 7), UDim2.new(1, -182, 0, 18), Enum.TextXAlignment.Left, 4)
+	eUI.iSub = App.MakeLabel(inspPane, "Click any node in the Explorer tree", 9.5, Enum.Font.RobotoMono, true, UDim2.fromOffset(48, 25), UDim2.new(1, -182, 0, 14), Enum.TextXAlignment.Left, 4)
 
 	App.MakeIconBtn(inspPane, "CopyPathBtn", "act_copy", "Path", UDim2.new(1, -128, 0, 11), UDim2.fromOffset(58, 22), function()
 		if E.Selected then App.CopyText(Ser.InstanceToPath(E.Selected), "Instance path") end
