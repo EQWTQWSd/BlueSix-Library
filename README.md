@@ -2,11 +2,16 @@
 
 Borderless frosted-glass (acrylic blur) UI library for Roblox executors, with a monochrome 2D icon tab bar, hover spotlight feedback, Dynamic-Island status bar morph on close, embedded PNG icons, live theming, and config saving.
 
+<p align="center">
+  <img src="assets/preview.png" alt="BlueSix UI Preview" width="100%" />
+</p>
+
 ## Folder Structure
 
 | Path | Description |
 | :--- | :--- |
-| `dist/BlueSix_Demo.lua` | Standalone demo script (library + all 10 tabs bundled) — paste straight into your executor to preview |
+| `dist/BlueSix_API.lua` | Extensible hub + Core API (comment-stripped, headings kept) for `loadstring` |
+| `dist/BlueSix_Demo.lua` | Standalone demo script (library + all 11 tabs bundled) — paste straight into your executor to preview |
 | `dist/BlueSix.lua` | Pure standalone UI library (`return Library`) with all PNG assets embedded |
 | `src/BlueSixLib.lua` | Unbundled library source |
 | `src/Example.lua` | Example / template script wiring all 10 tabs |
