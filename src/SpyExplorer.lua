@@ -3,7 +3,7 @@
 	Completely separate from BlueSix-Library — loads BlueSix.lua externally via loadstring.
 
 	Core upgrades:
-	- Self-contained 55 monochrome 2D icons (tabs, actions, Roblox classes, tree disclosure, resize, pick) registered via UI:AddIcon
+	- Self-contained 56 monochrome 2D icons (tabs, actions, Roblox classes, tree disclosure, resize, pick) registered via UI:AddIcon
 	- Collision-free UID Remote Spy + re-entrancy guard (zero double logs across dual hooks)
 	- Per-argument Ignore & Block (Hydroxide), caller stack traceback, hook snippet generator
 	- DataToCode v2 serializer (nil-hole safe unpack, PhysicalProperties, Axes, Faces, DateTime, buffer)
@@ -351,6 +351,9 @@ do
 		SpotLight               = { "cls_light",        Color3.fromRGB(253, 224, 71) },
 		SurfaceLight            = { "cls_light",        Color3.fromRGB(253, 224, 71) },
 		Tool                    = { "cls_tool",         Color3.fromRGB(251, 146, 60) },
+		Accessory               = { "cls_accessory",    Color3.fromRGB(45, 212, 191) },
+		Hat                     = { "cls_accessory",    Color3.fromRGB(45, 212, 191) },
+		Accoutrement            = { "cls_accessory",    Color3.fromRGB(45, 212, 191) },
 		ProximityPrompt         = { "cls_prompt",       Color3.fromRGB(45, 212, 191) },
 		ClickDetector           = { "cls_prompt",       Color3.fromRGB(45, 212, 191) },
 		DragDetector            = { "cls_prompt",       Color3.fromRGB(45, 212, 191) },
@@ -379,6 +382,7 @@ do
 			return "cls_gui", Color3.fromRGB(244, 114, 182)
 		end
 		if c:find("Part", 1, true) or c == "UnionOperation" then return "cls_part", Color3.fromRGB(196, 206, 224) end
+		if c:find("Accessory", 1, true) or c == "Accoutrement" then return "cls_accessory", Color3.fromRGB(45, 212, 191) end
 		if c:find("Script", 1, true) then return "cls_script", Color3.fromRGB(248, 113, 113) end
 		if c:sub(1, 7) == "Starter" then return "cls_starter", Color3.fromRGB(244, 114, 182) end
 		if c:sub(1, 10) == "Replicated" then return "cls_storage", Color3.fromRGB(34, 211, 238) end

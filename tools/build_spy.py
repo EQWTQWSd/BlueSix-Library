@@ -2,7 +2,7 @@
 BlueSix Spy & Workspace Explorer standalone build pipeline
 ---------------------------------------------------------
 Completely separate from BlueSix-Library (tools/build.py).
-1. Renders 55 monochrome 2D icons (assets/spy_svg/*.svg -> assets/spy_icons/*.png, 64x64 white)
+1. Renders 56 monochrome 2D icons (assets/spy_svg/*.svg -> assets/spy_icons/*.png, 64x64 white)
 2. Embeds PNGs as Base64 into src/SpyExplorer.lua (--@@SPY_ICONS@@)
 3. Writes standalone dist/BlueSix_SpyExplorer.lua (still loads BlueSix.lua externally via loadstring)
 
@@ -243,6 +243,10 @@ SPY_ICONS = {
     "cls_coregui": """
         <path d="M12 3 4.5 6.2v5.6c0 4.6 3.1 8.1 7.5 9.4 4.4-1.3 7.5-4.8 7.5-9.4V6.2z"/>
         <path d="M9.5 12l2 2 3.8-4"/>""",
+    "cls_accessory": """
+        <path d="M5.5 14.5C5.5 10.1 8.4 6.5 12 6.5s6.5 3.6 6.5 8"/>
+        <path d="M2.8 14.5h18.4c.5 0 .8.4.8.9 0 1.4-4.5 2.6-10 2.6s-10-1.2-10-2.6c0-.5.3-.9.8-.9z" fill="#fff" fill-opacity="0.28"/>
+        <circle cx="12" cy="5.2" r="1.4" fill="#fff" stroke="none"/>""",
 }
 
 
