@@ -1535,7 +1535,8 @@ do
 
 	local function isOverSlot(ctrl, pt)
 		local win = App.Window
-		if not (win and win.Opened and App.Tabs.Spy and App.Tabs.Spy.Active) then
+		local tab = ctrl.Tab or App.Tabs.Spy
+		if not (win and win.Opened and tab and tab.Active) then
 			return false
 		end
 		if win.Main and win.Main.Visible == false then return false end
@@ -1626,10 +1627,12 @@ do
 
 		local phTitle, phHint, phDockPos, phDockSz
 		if layoutMode == "compact" then
-			App.MakeIconImg(ph, spec.icon or "act_live", UDim2.new(0, 10, 0.5, -7), 14, UI.Theme.SubText, 3, false, 0.12)
+			local icoSz = math.min(14, math.max(10, slotH - 10))
+			local btnH = math.min(20, math.max(16, slotH - 6))
+			App.MakeIconImg(ph, spec.icon or "act_live", UDim2.new(0, 10, 0.5, -icoSz / 2), icoSz, UI.Theme.SubText, 3, false, 0.12)
 			phTitle = App.MakeLabel(ph, spec.title .. " is outside", 10.5, Enum.Font.GothamMedium, true, UDim2.fromOffset(30, 0), UDim2.new(1, -116, 1, 0), Enum.TextXAlignment.Left, 3)
 			phHint = phTitle
-			phDockPos, phDockSz = UDim2.new(1, -78, 0.5, -10), UDim2.fromOffset(70, 20)
+			phDockPos, phDockSz = UDim2.new(1, -78, 0.5, -btnH / 2), UDim2.fromOffset(70, btnH)
 		elseif layoutMode == "row" then
 			local icoWrap = Instance.new("Frame")
 			icoWrap.BackgroundColor3 = UI.Theme.Surface
@@ -1816,6 +1819,7 @@ do
 		local ctrl = {
 			Id = spec.id,
 			Title = spec.title,
+			Tab = spec.tab or App.Tabs.Spy,
 			Host = host,
 			Main = main,
 			Scale = mScale,
@@ -3199,9 +3203,18 @@ do
 		if E.OnSelectedChanged then E.OnSelectedChanged() end
 	end
 
-	-- Explorer Toolbar
-	local topBar = App.MakeGlass(panel, "ExpToolbar", UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 34), 10, 0.94, 3)
-	eUI.searchBox = App.MakeBox(topBar, "Search name, is:Part, prop:X<1, attr:K, tag:T", UDim2.fromOffset(6, 5), UDim2.new(1, -214, 0, 24), 4, true)
+	-- Explorer Toolbar (Dockable & Resizable)
+	eUI.dock = {}
+	eUI.dock.Toolbar = App.SpyDock.Register({
+		id = "ExpToolbar", title = "Explorer Toolbar", icon = "act_search", tab = App.Tabs.Explorer,
+		parent = panel, pos = UDim2.fromOffset(0, 0), size = UDim2.new(1, 0, 0, 34),
+		radius = 10, transp = 0.94, compact = true,
+		gripPos = UDim2.fromOffset(5, 5), gripSize = UDim2.fromOffset(18, 24),
+		rightGutter = 24, bottomGutter = 6,
+		minSize = Vector2.new(540, 78), defFloatSize = Vector2.new(740, 80),
+	})
+	local topBar = eUI.dock.Toolbar.Body
+	eUI.searchBox = App.MakeBox(topBar, "Search name, is:Part, prop:X<1, attr:K, tag:T", UDim2.fromOffset(27, 5), UDim2.new(1, -235, 0, 24), 4, true)
 	eUI.searchBox:GetPropertyChangedSignal("Text"):Connect(function()
 		E.Search = eUI.searchBox.Text or ""
 		E.RebuildFlat()
@@ -3229,13 +3242,21 @@ do
 		E.RebuildFlat()
 	end, { IconSize = 15 })
 
-	-- Quick-Jump / Breadcrumb Bar
-	local crumbBar = App.MakeGlass(panel, "CrumbBar", UDim2.fromOffset(0, 39), UDim2.new(1, 0, 0, 24), 8, 0.945, 3)
+	-- Quick-Jump / Breadcrumb Bar (Dockable & Resizable)
+	eUI.dock.Crumbs = App.SpyDock.Register({
+		id = "ExpCrumbs", title = "Quick Jump", icon = "exp_tab", tab = App.Tabs.Explorer,
+		parent = panel, pos = UDim2.fromOffset(0, 39), size = UDim2.new(1, 0, 0, 24),
+		radius = 8, transp = 0.945, compact = true,
+		gripPos = UDim2.fromOffset(4, 3), gripSize = UDim2.fromOffset(16, 18),
+		rightGutter = 24, bottomGutter = 6,
+		minSize = Vector2.new(420, 68), defFloatSize = Vector2.new(640, 70),
+	})
+	local crumbBar = eUI.dock.Crumbs.Body
 	local crumbHolder = Instance.new("Frame")
 	crumbHolder.Name = "CrumbTrail"
 	crumbHolder.BackgroundTransparency = 1
-	crumbHolder.Position = UDim2.fromOffset(6, 2)
-	crumbHolder.Size = UDim2.new(1, -104, 1, -4)
+	crumbHolder.Position = UDim2.fromOffset(24, 2)
+	crumbHolder.Size = UDim2.new(1, -122, 1, -4)
 	crumbHolder.ClipsDescendants = true
 	crumbHolder.ZIndex = 4
 	crumbHolder.Parent = crumbBar
@@ -3299,15 +3320,23 @@ do
 		end
 	end
 
-	-- Virtualized Tree Pane (0.44 width)
-	local treePane = App.MakeGlass(panel, "TreePane", UDim2.fromOffset(0, 68), UDim2.new(0.44, -4, 1, -68), 12, 0.945, 2)
+	-- Virtualized Tree Pane (Dockable & Resizable — 0.44 width)
+	eUI.dock.Tree = App.SpyDock.Register({
+		id = "ExpTree", title = "Hierarchy Tree", icon = "exp_tab", tab = App.Tabs.Explorer,
+		parent = panel, pos = UDim2.fromOffset(0, 68), size = UDim2.new(0.44, -4, 1, -68),
+		radius = 12, transp = 0.945,
+		gripPos = UDim2.new(1, -20, 0, 5), gripSize = UDim2.fromOffset(16, 16),
+		bottomGutter = 20,
+		minSize = Vector2.new(260, 220), defFloatSize = Vector2.new(360, 420),
+	})
+	local treePane = eUI.dock.Tree.Body
 	local treeScroll = Instance.new("ScrollingFrame")
 	treeScroll.Name = "VirtualTreeScroll"
 	treeScroll.Active = true
 	treeScroll.BackgroundTransparency = 1
 	treeScroll.BorderSizePixel = 0
 	treeScroll.Position = UDim2.fromOffset(4, 4)
-	treeScroll.Size = UDim2.new(1, -8, 1, -8)
+	treeScroll.Size = UDim2.new(1, -24, 1, -8)
 	treeScroll.ScrollBarThickness = 3
 	treeScroll.ScrollBarImageColor3 = UI.Theme.SubText
 	treeScroll.ScrollBarImageTransparency = 0.5
@@ -3438,8 +3467,16 @@ do
 	E.OnTreeChanged = renderVisibleTree
 	treeScroll:GetPropertyChangedSignal("CanvasPosition"):Connect(renderVisibleTree)
 
-	-- Right Pane: Deep Inspector (0.56 width)
-	local inspPane = App.MakeGlass(panel, "InspPane", UDim2.new(0.44, 4, 0, 68), UDim2.new(0.56, -4, 1, -68), 12, 0.945, 2)
+	-- Right Pane: Deep Inspector (Dockable & Resizable — 0.56 width)
+	eUI.dock.Inspector = App.SpyDock.Register({
+		id = "ExpInspector", title = "Instance Inspector", icon = "act_code", tab = App.Tabs.Explorer,
+		parent = panel, pos = UDim2.new(0.44, 4, 0, 68), size = UDim2.new(0.56, -4, 1, -68),
+		radius = 12, transp = 0.945,
+		gripPos = UDim2.new(1, -154, 0, 13), gripSize = UDim2.fromOffset(18, 18),
+		bottomGutter = 20,
+		minSize = Vector2.new(420, 240), defFloatSize = Vector2.new(540, 400),
+	})
+	local inspPane = eUI.dock.Inspector.Body
 	eUI.iBadge = Instance.new("Frame")
 	eUI.iBadge.BackgroundColor3 = Color3.fromRGB(190, 200, 220)
 	eUI.iBadge.BackgroundTransparency = 0.82
@@ -3451,8 +3488,8 @@ do
 	App.Corner(eUI.iBadge, 8)
 	eUI.iIco = App.MakeIconImg(eUI.iBadge, "cls_service", UDim2.fromOffset(5, 5), 20, Color3.fromRGB(190, 200, 220), 5, false, 0)
 
-	eUI.iTitle = App.MakeLabel(inspPane, "Select an instance", 13.5, Enum.Font.GothamBold, false, UDim2.fromOffset(48, 7), UDim2.new(1, -182, 0, 18), Enum.TextXAlignment.Left, 4)
-	eUI.iSub = App.MakeLabel(inspPane, "Click any node in the Explorer tree", 9.5, Enum.Font.RobotoMono, true, UDim2.fromOffset(48, 25), UDim2.new(1, -182, 0, 14), Enum.TextXAlignment.Left, 4)
+	eUI.iTitle = App.MakeLabel(inspPane, "Select an instance", 13.5, Enum.Font.GothamBold, false, UDim2.fromOffset(48, 7), UDim2.new(1, -206, 0, 18), Enum.TextXAlignment.Left, 4)
+	eUI.iSub = App.MakeLabel(inspPane, "Click any node in the Explorer tree", 9.5, Enum.Font.RobotoMono, true, UDim2.fromOffset(48, 25), UDim2.new(1, -206, 0, 14), Enum.TextXAlignment.Left, 4)
 
 	App.MakeIconBtn(inspPane, "CopyPathBtn", "act_copy", "Path", UDim2.new(1, -128, 0, 11), UDim2.fromOffset(58, 22), function()
 		if E.Selected then App.CopyText(Ser.InstanceToPath(E.Selected), "Instance path") end
@@ -4166,9 +4203,9 @@ do
 	end })
 
 	local SessionSec = Tabs.Settings:AddSection({ Name = "Session", Side = "Right" })
-	SessionSec:AddButton({ Name = "Dock all Spy panels", Description = "Return all detached Spy HUDs to base UI", Callback = function()
+	SessionSec:AddButton({ Name = "Dock all floating HUDs", Description = "Return all Spy & Explorer HUDs to base UI", Callback = function()
 		if App.SpyDock and App.SpyDock.DockAll then App.SpyDock.DockAll() end
-		UI:Notify({ Title = "Spy HUD", Content = "All panels docked back", Duration = 2 })
+		UI:Notify({ Title = "BlueSix HUD", Content = "All panels docked back", Duration = 2 })
 	end })
 	SessionSec:AddButton({ Name = "Unload & unhook all", Description = "Restores hooks and destroys UI", Callback = function()
 		UI:Unload()
