@@ -17,7 +17,38 @@ Borderless frosted-glass (acrylic blur) UI library for Roblox executors, with a 
 | `assets/pill_shadow.png` | 256×256 white 9-slice pill halo for the Dynamic Island |
 | `tools/build.py` | Asset renderer & bundler script |
 
-## Quick Start
+## Quick Start (GitHub Loadstring)
+
+```lua
+-- Full BlueSix Hub + Core API (add tabs/features/hooks outside loadstring)
+local BlueSix = loadstring(game:HttpGet("https://raw.githubusercontent.com/EQWTQWSd/BlueSix-Library/main/dist/BlueSix_API.lua"))()
+
+-- Or pure standalone UI library only
+local UI = loadstring(game:HttpGet("https://raw.githubusercontent.com/EQWTQWSd/BlueSix-Library/main/dist/BlueSix.lua"))()
+```
+
+### Extending Outside Loadstring
+
+```lua
+local BlueSix = loadstring(game:HttpGet("https://raw.githubusercontent.com/EQWTQWSd/BlueSix-Library/main/dist/BlueSix_API.lua"))()
+
+-- Add a new tab & button
+local Custom = BlueSix:AddTab({ Name = "Custom", Icon = "home", Description = "Added externally" })
+Custom:AddSection({ Name = "Extra", Side = "Left" }):AddButton("Hello", function()
+	BlueSix:Notify({ Title = "Hi", Content = "Added outside loadstring!" })
+end)
+
+-- Add a button to an existing section
+local CharSec = BlueSix:GetSection("Movement", "Character")
+if CharSec then
+	CharSec:AddButton("Reset Speed", function() BlueSix:SetFlag("WalkSpeed", 16) end)
+end
+
+-- Hook existing flag changes
+BlueSix:OnFlagChanged("WalkSpeed", function(v) print("WalkSpeed:", v) end)
+```
+
+## Quick Start (Local Library)
 
 ```lua
 -- Load from executor workspace (or loadstring(game:HttpGet(...))())

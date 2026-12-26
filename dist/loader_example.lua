@@ -4,7 +4,7 @@
 ]]
 
 -- Option A: Load full BlueSix Hub + Core features as an extensible API
-local BlueSix = loadstring(game:HttpGet("https://raw.githubusercontent.com/EQWTQWSd/BlueSix/main/dist/BlueSix_API.lua"))()
+local BlueSix = loadstring(game:HttpGet("https://raw.githubusercontent.com/EQWTQWSd/BlueSix-Library/main/dist/BlueSix_API.lua"))()
 
 -- 1) Add a brand-new tab & features outside the loadstring
 local Custom = BlueSix:AddTab({
@@ -50,7 +50,7 @@ BlueSix:SetTheme({ Accent = Color3.fromRGB(78, 120, 255) })
 
 --[[
 -- Option B: Load ONLY the pure UI library (blank window, build everything yourself)
-local UI = loadstring(game:HttpGet("https://raw.githubusercontent.com/EQWTQWSd/BlueSix/main/dist/BlueSix.lua"))()
+local UI = loadstring(game:HttpGet("https://raw.githubusercontent.com/EQWTQWSd/BlueSix-Library/main/dist/BlueSix.lua"))()
 local Win = UI:CreateWindow({ Title = "MyHub", Intro = true })
 local Tab = Win:AddTab({ Name = "Main", Icon = "home" })
 Tab:AddSection({ Name = "Controls", Side = "Left" }):AddButton("Click me", function() print("hi") end)
