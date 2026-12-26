@@ -1205,14 +1205,13 @@ do
 	WingsSec:AddDropdown({ Name = "Style", Options = { "Angel", "Dragon", "Bat" }, Default = "Angel", Flag = "Wing_Style" })
 	WingsSec:AddToggle({ Name = "Theme color", Description = "Sync wing tint with UI accent", Default = true, Flag = "Wing_UseTheme" })
 	WingsSec:AddColorPicker({ Name = "Wing color", Default = Color3.fromRGB(139, 92, 246), Flag = "Wing_Color" })
-	WingsSec:AddToggle({ Name = "First person", Description = "Keep visible when zoomed in", Default = false, Flag = "Wing_FirstPerson" })
 
 	local DynSec = Tabs.Fashion:AddSection({ Name = "Dynamics", Side = "Right" })
 	DynSec:AddSlider({ Name = "Scale", Min = 0.5, Max = 2.2, Default = 1.05, Increment = 0.05, Flag = "Wing_Scale" })
 	DynSec:AddSlider({ Name = "Flap speed", Min = 0, Max = 6, Default = 1.8, Increment = 0.1, Flag = "Wing_FlapSpeed" })
 	DynSec:AddSlider({ Name = "Flap amount", Min = 0, Max = 2, Default = 1.0, Increment = 0.05, Flag = "Wing_FlapAmount" })
-	DynSec:AddSlider({ Name = "Opacity", Min = 0.15, Max = 1.0, Default = 0.92, Increment = 0.02, Flag = "Wing_Opacity" })
-	DynSec:AddSlider({ Name = "Neon glow", Min = 1.0, Max = 6.0, Default = 3.5, Increment = 0.1, Flag = "Wing_Brightness" })
+	DynSec:AddSlider({ Name = "Opacity", Min = 0.15, Max = 1.0, Default = 0.95, Increment = 0.02, Flag = "Wing_Opacity" })
+	DynSec:AddSlider({ Name = "Neon glow", Min = 1.0, Max = 10.0, Default = 5.5, Increment = 0.1, Flag = "Wing_Brightness" })
 	DynSec:AddSlider({ Name = "Y offset", Min = -1.5, Max = 1.5, Default = 0.2, Increment = 0.05, Flag = "Wing_YOffset" })
 
 	-- Seamless 1-panel-per-side HDR Neon Wings (zero strip seams, flush on back)
@@ -1245,8 +1244,9 @@ do
 		local sg = Instance.new("SurfaceGui")
 		sg.Face = face
 		sg.LightInfluence = 0
-		sg.Brightness = 3.5
+		sg.Brightness = 5.5
 		sg.AlwaysOnTop = false
+		sg.ClipsDescendants = true
 		sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
 		sg.PixelsPerStud = 64
 		sg.Parent = part
@@ -1271,7 +1271,7 @@ do
 			return img
 		end
 
-		local halo = layer("Halo", 1.07, 1)
+		local halo = layer("Halo", 1.04, 1)
 		local glow = layer("Glow", 1.00, 2)
 		local core = layer("Core", 0.99, 3)
 		return sg, halo, glow, core
@@ -1330,17 +1330,6 @@ do
 				return
 			end
 
-			-- Hide in first-person unless toggled ON
-			local head
-			pcall(function() head = char:FindFirstChild("Head") end)
-			if not BlueSix.Flags.Wing_FirstPerson and head then
-				local okFP, distCam = pcall(function() return (cam.CFrame.Position - head.Position).Magnitude end)
-				if okFP and distCam < 2.2 then
-					if wingFolder then destroyWings() end
-					return
-				end
-			end
-
 			local torso
 			pcall(function()
 				torso = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or root
@@ -1365,8 +1354,8 @@ do
 			local flapSpeed = tonumber(BlueSix.Flags.Wing_FlapSpeed) or 1.8
 			local flapAmt = tonumber(BlueSix.Flags.Wing_FlapAmount) or 1.0
 			local sc = tonumber(BlueSix.Flags.Wing_Scale) or 1.05
-			local op = math.clamp(tonumber(BlueSix.Flags.Wing_Opacity) or 0.92, 0.15, 1)
-			local bright = math.clamp(tonumber(BlueSix.Flags.Wing_Brightness) or 3.5, 1, 6)
+			local op = math.clamp(tonumber(BlueSix.Flags.Wing_Opacity) or 0.95, 0.15, 1)
+			local bright = math.clamp(tonumber(BlueSix.Flags.Wing_Brightness) or 5.5, 1, 10)
 			local yOff = tonumber(BlueSix.Flags.Wing_YOffset) or 0.2
 			flapPhase += dt * flapSpeed * mult
 
@@ -1374,12 +1363,18 @@ do
 			local liftWave = math.sin(flapPhase - 0.5) * 0.14 * flapAmt * sc
 			local tiltRad = math.cos(flapPhase) * 0.08 * flapAmt
 			local img = resolveWingImage(BlueSix.Flags.Wing_Style or "Angel") or ""
-			local col = BlueSix.Flags.Wing_UseTheme ~= false and BlueSix.Theme.Accent
-				or ((typeof(BlueSix.Flags.Wing_Color) == "Color3") and BlueSix.Flags.Wing_Color or Color3.fromRGB(139, 92, 246))
+			local useTheme = BlueSix.Flags.Wing_UseTheme == true
+			local col = useTheme and BlueSix.Theme.Accent or BlueSix.Flags.Wing_Color
+			if typeof(col) ~= "Color3" then col = Color3.fromRGB(139, 92, 246) end
+			-- Guard against near-black theme accents (e.g. saved #000000) so Neon wings stay luminous
+			if useTheme and (col.R + col.G + col.B) < 0.15 then
+				local g = BlueSix.Theme.Glow
+				col = (typeof(g) == "Color3" and (g.R + g.G + g.B) >= 0.15) and g or Color3.new(1, 1, 1)
+			end
 			local coreCol = Color3.new(
-				col.R * 0.55 + 0.45,
-				col.G * 0.55 + 0.45,
-				col.B * 0.55 + 0.45
+				col.R * 0.30 + 0.70,
+				col.G * 0.30 + 0.70,
+				col.B * 0.30 + 0.70
 			)
 
 			pcall(function()
@@ -1415,8 +1410,8 @@ do
 					wp.BackHalo.Image = img
 					wp.FrontHalo.ImageColor3 = col
 					wp.BackHalo.ImageColor3 = col
-					wp.FrontHalo.ImageTransparency = 1 - op * 0.36
-					wp.BackHalo.ImageTransparency = 1 - op * 0.36
+					wp.FrontHalo.ImageTransparency = 1 - op * 0.55
+					wp.BackHalo.ImageTransparency = 1 - op * 0.55
 
 					wp.FrontGlow.Image = img
 					wp.BackGlow.Image = img
@@ -1429,8 +1424,8 @@ do
 					wp.BackCore.Image = img
 					wp.FrontCore.ImageColor3 = coreCol
 					wp.BackCore.ImageColor3 = coreCol
-					wp.FrontCore.ImageTransparency = 1 - op * 0.32
-					wp.BackCore.ImageTransparency = 1 - op * 0.32
+					wp.FrontCore.ImageTransparency = 1 - op * 0.65
+					wp.BackCore.ImageTransparency = 1 - op * 0.65
 				end
 			end)
 		end)
@@ -1547,6 +1542,9 @@ do
 	local Look = Tabs.Settings:AddSection({ Name = "Appearance", Side = "Left" })
 	Look:AddDropdown({ Name = "Theme", Options = { "Midnight", "BlueSix", "Amethyst", "Frost" }, Default = "Midnight", Flag = "UI_Theme", Callback = function(v)
 		BlueSix:SetTheme(v)
+		if BlueSix.Options.UI_Accent and BlueSix.Themes[v] then
+			BlueSix.Options.UI_Accent:Set(BlueSix.Themes[v].Accent, true)
+		end
 	end })
 	Look:AddColorPicker({ Name = "Accent color", Default = Color3.fromRGB(255, 255, 255), Flag = "UI_Accent", Callback = function(c)
 		BlueSix:SetTheme({ Accent = c, Glow = c })
