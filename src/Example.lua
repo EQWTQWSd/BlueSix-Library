@@ -1195,7 +1195,7 @@ do
 end
 
 ---------------------------------------------------------------------------
--- Custom Fashion (Dynamic 4-strip curved Wings ported from BlueSix-Client NeonWings.java)
+-- Custom Fashion (Dynamic bending Bézier Beam HDR Neon Wings)
 ---------------------------------------------------------------------------
 do
 	local WingsSec = Tabs.Fashion:AddSection({ Name = "Wings", Side = "Left" })
@@ -1203,7 +1203,6 @@ do
 		logActivity("Wings -> " .. (v and "ON" or "OFF"), v and "success" or "info")
 	end })
 	WingsSec:AddDropdown({ Name = "Style", Options = { "Angel", "Dragon", "Bat" }, Default = "Angel", Flag = "Wing_Style" })
-	WingsSec:AddToggle({ Name = "Theme color", Description = "Sync wing tint with UI accent", Default = true, Flag = "Wing_UseTheme" })
 	WingsSec:AddColorPicker({ Name = "Wing color", Default = Color3.fromRGB(139, 92, 246), Flag = "Wing_Color" })
 
 	local DynSec = Tabs.Fashion:AddSection({ Name = "Dynamics", Side = "Right" })
@@ -1211,17 +1210,17 @@ do
 	DynSec:AddSlider({ Name = "Flap speed", Min = 0, Max = 6, Default = 1.8, Increment = 0.1, Flag = "Wing_FlapSpeed" })
 	DynSec:AddSlider({ Name = "Flap amount", Min = 0, Max = 2, Default = 1.0, Increment = 0.05, Flag = "Wing_FlapAmount" })
 	DynSec:AddSlider({ Name = "Opacity", Min = 0.15, Max = 1.0, Default = 0.95, Increment = 0.02, Flag = "Wing_Opacity" })
-	DynSec:AddSlider({ Name = "Neon glow", Min = 1.0, Max = 10.0, Default = 5.5, Increment = 0.1, Flag = "Wing_Brightness" })
+	DynSec:AddSlider({ Name = "Neon glow", Min = 1.0, Max = 10.0, Default = 5.0, Increment = 0.1, Flag = "Wing_Brightness" })
 	DynSec:AddSlider({ Name = "Y offset", Min = -1.5, Max = 1.5, Default = 0.2, Increment = 0.05, Flag = "Wing_YOffset" })
 
-	-- Seamless 1-panel-per-side HDR Neon Wings (zero strip seams, flush on back)
-	local TEX_SIZE = 256
-	local SHOULDER_SEP = 0.0
-	local WING_SPAN = 3.6
+	-- Continuous 16-segment cubic Bézier Beam ribbon per wing:
+	-- zero strip seams, zero z-fighting, real dynamic bending & HDR additive Neon!
+	local SEGMENTS = 16
+	local WING_SPAN = 3.7
 	local WING_HEIGHT = 3.45
 
-	local wingFolder
-	local wingParts = {} -- [1..2] = { Part, Side, FrontGui, BackGui, FrontHalo, BackHalo, FrontGlow, BackGlow, FrontCore, BackCore }
+	local wingAnchorPart
+	local wingData = {} -- [1..2] = { Side, Att0, Att1, DarkBeam, NeonBeam }
 	local flapPhase = 0
 	local lastFrameTime = os.clock()
 
@@ -1232,81 +1231,65 @@ do
 	end
 
 	local function destroyWings()
-		if wingFolder then
-			pcall(function() wingFolder:Destroy() end)
-			wingFolder = nil
+		if wingAnchorPart then
+			pcall(function() wingAnchorPart:Destroy() end)
+			wingAnchorPart = nil
 		end
-		table.clear(wingParts)
+		table.clear(wingData)
 	end
 	CoreCleanup.DestroyWings = destroyWings
 
-	local function makeWingGui(part, face, side)
-		local sg = Instance.new("SurfaceGui")
-		sg.Face = face
-		sg.LightInfluence = 0
-		sg.Brightness = 5.5
-		sg.AlwaysOnTop = false
-		sg.ClipsDescendants = true
-		sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-		sg.PixelsPerStud = 64
-		sg.Parent = part
-
-		-- Cross-product verified mirroring with full 256x256 texture (zero seams):
-		local flip = (face == Enum.NormalId.Back and side == -1) or (face == Enum.NormalId.Front and side == 1)
-		local rectOff = Vector2.new(flip and TEX_SIZE or 0, 0)
-		local rectSize = Vector2.new(flip and -TEX_SIZE or TEX_SIZE, TEX_SIZE)
-
-		local function layer(name, scale, z)
-			local img = Instance.new("ImageLabel")
-			img.Name = name
-			img.BackgroundTransparency = 1
-			img.AnchorPoint = Vector2.new(0.5, 0.5)
-			img.Position = UDim2.fromScale(0.5, 0.5)
-			img.Size = UDim2.fromScale(scale, scale)
-			img.ImageRectOffset = rectOff
-			img.ImageRectSize = rectSize
-			img.ScaleType = Enum.ScaleType.Stretch
-			img.ZIndex = z
-			img.Parent = sg
-			return img
-		end
-
-		local halo = layer("Halo", 1.04, 1)
-		local glow = layer("Glow", 1.00, 2)
-		local core = layer("Core", 0.99, 3)
-		return sg, halo, glow, core
+	local function makeBeam(parent, att0, att1, lightEmission, zOff)
+		local b = Instance.new("Beam")
+		b.Attachment0 = att0
+		b.Attachment1 = att1
+		b.Segments = SEGMENTS
+		b.FaceCamera = false
+		b.TextureMode = Enum.TextureMode.Stretch
+		b.TextureLength = 1
+		b.LightInfluence = 0
+		b.LightEmission = lightEmission
+		b.ZOffset = zOff
+		b.Parent = parent
+		return b
 	end
 
 	local function ensureWings()
 		local cam = workspace.CurrentCamera
 		local parentTarget = cam or workspace
-		if wingFolder and wingFolder.Parent == parentTarget and #wingParts == 2 then
+		if wingAnchorPart and wingAnchorPart.Parent == parentTarget and #wingData == 2 then
 			return
 		end
 		destroyWings()
-		wingFolder = Instance.new("Folder")
-		wingFolder.Name = "BlueSixWings"
-		wingFolder.Parent = parentTarget
+		local part = Instance.new("Part")
+		part.Name = "BlueSixWings"
+		part.Anchored = true
+		part.CanCollide = false
+		part.CanQuery = false
+		part.CanTouch = false
+		part.CastShadow = false
+		part.Massless = true
+		part.Transparency = 1
+		part.Size = Vector3.new(0.05, 0.05, 0.05)
+		part.CFrame = CFrame.new()
+		part.Parent = parentTarget
+		wingAnchorPart = part
+
 		for _, side in ipairs({ -1, 1 }) do
-			local p = Instance.new("Part")
-			p.Name = "Wing_" .. (side == -1 and "L" or "R")
-			p.Anchored = true
-			p.CanCollide = false
-			p.CanQuery = false
-			p.CanTouch = false
-			p.CastShadow = false
-			p.Massless = true
-			p.Transparency = 1
-			p.Size = Vector3.new(WING_SPAN, WING_HEIGHT, 0.02)
-			p.Parent = wingFolder
-			local fGui, fHalo, fGlow, fCore = makeWingGui(p, Enum.NormalId.Front, side)
-			local bGui, bHalo, bGlow, bCore = makeWingGui(p, Enum.NormalId.Back, side)
-			table.insert(wingParts, {
-				Part = p, Side = side,
-				FrontGui = fGui, BackGui = bGui,
-				FrontHalo = fHalo, BackHalo = bHalo,
-				FrontGlow = fGlow, BackGlow = bGlow,
-				FrontCore = fCore, BackCore = bCore,
+			local att0 = Instance.new("Attachment")
+			att0.Name = "Root_" .. (side == -1 and "L" or "R")
+			att0.Parent = part
+			local att1 = Instance.new("Attachment")
+			att1.Name = "Tip_" .. (side == -1 and "L" or "R")
+			att1.Parent = part
+			local darkBeam = makeBeam(part, att0, att1, 0, -0.02)
+			local neonBeam = makeBeam(part, att0, att1, 1, 0)
+			table.insert(wingData, {
+				Side = side,
+				Att0 = att0,
+				Att1 = att1,
+				DarkBeam = darkBeam,
+				NeonBeam = neonBeam,
 			})
 		end
 	end
@@ -1319,14 +1302,13 @@ do
 			lastFrameTime = now
 
 			if not (isMasterOn() and BlueSix.Flags.Wing_Enabled == true) then
-				if wingFolder then destroyWings() end
+				if wingAnchorPart then destroyWings() end
 				return
 			end
 
 			local char, hum, root = getCharParts(LocalPlayer)
-			local cam = workspace.CurrentCamera
-			if not (char and hum and root and cam) then
-				if wingFolder then destroyWings() end
+			if not (char and hum and root) then
+				if wingAnchorPart then destroyWings() end
 				return
 			end
 
@@ -1355,77 +1337,74 @@ do
 			local flapAmt = tonumber(BlueSix.Flags.Wing_FlapAmount) or 1.0
 			local sc = tonumber(BlueSix.Flags.Wing_Scale) or 1.05
 			local op = math.clamp(tonumber(BlueSix.Flags.Wing_Opacity) or 0.95, 0.15, 1)
-			local bright = math.clamp(tonumber(BlueSix.Flags.Wing_Brightness) or 5.5, 1, 10)
+			local bright = math.clamp(tonumber(BlueSix.Flags.Wing_Brightness) or 5.0, 1, 10)
 			local yOff = tonumber(BlueSix.Flags.Wing_YOffset) or 0.2
 			flapPhase += dt * flapSpeed * mult
 
-			local foldRad = 0.28 + math.sin(flapPhase) * 0.30 * flapAmt
-			local liftWave = math.sin(flapPhase - 0.5) * 0.14 * flapAmt * sc
-			local tiltRad = math.cos(flapPhase) * 0.08 * flapAmt
 			local img = resolveWingImage(BlueSix.Flags.Wing_Style or "Angel") or ""
-			local useTheme = BlueSix.Flags.Wing_UseTheme == true
-			local col = useTheme and BlueSix.Theme.Accent or BlueSix.Flags.Wing_Color
-			if typeof(col) ~= "Color3" then col = Color3.fromRGB(139, 92, 246) end
-			-- Guard against near-black theme accents (e.g. saved #000000) so Neon wings stay luminous
-			if useTheme and (col.R + col.G + col.B) < 0.15 then
-				local g = BlueSix.Theme.Glow
-				col = (typeof(g) == "Color3" and (g.R + g.G + g.B) >= 0.15) and g or Color3.new(1, 1, 1)
-			end
-			local coreCol = Color3.new(
-				col.R * 0.30 + 0.70,
-				col.G * 0.30 + 0.70,
-				col.B * 0.30 + 0.70
-			)
+			local col = (typeof(BlueSix.Flags.Wing_Color) == "Color3") and BlueSix.Flags.Wing_Color or Color3.fromRGB(139, 92, 246)
+			local darkCol = Color3.new(col.R * 0.45, col.G * 0.45, col.B * 0.45)
+			local darkSeq = ColorSequence.new(darkCol)
+			local neonSeq = ColorSequence.new(col)
+			local darkTr = NumberSequence.new(1 - op * 0.50)
+			local neonTr = NumberSequence.new(1 - op)
+
+			-- Root sweeps smoothly; tip trails with phase lag + Bézier flex so the wing visibly bends in 3D
+			local rootAngle = 0.24 + math.sin(flapPhase) * 0.26 * flapAmt
+			local tipAngle = 0.48 + math.sin(flapPhase - 0.85) * 0.42 * flapAmt
+			local tipLift = math.sin(flapPhase - 0.55) * 0.28 * flapAmt * sc
+			local bendFlex = math.sin(flapPhase - 0.70) * 0.55 * flapAmt * sc
 
 			pcall(function()
 				local cf = torso.CFrame
 				local rightV = cf.RightVector
 				local upV = cf.UpVector
 				local backV = -cf.LookVector
-				-- Flush right against the back of the torso
 				local backDist = (torso.Size and torso.Size.Z or 1) * 0.5 + 0.02
-				local anchor = cf.Position + backV * backDist + upV * (yOff + liftWave)
-				local w = WING_SPAN * sc
+				local anchor = cf.Position + backV * backDist + upV * yOff
+				local span = WING_SPAN * sc
 				local h = WING_HEIGHT * sc
-				local halfW = w * 0.5
-				local cosA, sinA = math.cos(foldRad), math.sin(foldRad)
+				local cosR, sinR = math.cos(rootAngle), math.sin(rootAngle)
+				local cosT, sinT = math.cos(tipAngle), math.sin(tipAngle)
 
-				for _, wp in ipairs(wingParts) do
-					local side = wp.Side
-					local dirOut = rightV * (side * cosA) + backV * sinA
-					local center = anchor + rightV * (side * SHOULDER_SEP) + dirOut * halfW
-					local sRight = (side == 1) and dirOut or -dirOut
-					local sBack = sRight:Cross(upV)
-					sBack = sBack.Magnitude > 0.001 and sBack.Unit or backV
-					local baseCF = CFrame.fromMatrix(center, sRight, upV, sBack)
-					local finalCF = baseCF * CFrame.Angles(0, 0, side * tiltRad)
+				wingAnchorPart.CFrame = CFrame.new(anchor)
 
-					wp.Part.Size = Vector3.new(w, h, 0.02)
-					wp.Part.CFrame = finalCF
+				for _, wd in ipairs(wingData) do
+					local side = wd.Side
+					local dirRoot = (rightV * (side * cosR) + backV * sinR).Unit
+					local dirTip = (rightV * (side * cosT) + backV * sinT).Unit
+					local tipPos = anchor + dirTip * span + upV * tipLift
 
-					wp.FrontGui.Brightness = bright
-					wp.BackGui.Brightness = bright
+					-- WorldAxis (X) controls Bézier tangent; WorldSecondaryAxis (Y) stays straight UP (+upV)
+					local z0 = dirRoot:Cross(upV)
+					z0 = z0.Magnitude > 0.001 and z0.Unit or backV
+					local z1 = dirTip:Cross(upV)
+					z1 = z1.Magnitude > 0.001 and z1.Unit or backV
 
-					wp.FrontHalo.Image = img
-					wp.BackHalo.Image = img
-					wp.FrontHalo.ImageColor3 = col
-					wp.BackHalo.ImageColor3 = col
-					wp.FrontHalo.ImageTransparency = 1 - op * 0.55
-					wp.BackHalo.ImageTransparency = 1 - op * 0.55
+					wd.Att0.WorldCFrame = CFrame.fromMatrix(anchor, dirRoot, upV, z0)
+					wd.Att1.WorldCFrame = CFrame.fromMatrix(tipPos, dirTip, upV, z1)
 
-					wp.FrontGlow.Image = img
-					wp.BackGlow.Image = img
-					wp.FrontGlow.ImageColor3 = col
-					wp.BackGlow.ImageColor3 = col
-					wp.FrontGlow.ImageTransparency = 1 - op
-					wp.BackGlow.ImageTransparency = 1 - op
+					local c0 = span * 0.40 + bendFlex * 0.35
+					local c1 = span * 0.36 + bendFlex * 0.55
 
-					wp.FrontCore.Image = img
-					wp.BackCore.Image = img
-					wp.FrontCore.ImageColor3 = coreCol
-					wp.BackCore.ImageColor3 = coreCol
-					wp.FrontCore.ImageTransparency = 1 - op * 0.65
-					wp.BackCore.ImageTransparency = 1 - op * 0.65
+					local db, nb = wd.DarkBeam, wd.NeonBeam
+					db.Texture = img
+					db.Color = darkSeq
+					db.Transparency = darkTr
+					db.Brightness = 1.2
+					db.Width0 = h
+					db.Width1 = h
+					db.CurveSize0 = c0
+					db.CurveSize1 = c1
+
+					nb.Texture = img
+					nb.Color = neonSeq
+					nb.Transparency = neonTr
+					nb.Brightness = bright
+					nb.Width0 = h
+					nb.Width1 = h
+					nb.CurveSize0 = c0
+					nb.CurveSize1 = c1
 				end
 			end)
 		end)
