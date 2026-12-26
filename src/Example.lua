@@ -810,14 +810,25 @@ do
 					end
 				end)
 			end
-			-- Snow / weather emitter follows above camera
+			-- Snow / weather emitter follows above local avatar
 			if BlueSix.Flags.World_SnowEnabled then
-				local cam = workspace.CurrentCamera
-				if cam then
+				local char, _, root = getCharParts(LocalPlayer)
+				local anchorPos
+				if root then
+					anchorPos = root.Position
+				elseif char then
+					local head = char:FindFirstChild("Head")
+					if head then anchorPos = head.Position end
+				end
+				if not anchorPos then
+					local cam = workspace.CurrentCamera
+					if cam then anchorPos = cam.CFrame.Position end
+				end
+				if anchorPos then
 					ensureWeather()
 					pcall(function()
 						local col = (typeof(BlueSix.Flags.World_SnowColor) == "Color3") and BlueSix.Flags.World_SnowColor or Color3.new(1, 1, 1)
-						weatherPart.CFrame = CFrame.new(cam.CFrame.Position + Vector3.new(0, 22, 0))
+						weatherPart.CFrame = CFrame.new(anchorPos + Vector3.new(0, 22, 0))
 						weatherEmitter.Texture = resolveWeatherIcon(BlueSix.Flags.World_SnowStyle or "Snow 1") or ""
 						weatherEmitter.Color = ColorSequence.new(col)
 						weatherEmitter.Rate = tonumber(BlueSix.Flags.World_SnowRate) or 50
