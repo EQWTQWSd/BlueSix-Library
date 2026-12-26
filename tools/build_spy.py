@@ -280,6 +280,128 @@ def render_icons():
     return data, h.hexdigest()[:10]
 
 
+def strip_luau_comments(src):
+    out = []
+    i = 0
+    n = len(src)
+
+    def match_long_bracket(pos):
+        if pos >= n or src[pos] != "[":
+            return None
+        j = pos + 1
+        while j < n and src[j] == "=":
+            j += 1
+        if j < n and src[j] == "[":
+            return j - pos - 1
+        return None
+
+    while i < n:
+        ch = src[i]
+        if ch in ('"', "'"):
+            quote = ch
+            out.append(ch)
+            i += 1
+            while i < n:
+                c = src[i]
+                out.append(c)
+                i += 1
+                if c == "\\" and i < n:
+                    out.append(src[i])
+                    i += 1
+                elif c == quote:
+                    break
+        elif ch == "[":
+            eq = match_long_bracket(i)
+            if eq is not None:
+                close = "]" + ("=" * eq) + "]"
+                end = src.find(close, i + eq + 2)
+                if end == -1:
+                    out.append(src[i:])
+                    break
+                out.append(src[i : end + len(close)])
+                i = end + len(close)
+            else:
+                out.append(ch)
+                i += 1
+        elif ch == "-" and i + 1 < n and src[i + 1] == "-":
+            eq = match_long_bracket(i + 2)
+            if eq is not None:
+                close = "]" + ("=" * eq) + "]"
+                end = src.find(close, i + eq + 4)
+                if end == -1:
+                    break
+                i = end + len(close)
+            else:
+                nl = src.find("\n", i + 2)
+                if nl == -1:
+                    break
+                i = nl
+        else:
+            out.append(ch)
+            i += 1
+
+    cleaned = "".join(out)
+    cleaned = re.sub(r"[ \t]+\n", "\n", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip() + "\n"
+    return cleaned
+
+
+def count_luau_comments(src):
+    count = 0
+    i = 0
+    n = len(src)
+
+    def match_long_bracket(pos):
+        if pos >= n or src[pos] != "[":
+            return None
+        j = pos + 1
+        while j < n and src[j] == "=":
+            j += 1
+        if j < n and src[j] == "[":
+            return j - pos - 1
+        return None
+
+    while i < n:
+        ch = src[i]
+        if ch in ('"', "'"):
+            q = ch
+            i += 1
+            while i < n:
+                c = src[i]
+                i += 1
+                if c == "\\" and i < n:
+                    i += 1
+                elif c == q:
+                    break
+        elif ch == "[":
+            eq = match_long_bracket(i)
+            if eq is not None:
+                close = "]" + ("=" * eq) + "]"
+                end = src.find(close, i + eq + 2)
+                if end == -1:
+                    break
+                i = end + len(close)
+            else:
+                i += 1
+        elif ch == "-" and i + 1 < n and src[i + 1] == "-":
+            count += 1
+            eq = match_long_bracket(i + 2)
+            if eq is not None:
+                close = "]" + ("=" * eq) + "]"
+                end = src.find(close, i + eq + 4)
+                if end == -1:
+                    break
+                i = end + len(close)
+            else:
+                nl = src.find("\n", i + 2)
+                if nl == -1:
+                    break
+                i = nl
+        else:
+            i += 1
+    return count
+
+
 def build_spy():
     if not os.path.exists(SRC_FILE):
         sys.exit(f"source file missing: {SRC_FILE}")
@@ -293,11 +415,14 @@ def build_spy():
     if not marker.search(src):
         sys.exit("SPY_ICONS marker not found in src/SpyExplorer.lua")
     built = marker.sub(lambda _: block, src, count=1)
+    built = strip_luau_comments(built)
+    leftover = count_luau_comments(built)
+    assert leftover == 0, f"Comment stripper left {leftover} comment(s)!"
 
     os.makedirs(os.path.dirname(OUT_FILE), exist_ok=True)
     with open(OUT_FILE, "w", encoding="utf-8", newline="\n") as f:
         f.write(built)
-    print(f"  bundle  : dist/BlueSix_SpyExplorer.lua ({os.path.getsize(OUT_FILE) / 1024:.1f} KB), icon version {version}")
+    print(f"  bundle  : dist/BlueSix_SpyExplorer.lua ({os.path.getsize(OUT_FILE) / 1024:.1f} KB), icon version {version}, comments: {leftover}")
 
 
 if __name__ == "__main__":

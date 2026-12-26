@@ -1,19 +1,5 @@
---[[
-	BlueSix Spy & Workspace Explorer v2 (Standalone Script)
-	Completely separate from BlueSix-Library — loads BlueSix.lua externally via loadstring.
-
-	Core upgrades:
-	- Self-contained 55 monochrome 2D icons (tabs, actions, Roblox classes, tree disclosure, grip, resize) registered via UI:AddIcon
-	- Collision-free UID Remote Spy + re-entrancy guard (zero double logs across dual hooks)
-	- Per-argument Ignore & Block (Hydroxide), caller stack traceback, hook snippet generator
-	- DataToCode v2 serializer (nil-hole safe unpack, PhysicalProperties, Axes, Faces, DateTime, buffer)
-	- Zero-lag Virtualized Explorer (cached ChildCount, 3D Highlight, attr:/tag:/prop:>/</= search, Insert)
-	- Live Scanner tab (Remotes, Scripts, Nil Instances, GC Constants)
-]]
-
 local UI = loadstring(game:HttpGet("https://raw.githubusercontent.com/EQWTQWSd/BlueSix-Library/main/dist/BlueSix.lua"))()
 
--- Build step (tools/build_spy.py) replaces the line below with Base64 PNG icons.
 local SPY_ICONS, SPY_ICON_VER = {
 	["act_block"] = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAEfElEQVR4nO1bS1LbQBB9orKkKtwAcQLMASjkE8Q5AfI2WcS5ATeIs0i2iBPADRAnCJwA+Qamij3pRq2K48xXmpGSyK+qy2Y0ms/z9Gd6hj2MHHsYOXYEYOTYEYCRY/QEvEFPeHl5SenjkCSTogOSiXy/J1nL95JklSRJhR6QICJo0jzBc9STnni+zqSUJFdExj0iIQoBNHGe9AVJijCouD0i4gqBEZQAmnhGH5cIN/FtVCRzIqJEIAQhgCbO+nyNX/odGyXJeyJijY7oTIDo+S1qo9YnKtQkdLIPnQigyef08QVuk1+R3Igw1s3ghcSmjZnIoUObvAI+UzsFWqI1ATToD/TxzVLtiWRJUvi6NXGbOcmC5K2l+rwtCa0IkF/+0lKNLfaiq56KfWESzy1VWR1u4AlvAhx0/pnkNLTvln55gjrVYKKnvv16hcLya9gM3j7JJwSGTIxJeNBUefVEMkZn+O4FruFm8HIaiE1FvMHqRMIk6AKiFPUY3dt0rShBzi38wMZvjgig8fCKONY8nroGSz4EPEId4bHO7xtejUKCLHUmQWUTKurzCA5wUgGx+qnm8Sn0S5IRTR1QxwsqpDJmezsulQy//lcayELqFDC7qlgrodD067QKrASI+/mheMRBTrrp54cgQVShgjpYOrG5RRcVyDXly+0gh/7mur2qg4xhqXk8gwUuBJxpyguoB5Sjf5tQaMrfwQKjCkg8/qh4xCmr1PJugR7VgfqroPYIR6Z9iG0FpJpya8w9wErQjSmFATYCMvh19ht6JqHUlBtzkdHT4j2SoNt1GkN3GwG6lyt4oCcSohCgXD5Ji5x9bBIM/n5YFdjEQC7SCBsBSlbFPbZCLBIkYlWhUySo06sUHRCJBJ2uG1Nygx2ORiAhCgGlptwaY7sgMAmZpryTClSacmuM7YqAJOjGVMEAIwHi7lRJyLSLIVT0k6MDCTKWVPHoweayXWxAqSnPERAdScg15fY9i62CISHCxuUoxAHlVn8FPHaRkhDhHavKCHZPiEgDK8Wj5sQmKFqshCXUk1+5HJK4usELTfm5IQBpDVcSNm6gqHABl77gCEPCgctPQquC9FnArA66lLw1YdPAJxDKNeUp/A9MnOCwEnTnETkc4UyAnLTcaR5PYm1iHEjYxl3icYXG63TYkoJmsNGZDqQODDbWE5/+vfYC0nCG+kxAhVeXGcMworb2z4bnPKaZL/nemyFxLQtDlRQ1CZe+R9UqcBuiXhyLmM4g86TFnQQvFdgaWA77LZHm0OKq5RUZXvJMto3Ij9T+d7RAawIYQgJP0HaHh1GhDk1L1MQ8bV2S4jZ4ohnq3Wbq0CYv+7zN1ZgGnQhgOFxdiQU2eLNkyGtyDUTXmYQz9AN2x7MQ3iZIRkiurmT0dQr1viEUuG12s1koVxs0JcYBiISgvFsLSQS3Nee2k4D3hBlBVEAHsQ85asN27Pk6J2Jeb5Ymga/cbSIqAZvYyNo012IP8Oc/TKzle5X8D/8w8S9gsLT434IdARg5dgRg5Bg9AT8B2IXTTiS8Z9kAAAAASUVORK5CYII=",
 	["act_clone"] = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAADnUlEQVR4nO2a0XHbMAyGf+f6XneCqhPEmcDawO4EdSdovEE2SDpB4gnsTFBt0HiCqBMknsAFIjini0mJjABZOem74+lCxSIBggQI8gw95ww9Z1AAek7vFfAp9B/3+/2MHhMqKex5kHI/Go2eYcio7h9IcBb6FoXwbcPC/yQlbGBE5RQg4Rf0+IPTCM+MqaypH7cwwmsBMvJ/0R2WZAk3UKZKASz8qUbexwUp4QGKOBVAws/psa743RbF/LRgWvGOF8U5FPF5Ad/Ir6hcUSdyGEIDcEmPa8err1DGZwEZ3CPxzVr4Uh/Y1M/f1lP7tZ4rhphAaNuW8ILT9ZFiUigSHAjBbs6flBgFtE3uqiQrzKBIZ/cCJOgdCm9TZgllumwBrISJRKMJlUx79JlOK4ARSzCjVQXQaCbQ9+X/mngncwVIVPkLRXA1hgHUBnsojht+x+4czRZB6tSYCofTXFIYCS+MpQ3eOXIJbstEAdKBRyqqcXsg3OZjqBKsLID375YjXsdY+lCLugJkzp9i5N8yl75UYrEIXnrqdyji+xy6JCgU/hnuvlQuihYKOHfUsfCpdjLjgGSvMhwr4bzut6pTQPy8a+5vYoTn78Ss5PJt10iPpU9etNeAxFOfIwARnFNx7EGeIpOhOeL69ELXNkOc9CxnoxaSHTKjawqYOepMPcpwNoieMygAPad1BYir4x3bEZ6fTPdu1nU+PoSYSHAKHXh7rHHkxt4hoXKBBvgswBm1NfXJMmIawh+YNLUCnwX4wtZruSiRyd85haErhGNxttDomz4L4Lh653mXUrmSciehaxBy2+Meeqya3iBxWgB/VNLRa9TzkroOzd7y6a5MJVeE51pnWMCto36jcV/AuwhycpE6yub9A/UkiEA6ftR5jyfgM8kURlS6QWp4gbDTmAwflNo4QEaLXQ3PXZcpLi1ObNoiKA6QhMPrnD0cUX9kwQ+8KyXWsuAWrvOVru0FXC4ygyFdUwC7x/I6s7K4GldGOyuce+qDwl855DyEt8+RQY6vjcpkrOqFI0YOKl05+i9W934lg/zkeLWjNiuzyxbnAqxxV0THWd4NakbkHfDIzyv6UomFBdRdsmyT73XH5eoKYGSkZzgtQbdKrRTA8y6Hey1oA97JJiFrjokblIYT6G59Q+E2k9AF18QCysiawP6dFysri+AR5wXvJvaKjLkCyoh/T6BL3uSSVKsK6CLDuQB6zqAA9JxBAeg5/wF37l5Zn5PO6QAAAABJRU5ErkJggg==",
@@ -131,9 +117,6 @@ local function safeProp(obj, prop, fallback)
 	return fallback
 end
 
--- =========================================================================
--- Capabilities, Self-Contained Icons, UI Helpers & Window
--- =========================================================================
 do
 	local genv = (typeof(getgenv) == "function" and getgenv()) or nil
 	local fenv = (typeof(getfenv) == "function" and getfenv(0)) or _G
@@ -205,7 +188,6 @@ do
 		end
 	end
 
-	-- Decode & register all embedded SpyExplorer monochrome PNG icons into UI
 	local B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 	local B64Map = {}
 	for i = 1, #B64 do B64Map[string.byte(B64, i)] = i - 1 end
@@ -612,9 +594,6 @@ do
 	end)
 end
 
--- =========================================================================
--- Serializer v2 (DataToCode + InstanceToPath + Hook Snippet Generator)
--- =========================================================================
 do
 	local Ser = {}
 	local KEYWORDS = {
@@ -938,9 +917,6 @@ do
 	App.Ser = Ser
 end
 
--- =========================================================================
--- Remote Spy Core v2 (UID Keys + Re-Entrancy Guard + Per-Arg Block/Ignore)
--- =========================================================================
 do
 	local uidSeq = 0
 	local uidMap = setmetatable({}, { __mode = "k" })
@@ -1176,7 +1152,6 @@ do
 			pkt = enqueuePacket(remote, cls, method, "Out", args, argc, calling, callerFn, captureStack())
 		end
 
-		-- Re-entrancy guard prevents __namecall -> direct hookfunction double-logging
 		S.HookDepth += 1
 		local rets = table.pack(pcall(origFn, ...))
 		S.HookDepth -= 1
@@ -1433,9 +1408,6 @@ do
 	App.Spy = S
 end
 
--- =========================================================================
--- Spy Dockable HUD Engine (BlueSix-Library HUD Shell + Dynamic Animations)
--- =========================================================================
 do
 	local hudGui = Instance.new("ScreenGui")
 	hudGui.Name = "BlueSixSpyHUDs"
@@ -1608,7 +1580,6 @@ do
 		local layoutMode = spec.compact and "compact" or ((slotH <= 110) and "row" or "tall")
 		local baseT = spec.transp or 0.945
 
-		-- BlueSix frosted smoked-glass placeholder shown inside Base UI when detached
 		local ph = Instance.new("Frame")
 		ph.Name = "DetachedOverlay"
 		ph.BackgroundColor3 = UI.Theme.Background
@@ -1671,7 +1642,6 @@ do
 		phDockBtn.TextSize = 9.5
 		attachDynamicFx(phDockBtn, 0.84, 0.72, 0.90)
 
-		-- BlueSix Floating HUD Outer Shell (matching BlueSixLib CreateWindow / makeFloatingHUD)
 		local main = Instance.new("Frame")
 		main.Name = "BlueSixHUD_" .. spec.id
 		main.Active = true
@@ -1687,7 +1657,6 @@ do
 		mScale.Scale = 1
 		mScale.Parent = main
 
-		-- BlueSix 9-slice soft outer shadow (exact match to Window.Shadow: Pad=96, spread=44)
 		local shadow = nil
 		local shadowIcon = nil
 		pcall(function() shadowIcon = UI:GetIcon("shadow") end)
@@ -1721,7 +1690,6 @@ do
 			App.Corner(shadow, 20)
 		end
 
-		-- CanvasGroup Card body (matches BlueSix Window.Body so all controls fade together smoothly)
 		local card = Instance.new("CanvasGroup")
 		card.Name = spec.id .. "Card"
 		card.BackgroundColor3 = UI.Theme.Surface
@@ -1734,11 +1702,9 @@ do
 		card.Parent = host
 		local cardCorner = App.Corner(card, radius)
 
-		-- BlueSix frosted-glass sheen (shown when detached as floating HUD)
 		local sheen = buildSheen(card, 18)
 		sheen.Visible = false
 
-		-- BlueSix Floating HUD Header Bar (accent dot + icon + title + dynamic Dock button)
 		local floatBar = Instance.new("Frame")
 		floatBar.Name = "FloatBar"
 		floatBar.Active = true
@@ -1769,7 +1735,6 @@ do
 		floatDockBtn.TextSize = 9.5
 		attachDynamicFx(floatDockBtn, 0.86, 0.72, 0.90)
 
-		-- Body frame holding actual panel content
 		local body = Instance.new("Frame")
 		body.Name = "Body"
 		body.BackgroundTransparency = 1
@@ -1778,7 +1743,6 @@ do
 		body.ZIndex = 3
 		body.Parent = card
 
-		-- Subtle drag-grip button shown when docked
 		local gripSz = spec.gripSize or UDim2.fromOffset(18, 18)
 		local gripPos = spec.gripPos or UDim2.new(1, -22, 0, 5)
 		local gripBtn = Instance.new("TextButton")
@@ -1797,7 +1761,6 @@ do
 		table.insert(App.ThemeRefs.surfaces, gripBtn)
 		App.MakeIconImg(gripBtn, "act_grip", UDim2.new(0.5, -6, 0.5, -6), 12, UI.Theme.SubText, 9, false, 0.12)
 
-		-- Bottom-right resize handle (visible ONLY when detached)
 		local resizeGrip = Instance.new("TextButton")
 		resizeGrip.Name = "ResizeGrip"
 		resizeGrip.AutoButtonColor = false
@@ -1858,7 +1821,6 @@ do
 			local mp = screenPos or getMousePos()
 			local cx, cy = clampCenterToViewport(mp.X, mp.Y + h * 0.5 - 18, w, h)
 
-			-- Animate smoked-glass placeholder in Base UI
 			ph.Visible = true
 			ph.BackgroundTransparency = 0.85
 			phScale.Scale = 0.96
@@ -1867,7 +1829,6 @@ do
 			uiTween(ph, 0.22, { BackgroundTransparency = 0.38 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 			uiTween(phScale, 0.24, { Scale = 1 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
 
-			-- Switch card into BlueSix floating HUD shell with spring open animation
 			cardCorner.CornerRadius = UDim.new(0, 18)
 			sheen.Visible = true
 			floatBar.Visible = true
@@ -1887,7 +1848,6 @@ do
 			main.Visible = true
 			bringToFront(ctrl)
 
-			-- Dynamic spring open (matches BlueSix Window / Floating HUD)
 			mScale.Scale = 0.86
 			card.GroupTransparency = 1
 			applyShadowTheme(ctrl)
@@ -2067,9 +2027,6 @@ do
 	App.SpyDock = Dock
 end
 
--- =========================================================================
--- Remote Spy UI v3 (Clean Split Workspace + Dockable Resizable HUD Panels)
--- =========================================================================
 do
 	local S, Ser, Dock = App.Spy, App.Ser, App.SpyDock
 	local panel = Instance.new("Frame")
@@ -2099,7 +2056,6 @@ do
 		return entry, entry and entry.Calls[S.SelectedCallIdx or 1] or nil
 	end
 
-	-- Toolbar (Dockable & Resizable)
 	sUI.dock.Toolbar = Dock.Register({
 		id = "Toolbar", title = "Spy Toolbar", icon = "act_live",
 		parent = panel, pos = UDim2.fromOffset(0, 0), size = UDim2.new(1, 0, 0, 34),
@@ -2146,7 +2102,6 @@ do
 		UI:Notify({ Title = "Remote Spy", Content = "Cleared captured logs", Duration = 2 })
 	end, { IconSize = 14, IconColor = Color3.fromRGB(248, 113, 113) })
 
-	-- Left Pane (Remotes — Dockable & Resizable)
 	sUI.dock.Remotes = Dock.Register({
 		id = "Remotes", title = "Remotes", icon = "spy_tab",
 		parent = panel, pos = UDim2.fromOffset(0, 40), size = UDim2.new(0.36, -4, 1, -40),
@@ -2166,7 +2121,6 @@ do
 	sUI.resetRulesBtn.Visible = false
 	sUI.remoteScroll = App.MakeScroll(leftPane, UDim2.fromOffset(4, 24), UDim2.new(1, -8, 1, -28), 4, 4, 3)
 
-	-- Right Pane (Controls + Call History + 5-Tab Inspector)
 	local rightPane = Instance.new("Frame")
 	rightPane.Name = "InspectorPane"
 	rightPane.BackgroundTransparency = 1
@@ -2269,7 +2223,6 @@ do
 		ax += a.w + 5
 	end
 
-	-- Call History Strip (Dockable & Resizable)
 	sUI.dock.Calls = Dock.Register({
 		id = "Calls", title = "Call History", icon = "act_refresh",
 		parent = rightPane, pos = UDim2.fromOffset(0, 78), size = UDim2.new(1, 0, 0, 82),
@@ -2281,7 +2234,6 @@ do
 	local callCard = sUI.dock.Calls.Body
 	sUI.callScroll = App.MakeScroll(callCard, UDim2.fromOffset(4, 4), UDim2.new(1, -28, 1, -8), 3, 3, 4)
 
-	-- Inspector Card (Dockable & Resizable — 5 Sub-Tabs: Script | Args | Hook | Caller | Info)
 	sUI.dock.Inspector = Dock.Register({
 		id = "Inspector", title = "Inspector", icon = "act_copy",
 		parent = rightPane, pos = UDim2.fromOffset(0, 166), size = UDim2.new(1, 0, 1, -166),
@@ -2770,9 +2722,6 @@ do
 	sUI.refreshStatus()
 end
 
--- =========================================================================
--- Workspace Explorer v3 (Larger Icons + Breadcrumb + Events + Deep Inspect)
--- =========================================================================
 do
 	local Ser = App.Ser
 	local panel = Instance.new("Frame")
@@ -3205,7 +3154,6 @@ do
 		if E.OnSelectedChanged then E.OnSelectedChanged() end
 	end
 
-	-- Explorer Toolbar (Dockable & Resizable)
 	eUI.dock = {}
 	eUI.dock.Toolbar = App.SpyDock.Register({
 		id = "ExpToolbar", title = "Explorer Toolbar", icon = "act_search", tab = App.Tabs.Explorer,
@@ -3244,7 +3192,6 @@ do
 		E.RebuildFlat()
 	end, { IconSize = 15 })
 
-	-- Quick-Jump / Breadcrumb Bar (Dockable & Resizable)
 	eUI.dock.Crumbs = App.SpyDock.Register({
 		id = "ExpCrumbs", title = "Quick Jump", icon = "exp_tab", tab = App.Tabs.Explorer,
 		parent = panel, pos = UDim2.fromOffset(0, 39), size = UDim2.new(1, 0, 0, 24),
@@ -3322,7 +3269,6 @@ do
 		end
 	end
 
-	-- Virtualized Tree Pane (Dockable & Resizable — 0.44 width)
 	eUI.dock.Tree = App.SpyDock.Register({
 		id = "ExpTree", title = "Hierarchy Tree", icon = "exp_tab", tab = App.Tabs.Explorer,
 		parent = panel, pos = UDim2.fromOffset(0, 68), size = UDim2.new(0.44, -4, 1, -68),
@@ -3469,7 +3415,6 @@ do
 	E.OnTreeChanged = renderVisibleTree
 	treeScroll:GetPropertyChangedSignal("CanvasPosition"):Connect(renderVisibleTree)
 
-	-- Right Pane: Deep Inspector (Dockable & Resizable — 0.56 width)
 	eUI.dock.Inspector = App.SpyDock.Register({
 		id = "ExpInspector", title = "Instance Inspector", icon = "act_code", tab = App.Tabs.Explorer,
 		parent = panel, pos = UDim2.new(0.44, 4, 0, 68), size = UDim2.new(0.56, -4, 1, -68),
@@ -3980,9 +3925,6 @@ do
 	App.Explorer = E
 end
 
--- =========================================================================
--- Live Scanner Tab (Hydroxide-Style: Remotes | Scripts | Nil | Constants)
--- =========================================================================
 do
 	local Ser = App.Ser
 	local panel = Instance.new("Frame")
@@ -4133,9 +4075,6 @@ do
 	sc.Run()
 end
 
--- =========================================================================
--- Settings, AutoSave & Clean Unhook / Unload
--- =========================================================================
 do
 	local S, E, Tabs = App.Spy, App.Explorer, App.Tabs
 
@@ -4228,9 +4167,6 @@ end
 
 UI:EnableAutoSave("bluesix_spy")
 
--- =========================================================================
--- Base UI Resizer (Balanced Minimum Limits + Live Workspace Sync)
--- =========================================================================
 do
 	local win = App.Window
 	local winMain = win and win.Main
