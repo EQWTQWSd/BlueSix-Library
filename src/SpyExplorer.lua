@@ -3,7 +3,7 @@
 	Completely separate from BlueSix-Library — loads BlueSix.lua externally via loadstring.
 
 	Core upgrades:
-	- Self-contained 54 monochrome 2D icons (tabs, actions, Roblox classes, tree disclosure, grip) registered via UI:AddIcon
+	- Self-contained 55 monochrome 2D icons (tabs, actions, Roblox classes, tree disclosure, grip, resize) registered via UI:AddIcon
 	- Collision-free UID Remote Spy + re-entrancy guard (zero double logs across dual hooks)
 	- Per-argument Ignore & Block (Hydroxide), caller stack traceback, hook snippet generator
 	- DataToCode v2 serializer (nil-hole safe unpack, PhysicalProperties, Axes, Faces, DateTime, buffer)
@@ -1746,20 +1746,16 @@ do
 		resizeGrip.BackgroundColor3 = UI.Theme.Surface
 		resizeGrip.BackgroundTransparency = 0.86
 		resizeGrip.BorderSizePixel = 0
-		resizeGrip.Position = UDim2.new(1, -20, 1, -20)
-		resizeGrip.Size = UDim2.fromOffset(16, 16)
+		resizeGrip.Position = UDim2.new(1, -22, 1, -22)
+		resizeGrip.Size = UDim2.fromOffset(18, 18)
 		resizeGrip.Visible = false
 		resizeGrip.ZIndex = 16
 		resizeGrip.Parent = card
-		App.Corner(resizeGrip, 5)
+		App.Corner(resizeGrip, 6)
 		attachDynamicFx(resizeGrip, 0.86, 0.68, 0.88)
 		table.insert(App.ThemeRefs.surfaces, resizeGrip)
-		local l1 = Instance.new("Frame")
-		l1.BackgroundColor3 = UI.Theme.SubText; l1.BackgroundTransparency = 0.22; l1.BorderSizePixel = 0
-		l1.Position = UDim2.fromOffset(4, 11); l1.Size = UDim2.fromOffset(9, 1.5); l1.Rotation = -45; l1.ZIndex = 17; l1.Parent = resizeGrip
-		local l2 = Instance.new("Frame")
-		l2.BackgroundColor3 = UI.Theme.SubText; l2.BackgroundTransparency = 0.22; l2.BorderSizePixel = 0
-		l2.Position = UDim2.fromOffset(8, 12); l2.Size = UDim2.fromOffset(5, 1.5); l2.Rotation = -45; l2.ZIndex = 17; l2.Parent = resizeGrip
+		local resizeIco = App.MakeIconImg(resizeGrip, "act_resize", UDim2.new(0.5, -7, 0.5, -7), 14, UI.Theme.SubText, 17, false, 0.12)
+		table.insert(App.ThemeRefs.subIcons, resizeIco)
 
 		local ctrl = {
 			Id = spec.id,
