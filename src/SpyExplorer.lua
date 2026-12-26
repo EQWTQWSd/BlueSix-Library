@@ -3,7 +3,7 @@
 	Completely separate from BlueSix-Library — loads BlueSix.lua externally via loadstring.
 
 	Core upgrades:
-	- Self-contained 40 monochrome 2D icons (tabs, actions, Roblox classes, tree disclosure) registered via UI:AddIcon
+	- Self-contained 53 monochrome 2D icons (tabs, actions, Roblox classes, tree disclosure) registered via UI:AddIcon
 	- Collision-free UID Remote Spy + re-entrancy guard (zero double logs across dual hooks)
 	- Per-argument Ignore & Block (Hydroxide), caller stack traceback, hook snippet generator
 	- DataToCode v2 serializer (nil-hole safe unpack, PhysicalProperties, Axes, Faces, DateTime, buffer)
@@ -106,6 +106,13 @@ do
 		getNil        = pickFn({ "getnilinstances" }),
 		getGc         = pickFn({ "getgc" }),
 		getConstants  = pickFn({ "getconstants" }, "debug", "getconstants"),
+		getUpvalues   = pickFn({ "getupvalues" }, "debug", "getupvalues"),
+		getConnections = pickFn({ "getconnections", "get_signal_cons" }),
+		getSenv       = pickFn({ "getsenv" }),
+		fireClick     = pickFn({ "fireclickdetector" }),
+		firePrompt    = pickFn({ "fireproximityprompt" }),
+		fireTouch     = pickFn({ "firetouchinterest" }),
+		isCClosure    = pickFn({ "iscclosure" }),
 		decompile     = pickFn({ "decompile" }),
 		getHidden     = pickFn({ "gethiddenproperty" }),
 		setHidden     = pickFn({ "sethiddenproperty" }),
@@ -276,7 +283,7 @@ do
 		return l
 	end
 
-	function App.MakeIconImg(parent, iconName, pos, size, color, z, trackTheme)
+	function App.MakeIconImg(parent, iconName, pos, size, color, z, trackTheme, imgTransp)
 		local img = Instance.new("ImageLabel")
 		img.Name = "Icon"
 		img.BackgroundTransparency = 1
@@ -285,11 +292,100 @@ do
 		img.ScaleType = Enum.ScaleType.Fit
 		img.Image = App.Icon(iconName)
 		img.ImageColor3 = color or UI.Theme.Text
-		img.ImageTransparency = 0.08
+		img.ImageTransparency = (imgTransp ~= nil) and imgTransp or 0.04
 		img.ZIndex = z or 5
 		img.Parent = parent
 		if trackTheme then table.insert(App.ThemeRefs.iconImgs, img) end
 		return img
+	end
+
+	local CLASS_ICON_MAP = {
+		Workspace               = { "cls_workspace",    Color3.fromRGB(52, 211, 153) },
+		Players                 = { "cls_players",      Color3.fromRGB(96, 165, 250) },
+		Player                  = { "cls_players",      Color3.fromRGB(96, 165, 250) },
+		Lighting                = { "cls_lighting",     Color3.fromRGB(253, 224, 71) },
+		MaterialService         = { "cls_material",     Color3.fromRGB(251, 146, 60) },
+		SurfaceAppearance       = { "cls_material",     Color3.fromRGB(251, 146, 60) },
+		Texture                 = { "cls_material",     Color3.fromRGB(251, 146, 60) },
+		Decal                   = { "cls_material",     Color3.fromRGB(251, 146, 60) },
+		ReplicatedStorage       = { "cls_storage",      Color3.fromRGB(34, 211, 238) },
+		ReplicatedFirst         = { "cls_storage",      Color3.fromRGB(56, 189, 248) },
+		ServerStorage           = { "cls_storage",      Color3.fromRGB(96, 165, 250) },
+		StarterGui              = { "cls_starter",      Color3.fromRGB(244, 114, 182) },
+		StarterPack             = { "cls_starter",      Color3.fromRGB(251, 146, 60) },
+		StarterPlayer           = { "cls_starter",      Color3.fromRGB(244, 114, 182) },
+		StarterCharacterScripts = { "cls_starter",      Color3.fromRGB(74, 222, 128) },
+		StarterPlayerScripts    = { "cls_starter",      Color3.fromRGB(74, 222, 128) },
+		Teams                   = { "cls_teams",        Color3.fromRGB(52, 211, 153) },
+		Team                    = { "cls_teams",        Color3.fromRGB(52, 211, 153) },
+		SoundService            = { "cls_sound",        Color3.fromRGB(56, 189, 248) },
+		Sound                   = { "cls_sound",        Color3.fromRGB(56, 189, 248) },
+		TextChatService         = { "cls_chat",         Color3.fromRGB(125, 211, 252) },
+		Chat                    = { "cls_chat",         Color3.fromRGB(125, 211, 252) },
+		TextChannel             = { "cls_chat",         Color3.fromRGB(125, 211, 252) },
+		CoreGui                 = { "cls_coregui",      Color3.fromRGB(248, 113, 113) },
+		Camera                  = { "cls_camera",       Color3.fromRGB(129, 140, 248) },
+		Humanoid                = { "cls_humanoid",     Color3.fromRGB(74, 222, 128) },
+		HumanoidDescription     = { "cls_humanoid",     Color3.fromRGB(74, 222, 128) },
+		Folder                  = { "cls_folder",       Color3.fromRGB(250, 204, 21) },
+		Configuration           = { "cls_folder",       Color3.fromRGB(250, 204, 21) },
+		Model                   = { "cls_model",        Color3.fromRGB(56, 189, 248) },
+		Part                    = { "cls_part",         Color3.fromRGB(196, 206, 224) },
+		MeshPart                = { "cls_part",         Color3.fromRGB(196, 206, 224) },
+		BasePart                = { "cls_part",         Color3.fromRGB(196, 206, 224) },
+		UnionOperation          = { "cls_part",         Color3.fromRGB(196, 206, 224) },
+		RemoteEvent             = { "cls_re",           Color3.fromRGB(251, 191, 36) },
+		RemoteFunction          = { "cls_rf",           Color3.fromRGB(192, 132, 252) },
+		UnreliableRemoteEvent   = { "cls_ur",           Color3.fromRGB(56, 189, 248) },
+		BindableEvent           = { "cls_be",           Color3.fromRGB(52, 211, 153) },
+		BindableFunction        = { "cls_bf",           Color3.fromRGB(244, 114, 182) },
+		LocalScript             = { "cls_localscript",  Color3.fromRGB(74, 222, 128) },
+		ModuleScript            = { "cls_modulescript", Color3.fromRGB(192, 132, 252) },
+		Script                  = { "cls_script",       Color3.fromRGB(248, 113, 113) },
+		ScreenGui               = { "cls_gui",          Color3.fromRGB(244, 114, 182) },
+		BillboardGui            = { "cls_gui",          Color3.fromRGB(244, 114, 182) },
+		SurfaceGui              = { "cls_gui",          Color3.fromRGB(244, 114, 182) },
+		Frame                   = { "cls_gui",          Color3.fromRGB(244, 114, 182) },
+		PointLight              = { "cls_light",        Color3.fromRGB(253, 224, 71) },
+		SpotLight               = { "cls_light",        Color3.fromRGB(253, 224, 71) },
+		SurfaceLight            = { "cls_light",        Color3.fromRGB(253, 224, 71) },
+		Tool                    = { "cls_tool",         Color3.fromRGB(251, 146, 60) },
+		ProximityPrompt         = { "cls_prompt",       Color3.fromRGB(45, 212, 191) },
+		ClickDetector           = { "cls_prompt",       Color3.fromRGB(45, 212, 191) },
+		DragDetector            = { "cls_prompt",       Color3.fromRGB(45, 212, 191) },
+		Animation               = { "cls_anim",         Color3.fromRGB(251, 113, 133) },
+		Animator                = { "cls_anim",         Color3.fromRGB(251, 113, 133) },
+		AnimationController     = { "cls_anim",         Color3.fromRGB(251, 113, 133) },
+		KeyframeSequence        = { "cls_anim",         Color3.fromRGB(251, 113, 133) },
+		Highlight               = { "cls_vfx",          Color3.fromRGB(192, 132, 252) },
+		ParticleEmitter         = { "cls_vfx",          Color3.fromRGB(192, 132, 252) },
+		Beam                    = { "cls_vfx",          Color3.fromRGB(192, 132, 252) },
+		Trail                   = { "cls_vfx",          Color3.fromRGB(192, 132, 252) },
+		Fire                    = { "cls_vfx",          Color3.fromRGB(251, 146, 60) },
+		Smoke                   = { "cls_vfx",          Color3.fromRGB(196, 206, 224) },
+		Sparkles                = { "cls_vfx",          Color3.fromRGB(253, 224, 71) },
+		Explosion               = { "cls_vfx",          Color3.fromRGB(248, 113, 113) },
+		NilRoot                 = { "cls_nil",          Color3.fromRGB(248, 113, 113) },
+	}
+
+	function App.ResolveClassIcon(cls, obj)
+		local c = tostring(cls or "Instance")
+		local direct = CLASS_ICON_MAP[c]
+		if direct then return direct[1], direct[2] end
+		if c:sub(-5) == "Value" then return "cls_value", Color3.fromRGB(251, 191, 36) end
+		if c:find("Light", 1, true) then return "cls_light", Color3.fromRGB(253, 224, 71) end
+		if c:find("Gui", 1, true) or c:find("Text", 1, true) or c:find("Image", 1, true) or c:sub(1, 2) == "UI" then
+			return "cls_gui", Color3.fromRGB(244, 114, 182)
+		end
+		if c:find("Part", 1, true) or c == "UnionOperation" then return "cls_part", Color3.fromRGB(196, 206, 224) end
+		if c:find("Script", 1, true) then return "cls_script", Color3.fromRGB(248, 113, 113) end
+		if c:sub(1, 7) == "Starter" then return "cls_starter", Color3.fromRGB(244, 114, 182) end
+		if c:sub(1, 10) == "Replicated" then return "cls_storage", Color3.fromRGB(34, 211, 238) end
+		if obj then
+			local ok, isP = pcall(function() return obj:IsA("BasePart") end)
+			if ok and isP then return "cls_part", Color3.fromRGB(196, 206, 224) end
+		end
+		return "cls_service", Color3.fromRGB(190, 200, 220)
 	end
 
 	function App.MakeIconBtn(parent, name, iconName, text, pos, size, onClick, opts)
@@ -409,11 +505,11 @@ do
 
 	local Window = UI:CreateWindow({
 		Title     = "BlueSix Spy",
-		Subtitle  = "Spy v2  •  Explorer  •  Scanner",
+		Subtitle  = "Spy v3  •  Explorer  •  Scanner",
 		Status    = "Spy Active",
 		ToggleKey = Enum.KeyCode.RightShift,
 		Blur      = true,
-		Size      = Vector2.new(880, 548),
+		Size      = Vector2.new(920, 584),
 		Intro     = {
 			Title     = "BlueSix Spy",
 			Subtitle  = "Loading icons, hooks & explorer...",
@@ -791,14 +887,23 @@ end
 do
 	local uidSeq = 0
 	local uidMap = setmetatable({}, { __mode = "k" })
+	local uidInsts = setmetatable({}, { __mode = "v" })
 	local function getUid(inst)
 		if inst == nil then return "0" end
 		local id = uidMap[inst]
-		if not id then
-			uidSeq += 1
-			id = tostring(uidSeq)
-			uidMap[inst] = id
+		if id then return id end
+		if App.Cap.compareInstances then
+			for existingId, existingInst in pairs(uidInsts) do
+				if existingInst and App.SameInst(existingInst, inst) then
+					uidMap[inst] = existingId
+					return existingId
+				end
+			end
 		end
+		uidSeq += 1
+		id = tostring(uidSeq)
+		uidMap[inst] = id
+		uidInsts[id] = inst
 		return id
 	end
 
@@ -822,9 +927,11 @@ do
 		EntryMap          = {},
 		Queue             = {},
 		IgnoredInst       = {},
+		IgnoredUid        = {},
 		IgnoredName       = {},
 		IgnoredArg        = {},
 		BlockedInst       = {},
+		BlockedUid        = {},
 		BlockedName       = {},
 		BlockedArg        = {},
 		InConns           = {},
@@ -834,6 +941,67 @@ do
 		SelectedCallIdx   = nil,
 		GetUid            = getUid,
 	}
+
+	function S.IsBlocked(remote, uid, rName)
+		if uid and S.BlockedUid[uid] then return true end
+		if remote and S.BlockedInst[remote] then return true end
+		if rName and S.BlockedName[rName] then return true end
+		return false
+	end
+
+	function S.IsMuted(remote, uid, rName)
+		if uid and S.IgnoredUid[uid] then return true end
+		if remote and S.IgnoredInst[remote] then return true end
+		if rName and S.IgnoredName[rName] then return true end
+		return false
+	end
+
+	function S.HasAnyRule()
+		return next(S.IgnoredUid) ~= nil or next(S.IgnoredInst) ~= nil or next(S.IgnoredName) ~= nil or next(S.IgnoredArg) ~= nil
+			or next(S.BlockedUid) ~= nil or next(S.BlockedInst) ~= nil or next(S.BlockedName) ~= nil or next(S.BlockedArg) ~= nil
+	end
+
+	function S.ClearRules()
+		table.clear(S.IgnoredUid); table.clear(S.IgnoredInst); table.clear(S.IgnoredName); table.clear(S.IgnoredArg)
+		table.clear(S.BlockedUid); table.clear(S.BlockedInst); table.clear(S.BlockedName); table.clear(S.BlockedArg)
+	end
+
+	local function buildArgPreview(rawArgs, argc)
+		if not argc or argc <= 0 then return "()" end
+		local parts = {}
+		local limit = math.min(argc, 3)
+		for i = 1, limit do
+			local v = rawArgs[i]
+			local t = typeof(v)
+			if t == "string" then
+				local s = #v > 14 and (v:sub(1, 14) .. "..") or v
+				parts[#parts + 1] = '"' .. s:gsub("[\r\n]", " ") .. '"'
+			elseif t == "Instance" then
+				parts[#parts + 1] = tostring(safeProp(v, "Name", "Inst"))
+			elseif t == "table" then
+				local c = 0
+				for _ in pairs(v) do c += 1; if c >= 99 then break end end
+				parts[#parts + 1] = "{" .. c .. "}"
+			elseif t == "Vector3" then
+				parts[#parts + 1] = ("V3(%.0f,%.0f,%.0f)"):format(v.X, v.Y, v.Z)
+			elseif t == "CFrame" then
+				local p = v.Position
+				parts[#parts + 1] = ("CF(%.0f,%.0f,%.0f)"):format(p.X, p.Y, p.Z)
+			elseif t == "Color3" then
+				parts[#parts + 1] = ("RGB(%d,%d,%d)"):format(math.floor(v.R * 255 + 0.5), math.floor(v.G * 255 + 0.5), math.floor(v.B * 255 + 0.5))
+			elseif t == "EnumItem" then
+				parts[#parts + 1] = v.Name
+			elseif t == "nil" then
+				parts[#parts + 1] = "nil"
+			else
+				parts[#parts + 1] = tostring(v)
+			end
+		end
+		if argc > limit then parts[#parts + 1] = "+" .. (argc - limit) end
+		local out = "(" .. table.concat(parts, ", ") .. ")"
+		if #out > 46 then out = out:sub(1, 44) .. "..)" end
+		return out
+	end
 
 	local Cap = App.Cap
 	local Ser = App.Ser
@@ -887,6 +1055,7 @@ do
 			Direction = dir,
 			Args = Ser.DeepClone(rawArgs),
 			ArgCount = argCount,
+			ArgPreview = buildArgPreview(rawArgs, argCount),
 			CallingScript = calling,
 			CallingScriptName = cName,
 			CallerFn = callerFn,
@@ -935,11 +1104,11 @@ do
 		local firstArg = argc >= 1 and packed[2] or nil
 		local aSig = argSig(uid, firstArg)
 
-		if S.BlockedInst[remote] or S.BlockedName[rName] or S.BlockedArg[aSig] then
+		if S.IsBlocked(remote, uid, rName) or S.BlockedArg[aSig] then
 			return nil
 		end
 
-		local shouldLog = not (S.IgnoredInst[remote] or S.IgnoredName[rName] or S.IgnoredArg[aSig])
+		local shouldLog = not (S.IsMuted(remote, uid, rName) or S.IgnoredArg[aSig])
 		local pkt = nil
 		if shouldLog then
 			local args = {}
@@ -981,8 +1150,8 @@ do
 				local rName = tostring(safeProp(obj, "Name", "Remote"))
 				local packed = table.pack(...)
 				local aSig = argSig(uid, packed.n >= 1 and packed[1] or nil)
-				if S.IgnoredInst[obj] or S.IgnoredName[rName] or S.IgnoredArg[aSig]
-					or S.BlockedInst[obj] or S.BlockedName[rName] or S.BlockedArg[aSig] then
+				if S.IsMuted(obj, uid, rName) or S.IgnoredArg[aSig]
+					or S.IsBlocked(obj, uid, rName) or S.BlockedArg[aSig] then
 					return
 				end
 				local args = {}
@@ -1196,32 +1365,38 @@ do
 end
 
 -- =========================================================================
--- Remote Spy UI (Icon-Driven Split Workspace)
+-- Remote Spy UI v3 (Clean Split Workspace + Interactive Args & Caller)
 -- =========================================================================
 do
 	local S, Ser = App.Spy, App.Ser
 	local panel = Instance.new("Frame")
 	panel.Name = "SpyWorkspace"
 	panel.BackgroundTransparency = 1
-	panel.Size = UDim2.new(1, 0, 0, 412)
+	panel.Size = UDim2.new(1, 0, 0, 444)
 	panel.ZIndex = 2
 	panel.Parent = App.Tabs.Spy.Left
 
-	local CLASS_META = {
-		RemoteEvent = { "cls_re", Color3.fromRGB(251, 191, 36) },
-		RemoteFunction = { "cls_rf", Color3.fromRGB(168, 85, 247) },
-		UnreliableRemoteEvent = { "cls_ur", Color3.fromRGB(56, 189, 248) },
-		BindableEvent = { "cls_be", Color3.fromRGB(52, 211, 153) },
-		BindableFunction = { "cls_bf", Color3.fromRGB(244, 114, 182) },
+	local sUI = {
+		tab = "Script",
+		rows = {},
+		callBtns = {},
+		argRows = {},
+		expandedTables = {},
+		filterBtns = {},
+		inspTabs = {},
 	}
 
-	local sUI = { tab = "Script", rows = {}, callBtns = {}, filterBtns = {}, inspTabs = {} }
+	local function getSelEntryAndCall()
+		local entry = S.SelectedKey and S.EntryMap[S.SelectedKey] or nil
+		return entry, entry and entry.Calls[S.SelectedCallIdx or 1] or nil
+	end
 
-	local topBar = App.MakeGlass(panel, "Toolbar", UDim2.new(0, 0, 0, 0), UDim2.new(1, 0, 0, 32), 10, 0.94, 3)
-	sUI.toggleBtn, sUI.toggleIco = App.MakeIconBtn(topBar, "SpyState", "act_play", "ON", UDim2.fromOffset(6, 4), UDim2.fromOffset(58, 24), function()
+	-- Toolbar
+	local topBar = App.MakeGlass(panel, "Toolbar", UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 34), 10, 0.94, 3)
+	sUI.toggleBtn, sUI.toggleIco = App.MakeIconBtn(topBar, "SpyState", "act_play", "ON", UDim2.fromOffset(6, 5), UDim2.fromOffset(58, 24), function()
 		if UI.Options.Spy_Enabled then UI.Options.Spy_Enabled:Set(not S.Enabled)
 		else S.Enabled = not S.Enabled; if S.Enabled then S.InstallHooks() else S.Unhook() end; sUI.refreshStatus() end
-	end, { IdleT = 0.86, IconSize = 11 })
+	end, { IdleT = 0.86, IconSize = 12 })
 	App.SetPillActive(sUI.toggleBtn, true)
 
 	local fx = 70
@@ -1232,7 +1407,7 @@ do
 		{ id = "UnreliableRemoteEvent", lbl = "UR", w = 34 },
 		{ id = "In", lbl = "In", w = 32 },
 	}) do
-		local b = App.MakePill(topBar, "Filter_" .. fSpec.id, fSpec.lbl, UDim2.fromOffset(fx, 4), UDim2.fromOffset(fSpec.w, 24), function()
+		local b = App.MakePill(topBar, "Filter_" .. fSpec.id, fSpec.lbl, UDim2.fromOffset(fx, 5), UDim2.fromOffset(fSpec.w, 24), function()
 			S.FilterKind = fSpec.id
 			for id, btn in pairs(sUI.filterBtns) do App.SetPillActive(btn, id == S.FilterKind) end
 			sUI.renderList()
@@ -1242,71 +1417,102 @@ do
 		fx += fSpec.w + 4
 	end
 
-	local searchBox = App.MakeBox(topBar, "Filter remotes...", UDim2.fromOffset(fx + 2, 4), UDim2.new(1, -(fx + 102), 0, 24), 4, true)
+	local searchBox = App.MakeBox(topBar, "Filter name, method or arg...", UDim2.fromOffset(fx + 2, 5), UDim2.new(1, -(fx + 104), 0, 24), 4, true)
 	searchBox:GetPropertyChangedSignal("Text"):Connect(function()
 		S.SearchQuery = searchBox.Text or ""
 		sUI.renderList()
 	end)
-	App.MakeIconBtn(topBar, "ScanIn", "act_refresh", "Scan", UDim2.new(1, -94, 0, 4), UDim2.fromOffset(58, 24), function()
+	App.MakeIconBtn(topBar, "ScanIn", "act_refresh", "Scan", UDim2.new(1, -96, 0, 5), UDim2.fromOffset(60, 24), function()
 		UI:Notify({ Title = "Remote Spy", Content = ("Watching %d incoming remote(s)"):format(S.ScanIncoming()), Duration = 2 })
-	end, { IconSize = 12 })
-	App.MakeIconBtn(topBar, "ClearAll", "act_trash", "", UDim2.new(1, -32, 0, 4), UDim2.fromOffset(26, 24), function()
+	end, { IconSize = 13 })
+	App.MakeIconBtn(topBar, "ClearAll", "act_trash", "", UDim2.new(1, -32, 0, 5), UDim2.fromOffset(26, 24), function()
 		S.ClearAll()
 		UI:Notify({ Title = "Remote Spy", Content = "Cleared captured logs", Duration = 2 })
-	end, { IconSize = 13, IconColor = Color3.fromRGB(248, 113, 113) })
+	end, { IconSize = 14, IconColor = Color3.fromRGB(248, 113, 113) })
 
-	local leftPane = App.MakeGlass(panel, "RemotesPane", UDim2.fromOffset(0, 38), UDim2.new(0.36, -4, 1, -38), 12, 0.945, 2)
-	sUI.remoteScroll = App.MakeScroll(leftPane, UDim2.fromOffset(4, 4), UDim2.new(1, -8, 1, -8), 4, 4, 3)
+	-- Left Pane (Mini Status Strip + Remote List)
+	local leftPane = App.MakeGlass(panel, "RemotesPane", UDim2.fromOffset(0, 40), UDim2.new(0.36, -4, 1, -40), 12, 0.945, 2)
+	sUI.statsLbl = App.MakeLabel(leftPane, "Remotes (0)  •  Calls (0)", 10, Enum.Font.RobotoMono, true, UDim2.fromOffset(10, 4), UDim2.new(1, -86, 0, 18), Enum.TextXAlignment.Left, 4)
+	sUI.resetRulesBtn = App.MakePill(leftPane, "ResetRulesBtn", "Reset Rules", UDim2.new(1, -78, 0, 3), UDim2.fromOffset(72, 18), function()
+		S.ClearRules()
+		sUI.renderAll()
+		UI:Notify({ Title = "Remote Spy", Content = "Cleared all mute/block rules", Duration = 2 })
+	end, 0.88, 5)
+	sUI.resetRulesBtn.TextSize = 9
+	sUI.resetRulesBtn.Visible = false
+	sUI.remoteScroll = App.MakeScroll(leftPane, UDim2.fromOffset(4, 24), UDim2.new(1, -8, 1, -28), 4, 4, 3)
 
+	-- Right Pane (Header + Call History + 5-Tab Inspector)
 	local rightPane = Instance.new("Frame")
 	rightPane.Name = "InspectorPane"
 	rightPane.BackgroundTransparency = 1
-	rightPane.Position = UDim2.new(0.36, 4, 0, 38)
-	rightPane.Size = UDim2.new(0.64, -4, 1, -38)
+	rightPane.Position = UDim2.new(0.36, 4, 0, 40)
+	rightPane.Size = UDim2.new(0.64, -4, 1, -40)
 	rightPane.ZIndex = 2
 	rightPane.Parent = panel
 
-	local hdrCard = App.MakeGlass(rightPane, "HeaderCard", UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 66), 12, 0.945, 3)
-	sUI.selTitle = App.MakeLabel(hdrCard, "No remote selected", 13, Enum.Font.GothamBold, false, UDim2.fromOffset(10, 6), UDim2.new(1, -20, 0, 18), Enum.TextXAlignment.Left, 4)
-	sUI.selPath = App.MakeLabel(hdrCard, "Trigger a game action or click Scan", 10, Enum.Font.RobotoMono, true, UDim2.fromOffset(10, 23), UDim2.new(1, -20, 0, 14), Enum.TextXAlignment.Left, 4)
+	local hdrCard = App.MakeGlass(rightPane, "HeaderCard", UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 72), 12, 0.945, 3)
+	sUI.selBadge = Instance.new("Frame")
+	sUI.selBadge.BackgroundColor3 = Color3.fromRGB(251, 191, 36)
+	sUI.selBadge.BackgroundTransparency = 0.80
+	sUI.selBadge.BorderSizePixel = 0
+	sUI.selBadge.Position = UDim2.fromOffset(10, 8)
+	sUI.selBadge.Size = UDim2.fromOffset(28, 28)
+	sUI.selBadge.ZIndex = 4
+	sUI.selBadge.Parent = hdrCard
+	App.Corner(sUI.selBadge, 8)
+	sUI.selIco = App.MakeIconImg(sUI.selBadge, "cls_re", UDim2.fromOffset(4, 4), 20, Color3.fromRGB(251, 191, 36), 5, false, 0)
 
-	local function getSelEntryAndCall()
-		local entry = S.SelectedKey and S.EntryMap[S.SelectedKey] or nil
-		return entry, entry and entry.Calls[S.SelectedCallIdx or 1] or nil
-	end
+	sUI.selTitle = App.MakeLabel(hdrCard, "No remote selected", 13, Enum.Font.GothamBold, false, UDim2.fromOffset(44, 6), UDim2.new(1, -54, 0, 17), Enum.TextXAlignment.Left, 4)
+	sUI.selPathBtn = Instance.new("TextButton")
+	sUI.selPathBtn.Name = "SelPathBtn"
+	sUI.selPathBtn.AutoButtonColor = false
+	sUI.selPathBtn.BackgroundTransparency = 1
+	sUI.selPathBtn.Position = UDim2.fromOffset(44, 22)
+	sUI.selPathBtn.Size = UDim2.new(1, -54, 0, 15)
+	sUI.selPathBtn.Font = Enum.Font.RobotoMono
+	sUI.selPathBtn.TextSize = 9.5
+	sUI.selPathBtn.TextXAlignment = Enum.TextXAlignment.Left
+	sUI.selPathBtn.TextTruncate = Enum.TextTruncate.AtEnd
+	sUI.selPathBtn.TextColor3 = UI.Theme.SubText
+	sUI.selPathBtn.Text = "Trigger a game action or click Scan"
+	sUI.selPathBtn.ZIndex = 4
+	sUI.selPathBtn.Parent = hdrCard
+	table.insert(App.ThemeRefs.subTexts, sUI.selPathBtn)
+	sUI.selPathBtn.Activated:Connect(function()
+		local entry = getSelEntryAndCall()
+		if entry then App.CopyText(Ser.InstanceToPath(entry.Remote), "Remote path") end
+	end)
 
 	local ax = 10
 	for _, a in ipairs({
-		{ id = "Copy", ico = "act_copy", lbl = "Copy", w = 58 },
-		{ id = "Run", ico = "act_play", lbl = "Run", w = 54 },
-		{ id = "Hook", ico = "act_code", lbl = "Hook", w = 58 },
-		{ id = "Explore", ico = "exp_tab", lbl = "Exp", w = 52 },
-		{ id = "Ignore", ico = "act_mute", lbl = "Mute", w = 58 },
-		{ id = "Block", ico = "act_block", lbl = "Block", w = 60, col = Color3.fromRGB(248, 113, 113) },
-		{ id = "BlkArg", ico = "act_block", lbl = "Arg1", w = 56, col = Color3.fromRGB(251, 191, 36) },
-		{ id = "Save", ico = "act_save", lbl = "", w = 26 },
-		{ id = "ClearOne", ico = "act_trash", lbl = "", w = 26, col = Color3.fromRGB(248, 113, 113) },
+		{ id = "Copy",     ico = "act_copy",    lbl = "Copy",    w = 60 },
+		{ id = "Run",      ico = "act_play",    lbl = "Run",     w = 54 },
+		{ id = "Explore",  ico = "exp_tab",     lbl = "Explore", w = 70 },
+		{ id = "Ignore",   ico = "act_mute",    lbl = "Mute",    w = 60 },
+		{ id = "Block",    ico = "act_block",   lbl = "Block",   w = 62, col = Color3.fromRGB(248, 113, 113) },
+		{ id = "BlkArg",   ico = "act_block",   lbl = "Arg1",    w = 58, col = Color3.fromRGB(251, 191, 36) },
+		{ id = "Save",     ico = "act_save",    lbl = "",        w = 28 },
+		{ id = "ClearOne", ico = "act_trash",   lbl = "",        w = 28, col = Color3.fromRGB(248, 113, 113) },
 	}) do
-		App.MakeIconBtn(hdrCard, a.id, a.ico, a.lbl, UDim2.fromOffset(ax, 40), UDim2.fromOffset(a.w, 21), function()
+		App.MakeIconBtn(hdrCard, a.id, a.ico, a.lbl, UDim2.fromOffset(ax, 44), UDim2.fromOffset(a.w, 22), function()
 			local entry, call = getSelEntryAndCall()
 			if not entry then return end
 			if a.id == "Copy" then
 				App.CopyText(Ser.BuildRemoteScript(entry, call, S.WithComments), "Remote script")
 			elseif a.id == "Run" then
 				S.ReplayCall(entry, call)
-			elseif a.id == "Hook" then
-				sUI.tab = "Hook"
-				for tName, tb in pairs(sUI.inspTabs) do App.SetPillActive(tb, tName == "Hook") end
-				sUI.renderDetail()
 			elseif a.id == "Explore" then
 				if App.Explorer then App.Explorer.RevealObject(entry.Remote); App.Window:SelectTab(App.Tabs.Explorer) end
 			elseif a.id == "Ignore" then
-				local on = not S.IgnoredInst[entry.Remote]
+				local on = not S.IsMuted(entry.Remote, entry.Uid, nil)
+				S.IgnoredUid[entry.Uid] = on or nil
 				S.IgnoredInst[entry.Remote] = on or nil
 				UI:Notify({ Title = on and "Muted" or "Unmuted", Content = entry.Name, Duration = 2 })
 				sUI.renderAll()
 			elseif a.id == "Block" then
-				local on = not S.BlockedInst[entry.Remote]
+				local on = not S.IsBlocked(entry.Remote, entry.Uid, nil)
+				S.BlockedUid[entry.Uid] = on or nil
 				S.BlockedInst[entry.Remote] = on or nil
 				UI:Notify({ Title = on and "Blocked" or "Unblocked", Content = entry.Name, Duration = 2 })
 				sUI.renderAll()
@@ -1327,15 +1533,17 @@ do
 				S.SelectedCallIdx = 1
 				sUI.renderAll()
 			end
-		end, { IdleT = 0.89, IconSize = 11, IconColor = a.col, TextSize = 9.5 })
-		ax += a.w + 4
+		end, { IdleT = 0.89, IconSize = 12, IconColor = a.col, TextSize = 9.5 })
+		ax += a.w + 5
 	end
 
-	local callCard = App.MakeGlass(rightPane, "CallStrip", UDim2.fromOffset(0, 72), UDim2.new(1, 0, 0, 70), 12, 0.945, 3)
-	sUI.callScroll = App.MakeScroll(callCard, UDim2.fromOffset(4, 4), UDim2.new(1, -8, 1, -8), 2, 3, 4)
+	-- Call History Strip
+	local callCard = App.MakeGlass(rightPane, "CallStrip", UDim2.fromOffset(0, 78), UDim2.new(1, 0, 0, 82), 12, 0.945, 3)
+	sUI.callScroll = App.MakeScroll(callCard, UDim2.fromOffset(4, 4), UDim2.new(1, -8, 1, -8), 3, 3, 4)
 
-	local codeCard = App.MakeGlass(rightPane, "CodeCard", UDim2.fromOffset(0, 148), UDim2.new(1, 0, 1, -148), 12, 0.945, 3)
-	for idx, nm in ipairs({ "Script", "Hook", "Args", "Info" }) do
+	-- Inspector Card (5 Sub-Tabs: Script | Args | Hook | Caller | Info)
+	local codeCard = App.MakeGlass(rightPane, "CodeCard", UDim2.fromOffset(0, 166), UDim2.new(1, 0, 1, -166), 12, 0.945, 3)
+	for idx, nm in ipairs({ "Script", "Args", "Hook", "Caller", "Info" }) do
 		local b = App.MakePill(codeCard, "Tab_" .. nm, nm, UDim2.fromOffset(8 + (idx - 1) * 58, 6), UDim2.fromOffset(54, 22), function()
 			sUI.tab = nm
 			for tName, tb in pairs(sUI.inspTabs) do App.SetPillActive(tb, tName == sUI.tab) end
@@ -1344,17 +1552,27 @@ do
 		sUI.inspTabs[nm] = b
 		App.SetPillActive(b, nm == "Script")
 	end
-	App.MakeIconBtn(codeCard, "DecompileCaller", "act_code", "Decompile Caller", UDim2.new(1, -124, 0, 6), UDim2.fromOffset(116, 22), function()
-		local _, call = getSelEntryAndCall()
-		if call and call.CallingScript and App.Cap.decompile then
-			local okD, src = pcall(App.Cap.decompile, call.CallingScript)
-			sUI.codeView.Text = Ser.HighlightLuau(okD and tostring(src) or ("-- Decompile failed: " .. tostring(src)))
+
+	sUI.ctxBtn, sUI.ctxIco = App.MakeIconBtn(codeCard, "CtxAction", "act_copy", "Copy", UDim2.new(1, -108, 0, 6), UDim2.fromOffset(100, 22), function()
+		local entry, call = getSelEntryAndCall()
+		if not entry then return end
+		if sUI.tab == "Caller" then
+			if call and call.CallingScript and App.Cap.decompile then
+				local okD, src = pcall(App.Cap.decompile, call.CallingScript)
+				sUI.codeScroll.Visible = true
+				sUI.argsScroll.Visible = false
+				sUI.codeView.Text = Ser.HighlightLuau(okD and tostring(src) or ("-- Decompile failed: " .. tostring(src)))
+			else
+				UI:Notify({ Title = "Decompile", Content = call and "Executor lacks decompile()" or "No calling script recorded", Duration = 2.5 })
+			end
+		elseif sUI.tab == "Hook" then
+			App.CopyText(Ser.BuildHookSnippet(entry, call), "Hook snippet")
 		else
-			UI:Notify({ Title = "Decompile", Content = call and "Executor lacks decompile()" or "No calling script recorded", Duration = 2.5 })
+			App.CopyText(sUI.lastPlainText or Ser.BuildRemoteScript(entry, call, S.WithComments), sUI.tab)
 		end
 	end, { IdleT = 0.89, IconSize = 11, TextSize = 9.5, Z = 5 })
 
-	local codeScroll = App.MakeScroll(codeCard, UDim2.fromOffset(6, 32), UDim2.new(1, -12, 1, -38), 6, 2, 4)
+	sUI.codeScroll = App.MakeScroll(codeCard, UDim2.fromOffset(6, 32), UDim2.new(1, -12, 1, -38), 6, 2, 4)
 	sUI.codeView = Instance.new("TextBox")
 	sUI.codeView.Name = "CodeOutput"
 	sUI.codeView.BackgroundTransparency = 1
@@ -1373,8 +1591,160 @@ do
 	sUI.codeView.AutomaticSize = Enum.AutomaticSize.Y
 	sUI.codeView.Text = "-- Waiting for remote traffic..."
 	sUI.codeView.ZIndex = 5
-	sUI.codeView.Parent = codeScroll
+	sUI.codeView.Parent = sUI.codeScroll
 	table.insert(App.ThemeRefs.texts, sUI.codeView)
+
+	sUI.argsScroll = App.MakeScroll(codeCard, UDim2.fromOffset(6, 32), UDim2.new(1, -12, 1, -38), 5, 4, 4)
+	sUI.argsScroll.Visible = false
+
+	local function clearArgRows()
+		for _, r in ipairs(sUI.argRows) do pcall(function() r:Destroy() end) end
+		table.clear(sUI.argRows)
+	end
+
+	local function formatCompactVal(v)
+		local t = typeof(v)
+		if t == "string" then return '"' .. v:gsub("\n", "\\n"):sub(1, 140) .. (#v > 140 and "..." or "") .. '"'
+		elseif t == "Instance" then return Ser.InstanceToPath(v)
+		elseif t == "table" then
+			local c = 0; for _ in pairs(v) do c += 1 end
+			return ("{ %d key(s) }"):format(c)
+		elseif t == "Vector3" then return ("Vector3(%.2f, %.2f, %.2f)"):format(v.X, v.Y, v.Z)
+		elseif t == "CFrame" then local p = v.Position; return ("CFrame(%.2f, %.2f, %.2f)"):format(p.X, p.Y, p.Z)
+		elseif t == "Color3" then return ("RGB(%d, %d, %d)"):format(math.floor(v.R * 255 + 0.5), math.floor(v.G * 255 + 0.5), math.floor(v.B * 255 + 0.5))
+		elseif t == "EnumItem" then return ("Enum.%s.%s"):format(tostring(v.EnumType), v.Name) end
+		return tostring(v)
+	end
+
+	local function renderArgsTree(entry, call)
+		clearArgRows()
+		local order = 0
+		local function addHdr(txt)
+			order += 1
+			local h = App.MakeLabel(sUI.argsScroll, txt, 9.5, Enum.Font.GothamBold, true, nil, UDim2.new(1, 0, 0, 16), Enum.TextXAlignment.Left, 5)
+			h.LayoutOrder = order
+			sUI.argRows[#sUI.argRows + 1] = h
+		end
+
+		local function addValueRow(keyLabel, val, depth, keyPath, isFirstArg)
+			order += 1
+			local vt = typeof(val)
+			local indent = depth * 14
+			local row = App.MakeGlass(sUI.argsScroll, "ArgRow_" .. order, nil, UDim2.new(1, 0, 0, 28), 7, depth == 0 and 0.915 or 0.945, 5)
+			row.LayoutOrder = order
+
+			local badgeCol = (vt == "string" and Color3.fromRGB(152, 236, 140))
+				or (vt == "number" and Color3.fromRGB(247, 140, 108))
+				or (vt == "boolean" and Color3.fromRGB(199, 146, 234))
+				or (vt == "table" and Color3.fromRGB(56, 189, 248))
+				or (vt == "Instance" and Color3.fromRGB(251, 191, 36))
+				or Color3.fromRGB(160, 175, 200)
+
+			local idxLbl = App.MakeLabel(row, tostring(keyLabel), 10, Enum.Font.RobotoMono, false, UDim2.fromOffset(8 + indent, 0), UDim2.fromOffset(48, 28), Enum.TextXAlignment.Left, 6)
+			idxLbl.TextColor3 = badgeCol
+			local typeLbl = App.MakeLabel(row, vt, 9, Enum.Font.RobotoMono, true, UDim2.fromOffset(56 + indent, 0), UDim2.fromOffset(56, 28), Enum.TextXAlignment.Left, 6)
+			typeLbl.TextColor3 = badgeCol
+
+			local rightPad = 8
+			if vt == "Instance" then
+				rightPad = 66
+				App.MakePill(row, "InspInst", "Inspect", UDim2.new(1, -60, 0, 4), UDim2.fromOffset(54, 20), function()
+					if App.Explorer then App.Explorer.RevealObject(val); App.Window:SelectTab(App.Tabs.Explorer) end
+				end, 0.86, 6).TextSize = 9.5
+			elseif vt == "table" and depth < 3 then
+				rightPad = 78
+				local expanded = sUI.expandedTables[keyPath] == true
+				local cnt = 0; for _ in pairs(val) do cnt += 1 end
+				local b = App.MakePill(row, "ExpTbl", expanded and "Collapse" or ("Expand (" .. cnt .. ")"), UDim2.new(1, -72, 0, 4), UDim2.fromOffset(66, 20), function()
+					sUI.expandedTables[keyPath] = not expanded
+					renderArgsTree(entry, call)
+				end, 0.86, 6)
+				b.TextSize = 9
+			elseif isFirstArg then
+				local sig = S.ArgSig(entry.Uid, val)
+				local blk = S.BlockedArg[sig] == true
+				rightPad = 130
+				local b1 = App.MakePill(row, "BlkA1", blk and "Unblk Arg1" or "Block Arg1", UDim2.new(1, -124, 0, 4), UDim2.fromOffset(60, 20), function()
+					S.BlockedArg[sig] = (not blk) or nil
+					renderArgsTree(entry, call)
+				end, 0.87, 6)
+				b1.TextSize = 8.5
+				local mut = S.IgnoredArg[sig] == true
+				local b2 = App.MakePill(row, "MutA1", mut and "Unmut Arg1" or "Mute Arg1", UDim2.new(1, -60, 0, 4), UDim2.fromOffset(54, 20), function()
+					S.IgnoredArg[sig] = (not mut) or nil
+					renderArgsTree(entry, call)
+				end, 0.87, 6)
+				b2.TextSize = 8.5
+			end
+
+			local vx = 114 + indent
+			App.MakeLabel(row, formatCompactVal(val), 10.5, Enum.Font.RobotoMono, false, UDim2.fromOffset(vx, 0), UDim2.new(1, -(vx + rightPad), 1, 0), Enum.TextXAlignment.Left, 6)
+			sUI.argRows[#sUI.argRows + 1] = row
+
+			if vt == "table" and depth < 3 and sUI.expandedTables[keyPath] then
+				local c = 0
+				for k, subV in pairs(val) do
+					c += 1
+					if c > 40 then
+						addHdr(string.rep(" ", (depth + 1) * 2) .. "... truncated (>40 keys)")
+						break
+					end
+					addValueRow("[" .. tostring(k) .. "]", subV, depth + 1, keyPath .. "." .. tostring(k), false)
+				end
+			end
+		end
+
+		addHdr(("ARGUMENTS (%d)"):format(call.ArgCount or 0))
+		if (call.ArgCount or 0) == 0 then
+			addHdr("  (no arguments)")
+		else
+			for i = 1, call.ArgCount do
+				addValueRow("[" .. i .. "]", call.Args[i], 0, (entry.Key or "") .. "#" .. tostring(S.SelectedCallIdx or 1) .. ".a" .. i, i == 1)
+			end
+		end
+		if call.ReturnCount and call.ReturnCount > 0 then
+			addHdr(("RETURN VALUES (%d)"):format(call.ReturnCount))
+			for i = 1, call.ReturnCount do
+				addValueRow("ret[" .. i .. "]", call.Return[i], 0, (entry.Key or "") .. "#" .. tostring(S.SelectedCallIdx or 1) .. ".r" .. i, false)
+			end
+		end
+	end
+
+	local function buildCallerText(call)
+		local lines = {
+			"-- Calling Script:",
+			tostring(call.CallingScriptName or "Unknown"),
+		}
+		if call.Stack and #call.Stack > 0 then
+			lines[#lines + 1] = "\n-- Call Stack:"
+			for i, fr in ipairs(call.Stack) do
+				lines[#lines + 1] = ("  #%d  %s"):format(i, fr)
+			end
+		end
+		if call.CallerFn and App.Cap.getConstants then
+			local okC, consts = pcall(App.Cap.getConstants, call.CallerFn)
+			if okC and type(consts) == "table" then
+				lines[#lines + 1] = "\n-- Caller Constants (max 25):"
+				local n = 0
+				for i, cv in pairs(consts) do
+					n += 1; if n > 25 then break end
+					lines[#lines + 1] = ("  [%s] %s"):format(tostring(i), Ser.ValueToLua(cv, 0, {}))
+				end
+			end
+		end
+		if call.CallerFn and App.Cap.getUpvalues then
+			local okU, uvs = pcall(App.Cap.getUpvalues, call.CallerFn)
+			if okU and type(uvs) == "table" then
+				lines[#lines + 1] = "\n-- Caller Upvalues (max 25):"
+				local n = 0
+				for i, uv in pairs(uvs) do
+					n += 1; if n > 25 then break end
+					lines[#lines + 1] = ("  [%s] (%s) %s"):format(tostring(i), typeof(uv), Ser.ValueToLua(uv, 0, {}))
+				end
+			end
+		end
+		return table.concat(lines, "\n")
+	end
 
 	function sUI.refreshStatus()
 		local lbl = sUI.toggleBtn:FindFirstChild("Label")
@@ -1386,56 +1756,83 @@ do
 
 	function sUI.renderDetail()
 		local entry, call = getSelEntryAndCall()
+		local ctxLbl = sUI.ctxBtn:FindFirstChild("Label")
+		if sUI.tab == "Caller" then
+			if ctxLbl then ctxLbl.Text = "Decompile" end
+			if sUI.ctxIco then sUI.ctxIco.Image = App.Icon("act_code") end
+		elseif sUI.tab == "Hook" then
+			if ctxLbl then ctxLbl.Text = "Copy Hook" end
+			if sUI.ctxIco then sUI.ctxIco.Image = App.Icon("act_copy") end
+		else
+			if ctxLbl then ctxLbl.Text = "Copy" end
+			if sUI.ctxIco then sUI.ctxIco.Image = App.Icon("act_copy") end
+		end
+
 		if not entry then
 			sUI.selTitle.Text = "No remote selected"
-			sUI.selPath.Text = "Trigger a game action or click Scan"
+			sUI.selPathBtn.Text = "Trigger a game action or click Scan"
+			sUI.codeScroll.Visible = true
+			sUI.argsScroll.Visible = false
+			sUI.lastPlainText = ""
 			sUI.codeView.Text = "-- Waiting for remote traffic..."
 			return
 		end
+
+		local icoName, icoCol = App.ResolveClassIcon(entry.Class, entry.Remote)
+		sUI.selBadge.BackgroundColor3 = icoCol
+		sUI.selIco.Image = App.Icon(icoName)
+		sUI.selIco.ImageColor3 = icoCol
 		sUI.selTitle.Text = ("%s  (%s)"):format(entry.Name, entry.Class)
-		sUI.selPath.Text = Ser.InstanceToPath(entry.Remote)
+		sUI.selPathBtn.Text = Ser.InstanceToPath(entry.Remote)
+
 		if sUI.tab == "Hook" then
-			sUI.codeView.Text = Ser.HighlightLuau(Ser.BuildHookSnippet(entry, call))
+			sUI.codeScroll.Visible = true
+			sUI.argsScroll.Visible = false
+			sUI.lastPlainText = Ser.BuildHookSnippet(entry, call)
+			sUI.codeView.Text = Ser.HighlightLuau(sUI.lastPlainText)
 			return
 		end
 		if not call then
+			sUI.codeScroll.Visible = true
+			sUI.argsScroll.Visible = false
+			sUI.lastPlainText = ""
 			sUI.codeView.Text = "-- No calls recorded yet (click Run or trigger in-game)"
 			return
 		end
-		if sUI.tab == "Script" then
-			sUI.codeView.Text = Ser.HighlightLuau(Ser.BuildRemoteScript(entry, call, S.WithComments))
-		elseif sUI.tab == "Args" then
-			local lines = { ("-- Arguments (%d)"):format(call.ArgCount or 0) }
-			for i = 1, (call.ArgCount or 0) do
-				local v = call.Args[i]
-				lines[#lines + 1] = ("[%d] (%s) = %s"):format(i, typeof(v), Ser.ValueToLua(v, 0, {}))
-			end
-			if (call.ArgCount or 0) == 0 then lines[#lines + 1] = "(no arguments)" end
-			if call.ReturnCount and call.ReturnCount > 0 then
-				lines[#lines + 1] = "\n-- Return Values:"
-				for i = 1, call.ReturnCount do
-					local rv = call.Return[i]
-					lines[#lines + 1] = ("[%d] (%s) = %s"):format(i, typeof(rv), Ser.ValueToLua(rv, 0, {}))
-				end
-			end
-			sUI.codeView.Text = Ser.HighlightLuau(table.concat(lines, "\n"))
+		if sUI.tab == "Args" then
+			sUI.codeScroll.Visible = false
+			sUI.argsScroll.Visible = true
+			sUI.lastPlainText = Ser.BuildRemoteScript(entry, call, S.WithComments)
+			renderArgsTree(entry, call)
+		elseif sUI.tab == "Script" then
+			sUI.codeScroll.Visible = true
+			sUI.argsScroll.Visible = false
+			sUI.lastPlainText = Ser.BuildRemoteScript(entry, call, S.WithComments)
+			sUI.codeView.Text = Ser.HighlightLuau(sUI.lastPlainText)
+		elseif sUI.tab == "Caller" then
+			sUI.codeScroll.Visible = true
+			sUI.argsScroll.Visible = false
+			sUI.lastPlainText = buildCallerText(call)
+			sUI.codeView.Text = Ser.HighlightLuau(sUI.lastPlainText)
 		else
+			sUI.codeScroll.Visible = true
+			sUI.argsScroll.Visible = false
+			local a1Sig = S.ArgSig(entry.Uid, call.ArgCount >= 1 and call.Args[1] or nil)
 			local lines = {
 				"Remote: " .. entry.Name .. "  (UID #" .. entry.Uid .. ")",
 				"Class: " .. entry.Class,
 				"Method: " .. entry.Method .. "  (" .. entry.Direction .. ")",
 				"Path: " .. Ser.InstanceToPath(entry.Remote),
 				"Captured Calls: " .. tostring(entry.TotalCount),
+				"Latest Preview: " .. tostring(call.ArgPreview or "()"),
 				"Caller Script: " .. tostring(call.CallingScriptName or "Unknown"),
 				"Timestamp: " .. tostring(call.Clock or "-"),
-				"Ignored: " .. tostring((S.IgnoredInst[entry.Remote] or S.IgnoredName[entry.Name]) and true or false),
-				"Blocked: " .. tostring((S.BlockedInst[entry.Remote] or S.BlockedName[entry.Name]) and true or false),
+				"Muted (UID/Name): " .. tostring(S.IsMuted(entry.Remote, entry.Uid, entry.Name)),
+				"Blocked (UID/Name): " .. tostring(S.IsBlocked(entry.Remote, entry.Uid, entry.Name)),
+				"Arg1 Rule: " .. (S.BlockedArg[a1Sig] and "BLOCKED" or (S.IgnoredArg[a1Sig] and "MUTED" or "None")),
 			}
-			if call.Stack and #call.Stack > 0 then
-				lines[#lines + 1] = "\n-- Stack Trace:"
-				for _, fr in ipairs(call.Stack) do lines[#lines + 1] = "--   " .. fr end
-			end
-			sUI.codeView.Text = Ser.HighlightLuau(table.concat(lines, "\n"))
+			sUI.lastPlainText = table.concat(lines, "\n")
+			sUI.codeView.Text = Ser.HighlightLuau(sUI.lastPlainText)
 		end
 	end
 
@@ -1446,15 +1843,17 @@ do
 		if not entry then sUI.renderDetail(); return end
 		if not entry.Calls[S.SelectedCallIdx or 1] then S.SelectedCallIdx = 1 end
 		for idx, call in ipairs(entry.Calls) do
-			if idx > 25 then break end
+			if idx > 30 then break end
 			local shortCaller = tostring(call.CallingScriptName or "Unknown"):match("([^%.]+)$") or "Unknown"
-			local lbl = ("#%d  •  %s  •  %d arg(s)  [%s]"):format(idx, shortCaller, call.ArgCount or 0, call.Clock or "")
-			local b = App.MakePill(sUI.callScroll, "Call_" .. idx, lbl, nil, UDim2.new(1, 0, 0, 19), function()
+			local retTag = (call.ReturnCount and call.ReturnCount > 0) and ("  -> ret(" .. call.ReturnCount .. ")") or ""
+			local lbl = ("#%d  [%s]  %s  •  %s%s"):format(idx, call.Clock or "--:--", call.ArgPreview or "()", shortCaller, retTag)
+			local b = App.MakePill(sUI.callScroll, "Call_" .. idx, lbl, nil, UDim2.new(1, 0, 0, 20), function()
 				S.SelectedCallIdx = idx
 				for j, cb in ipairs(sUI.callBtns) do App.SetPillActive(cb, j == idx, 0.925, 0.78) end
 				sUI.renderDetail()
 			end, 0.925, 5)
 			b.TextXAlignment = Enum.TextXAlignment.Left
+			b.TextTruncate = Enum.TextTruncate.AtEnd
 			b.Font = Enum.Font.RobotoMono
 			b.TextSize = 9.5
 			b.LayoutOrder = idx
@@ -1468,12 +1867,21 @@ do
 	function sUI.renderList()
 		for _, r in ipairs(sUI.rows) do pcall(function() r:Destroy() end) end
 		table.clear(sUI.rows)
+		local totalCalls = 0
+		for _, e in ipairs(S.Entries) do totalCalls += (e.TotalCount or 0) end
+		sUI.statsLbl.Text = ("Remotes (%d)  •  Calls (%d)"):format(#S.Entries, totalCalls)
+		sUI.resetRulesBtn.Visible = S.HasAnyRule()
+
 		local q = string.lower(S.SearchQuery or "")
 		local order = 0
 		for _, entry in ipairs(S.Entries) do
 			local fk = S.FilterKind
 			local okKind = (fk == "All") or (fk == "In" and entry.Direction == "In") or (entry.Class == fk)
-			local okSearch = (q == "") or string.find(string.lower(entry.Name), q, 1, true) ~= nil
+			local latestPrev = entry.Calls[1] and entry.Calls[1].ArgPreview or ""
+			local okSearch = (q == "")
+				or string.find(string.lower(entry.Name), q, 1, true) ~= nil
+				or string.find(string.lower(entry.Method), q, 1, true) ~= nil
+				or string.find(string.lower(latestPrev), q, 1, true) ~= nil
 			if okKind and okSearch then
 				order += 1
 				local row = Instance.new("TextButton")
@@ -1482,7 +1890,7 @@ do
 				row.Text = ""
 				row.BackgroundColor3 = UI.Theme.Surface
 				row.BorderSizePixel = 0
-				row.Size = UDim2.new(1, 0, 0, 32)
+				row.Size = UDim2.new(1, 0, 0, 38)
 				row.LayoutOrder = order
 				row.ZIndex = 4
 				row.Parent = sUI.remoteScroll
@@ -1491,28 +1899,31 @@ do
 				App.SetPillActive(row, entry.Key == S.SelectedKey, 0.925, 0.78)
 				table.insert(App.ThemeRefs.surfaces, row)
 
-				local meta = CLASS_META[entry.Class] or { "cls_re", Color3.fromRGB(160, 170, 190) }
+				local icoName, icoCol = App.ResolveClassIcon(entry.Class, entry.Remote)
 				local tag = Instance.new("Frame")
-				tag.BackgroundColor3 = meta[2]
+				tag.BackgroundColor3 = icoCol
 				tag.BackgroundTransparency = 0.82
 				tag.BorderSizePixel = 0
-				tag.Position = UDim2.fromOffset(6, 6)
-				tag.Size = UDim2.fromOffset(20, 20)
+				tag.Position = UDim2.fromOffset(6, 7)
+				tag.Size = UDim2.fromOffset(24, 24)
 				tag.ZIndex = 5
 				tag.Parent = row
-				App.Corner(tag, 6)
-				App.MakeIconImg(tag, meta[1], UDim2.fromOffset(3, 3), 14, meta[2], 6, false)
+				App.Corner(tag, 7)
+				App.MakeIconImg(tag, icoName, UDim2.fromOffset(4, 4), 16, icoCol, 6, false, 0)
 
-				App.MakeLabel(row, entry.Name, 11, Enum.Font.GothamMedium, false, UDim2.fromOffset(32, 4), UDim2.new(1, -70, 0, 14), Enum.TextXAlignment.Left, 5)
-				local subText = (entry.Direction == "In" and "IN  •  " or "") .. (S.BlockedInst[entry.Remote] and "BLOCKED" or (S.IgnoredInst[entry.Remote] and "MUTED" or entry.Method))
-				App.MakeLabel(row, subText, 8.5, Enum.Font.RobotoMono, true, UDim2.fromOffset(32, 18), UDim2.new(1, -70, 0, 11), Enum.TextXAlignment.Left, 5)
-				App.MakeLabel(row, "×" .. tostring(entry.TotalCount), 9.5, Enum.Font.RobotoMono, true, UDim2.new(1, -36, 0, 7), UDim2.fromOffset(30, 18), Enum.TextXAlignment.Right, 5)
+				local isBlk = S.IsBlocked(entry.Remote, entry.Uid, entry.Name)
+				local isMut = S.IsMuted(entry.Remote, entry.Uid, entry.Name)
+				App.MakeLabel(row, entry.Name, 11.5, Enum.Font.GothamBold, false, UDim2.fromOffset(36, 4), UDim2.new(1, -74, 0, 16), Enum.TextXAlignment.Left, 5)
+				local dirTag = (entry.Direction == "In") and "[IN] " or "[OUT] "
+				local subText = isBlk and (dirTag .. "BLOCKED") or (isMut and (dirTag .. "MUTED") or (dirTag .. (latestPrev ~= "" and latestPrev or entry.Method)))
+				App.MakeLabel(row, subText, 9, Enum.Font.RobotoMono, true, UDim2.fromOffset(36, 20), UDim2.new(1, -74, 0, 13), Enum.TextXAlignment.Left, 5)
+				App.MakeLabel(row, "×" .. tostring(entry.TotalCount), 9.5, Enum.Font.RobotoMono, true, UDim2.new(1, -38, 0, 10), UDim2.fromOffset(32, 18), Enum.TextXAlignment.Right, 5)
 
-				if S.BlockedInst[entry.Remote] or S.IgnoredInst[entry.Remote] then
+				if isBlk or isMut then
 					local dot = Instance.new("Frame")
-					dot.BackgroundColor3 = S.BlockedInst[entry.Remote] and Color3.fromRGB(248, 113, 113) or Color3.fromRGB(251, 191, 36)
-					dot.Size = UDim2.fromOffset(5, 5)
-					dot.Position = UDim2.new(1, -9, 0, 4)
+					dot.BackgroundColor3 = isBlk and Color3.fromRGB(248, 113, 113) or Color3.fromRGB(251, 191, 36)
+					dot.Size = UDim2.fromOffset(6, 6)
+					dot.Position = UDim2.new(1, -10, 0, 5)
 					dot.BorderSizePixel = 0
 					dot.ZIndex = 6
 					dot.Parent = row
@@ -1544,21 +1955,21 @@ do
 end
 
 -- =========================================================================
--- Workspace Explorer v2 (Cached Tree + 3D Highlight + Live Inspector)
+-- Workspace Explorer v3 (Larger Icons + Breadcrumb + Events + Deep Inspect)
 -- =========================================================================
 do
 	local Ser = App.Ser
 	local panel = Instance.new("Frame")
 	panel.Name = "ExplorerWorkspace"
 	panel.BackgroundTransparency = 1
-	panel.Size = UDim2.new(1, 0, 0, 412)
+	panel.Size = UDim2.new(1, 0, 0, 444)
 	panel.ZIndex = 2
 	panel.Parent = App.Tabs.Explorer.Left
 
-	local ROW_H, POOL_N = 22, 18
+	local ROW_H, POOL_N = 26, 16
 	local BASE_PROPS = {
-		Instance = { "Name", "ClassName", "Archivable" },
-		BasePart = { "Position", "Orientation", "Size", "Color", "Transparency", "Reflectance", "Material", "Anchored", "CanCollide", "CanTouch", "CanQuery", "CastShadow", "Massless" },
+		Instance = { "Name", "ClassName", "Parent", "Archivable" },
+		BasePart = { "Position", "Orientation", "Size", "CFrame", "Color", "Transparency", "Reflectance", "Material", "Anchored", "CanCollide", "CanTouch", "CanQuery", "CastShadow", "Massless" },
 		Part = { "Shape" }, MeshPart = { "MeshId", "TextureID" },
 		Model = { "PrimaryPart", "WorldPivot" },
 		Humanoid = { "Health", "MaxHealth", "WalkSpeed", "JumpPower", "JumpHeight", "HipHeight", "AutoRotate", "PlatformStand", "Sit" },
@@ -1569,7 +1980,7 @@ do
 		ImageLabel = { "Image", "ImageColor3", "ImageTransparency", "ScaleType" },
 		ImageButton = { "Image", "ImageColor3", "ImageTransparency", "AutoButtonColor" },
 		ScreenGui = { "Enabled", "IgnoreGuiInset", "ResetOnSpawn", "DisplayOrder" },
-		BillboardGui = { "Enabled", "AlwaysOnTop", "MaxDistance", "StudsOffset" },
+		BillboardGui = { "Enabled", "AlwaysOnTop", "MaxDistance", "StudsOffset", "Adornee" },
 		Sound = { "SoundId", "Playing", "Looped", "Volume", "PlaybackSpeed", "TimePosition", "TimeLength" },
 		Light = { "Enabled", "Color", "Brightness", "Range" },
 		SpotLight = { "Angle", "Face" },
@@ -1584,7 +1995,7 @@ do
 		Lighting = { "Brightness", "ClockTime", "TimeOfDay", "Ambient", "OutdoorAmbient", "FogColor", "FogStart", "FogEnd", "GlobalShadows" },
 		Workspace = { "Gravity", "FallenPartsDestroyHeight" },
 		Player = { "UserId", "DisplayName", "Team", "Character", "AccountAge" },
-		Highlight = { "Enabled", "FillColor", "FillTransparency", "OutlineColor", "OutlineTransparency" },
+		Highlight = { "Enabled", "Adornee", "FillColor", "FillTransparency", "OutlineColor", "OutlineTransparency" },
 		ProximityPrompt = { "Enabled", "ActionText", "ObjectText", "MaxActivationDistance", "HoldDuration" },
 		ClickDetector = { "MaxActivationDistance" },
 	}
@@ -1599,43 +2010,45 @@ do
 		LocalScript = "LuaSourceContainer", ModuleScript = "LuaSourceContainer", Script = "LuaSourceContainer", LuaSourceContainer = "Instance",
 		Tool = "Model", Workspace = "Model",
 	}
+	local PROP_CAT = {
+		Name = "IDENTITY", ClassName = "IDENTITY", Parent = "IDENTITY", Archivable = "IDENTITY",
+		UserId = "IDENTITY", DisplayName = "IDENTITY", Team = "IDENTITY", AccountAge = "IDENTITY",
+		Position = "TRANSFORM", Orientation = "TRANSFORM", Size = "TRANSFORM", CFrame = "TRANSFORM",
+		WorldPivot = "TRANSFORM", AnchorPoint = "TRANSFORM", StudsOffset = "TRANSFORM", Grip = "TRANSFORM",
+		Color = "APPEARANCE", Transparency = "APPEARANCE", Reflectance = "APPEARANCE", Material = "APPEARANCE",
+		CastShadow = "APPEARANCE", BackgroundColor3 = "APPEARANCE", BackgroundTransparency = "APPEARANCE",
+		Text = "APPEARANCE", TextColor3 = "APPEARANCE", TextTransparency = "APPEARANCE", TextSize = "APPEARANCE",
+		Image = "APPEARANCE", ImageColor3 = "APPEARANCE", ImageTransparency = "APPEARANCE", Shape = "APPEARANCE",
+		FillColor = "APPEARANCE", FillTransparency = "APPEARANCE", OutlineColor = "APPEARANCE", OutlineTransparency = "APPEARANCE",
+		Anchored = "PHYSICS", CanCollide = "PHYSICS", CanTouch = "PHYSICS", CanQuery = "PHYSICS",
+		Massless = "PHYSICS", Gravity = "PHYSICS", FallenPartsDestroyHeight = "PHYSICS",
+		Visible = "BEHAVIOR", Enabled = "BEHAVIOR", Disabled = "BEHAVIOR", Active = "BEHAVIOR",
+		Health = "BEHAVIOR", MaxHealth = "BEHAVIOR", WalkSpeed = "BEHAVIOR", JumpPower = "BEHAVIOR",
+		JumpHeight = "BEHAVIOR", AutoRotate = "BEHAVIOR", Playing = "BEHAVIOR", Looped = "BEHAVIOR",
+		Volume = "BEHAVIOR", Value = "BEHAVIOR", PrimaryPart = "BEHAVIOR", Character = "BEHAVIOR",
+		CameraSubject = "BEHAVIOR", Adornee = "BEHAVIOR",
+	}
+	local CAT_ORDER = { "IDENTITY", "TRANSFORM", "APPEARANCE", "PHYSICS", "BEHAVIOR", "OTHER" }
 	local READONLY = { ClassName = true, TimeLength = true, UserId = true, AccountAge = true, DisplayName = true }
 	local SERVICES = {
 		"Workspace", "Players", "Lighting", "MaterialService", "ReplicatedFirst", "ReplicatedStorage",
 		"StarterGui", "StarterPack", "StarterPlayer", "Teams", "SoundService", "TextChatService", "CoreGui",
 	}
-	local CLASS_ICON = {
-		Workspace = { "cls_workspace", Color3.fromRGB(52, 211, 153) },
-		Players = { "cls_players", Color3.fromRGB(96, 165, 250) },
-		Player = { "cls_players", Color3.fromRGB(96, 165, 250) },
-		Folder = { "cls_folder", Color3.fromRGB(250, 204, 21) },
-		Model = { "cls_model", Color3.fromRGB(56, 189, 248) },
-		Part = { "cls_part", Color3.fromRGB(148, 163, 184) },
-		MeshPart = { "cls_part", Color3.fromRGB(148, 163, 184) },
-		RemoteEvent = { "cls_re", Color3.fromRGB(251, 191, 36) },
-		RemoteFunction = { "cls_rf", Color3.fromRGB(168, 85, 247) },
-		UnreliableRemoteEvent = { "cls_ur", Color3.fromRGB(56, 189, 248) },
-		BindableEvent = { "cls_be", Color3.fromRGB(52, 211, 153) },
-		BindableFunction = { "cls_bf", Color3.fromRGB(244, 114, 182) },
-		LocalScript = { "cls_localscript", Color3.fromRGB(74, 222, 128) },
-		ModuleScript = { "cls_modulescript", Color3.fromRGB(192, 132, 252) },
-		Script = { "cls_script", Color3.fromRGB(248, 113, 113) },
-		ScreenGui = { "cls_gui", Color3.fromRGB(244, 114, 182) },
-		Frame = { "cls_gui", Color3.fromRGB(244, 114, 182) },
-		Sound = { "cls_sound", Color3.fromRGB(56, 189, 248) },
-		PointLight = { "cls_light", Color3.fromRGB(253, 224, 71) },
-		SpotLight = { "cls_light", Color3.fromRGB(253, 224, 71) },
-		Tool = { "cls_tool", Color3.fromRGB(251, 146, 60) },
-		NilRoot = { "cls_nil", Color3.fromRGB(248, 113, 113) },
+	local COMMON_EVENTS = {
+		"Changed", "ChildAdded", "ChildRemoved", "DescendantAdded", "DescendantRemoving",
+		"Touched", "TouchEnded", "Activated", "MouseButton1Click", "MouseEnter", "MouseLeave",
+		"OnClientEvent", "Event", "Triggered", "MouseClick", "Died", "Running", "HealthChanged",
 	}
 
 	local E = {
-		LiveSync = true, ShowNil = true, HighlightSelected = true, Search = "",
-		Nodes = {}, RootNodes = {}, FlatTree = {}, Selected = nil,
+		LiveSync = true, ShowNil = true, HighlightSelected = true, ShowHidden = false,
+		Search = "", Nodes = {}, RootNodes = {}, FlatTree = {}, Selected = nil,
 		InspectorTab = "Props", PropFilter = "", DirtyTree = false, LastSync = 0,
 		ApiClasses = nil, ScriptCache = setmetatable({}, { __mode = "k" }),
-		Pool = {}, PropRows = {}, SelHL = nil,
+		Pool = {}, PropRows = {}, CrumbItems = {}, SelHL = nil,
+		LastClickObj = nil, LastClickAt = 0,
 	}
+	local eUI = {}
 
 	local function safeChildren(obj)
 		if not obj then return {} end
@@ -1646,8 +2059,6 @@ do
 	local function updateSelectionHL(obj)
 		if E.SelHL then pcall(function() E.SelHL:Destroy() end); E.SelHL = nil end
 		if not E.HighlightSelected or not obj then return end
-		local ok = pcall(function() return obj:IsA("BasePart") or obj:IsA("Model") end)
-		if not ok then return end
 		local isPV = false
 		pcall(function() isPV = obj:IsA("BasePart") or obj:IsA("Model") end)
 		if not isPV then return end
@@ -1755,8 +2166,7 @@ do
 		end
 		local pName, op, pVal = q:match("^prop:([^=<>]+)([=<>])(.*)$")
 		if pName then
-			local numTarget = tonumber(pVal)
-			local lv = pVal:lower()
+			local numTarget, lv = tonumber(pVal), pVal:lower()
 			return function(obj)
 				local okP, v = pcall(function() return obj[pName] end)
 				if not okP or v == nil then return false end
@@ -1803,9 +2213,7 @@ do
 			end
 			addRoot(svc, true)
 		end
-		for _, ch in ipairs(gameKids) do
-			addRoot(ch, false)
-		end
+		for _, ch in ipairs(gameKids) do addRoot(ch, false) end
 		if E.ShowNil then table.insert(E.RootNodes, makeNode(nil, 0, true)) end
 	end
 
@@ -1818,10 +2226,7 @@ do
 				if visited >= 3000 or #E.FlatTree >= 250 then return end
 				visited += 1
 				local nm, cls = tostring(safeProp(obj, "Name", "")), tostring(safeProp(obj, "ClassName", ""))
-				if matcher(obj, nm, cls) then
-					local nd = makeNode(obj, math.min(depth, 4))
-					table.insert(E.FlatTree, nd)
-				end
+				if matcher(obj, nm, cls) then table.insert(E.FlatTree, makeNode(obj, math.min(depth, 4))) end
 				for _, ch in ipairs(safeChildren(obj)) do scan(ch, depth + 1) end
 			end
 			for _, rn in ipairs(E.RootNodes) do
@@ -1898,13 +2303,23 @@ do
 			local list = BASE_PROPS[cur]
 			if list then
 				for _, p in ipairs(list) do
-					if not seen[p] and pcall(function() return obj[p] end) then seen[p] = true; out[#out + 1] = p end
+					if not seen[p] then
+						local okP = pcall(function() return obj[p] end)
+						if okP or (E.ShowHidden and App.Cap.getHidden and pcall(App.Cap.getHidden, obj, p)) then
+							seen[p] = true; out[#out + 1] = p
+						end
+					end
 				end
 			end
 			local apiEntry = E.ApiClasses and E.ApiClasses[cur]
 			if apiEntry and apiEntry.Props then
 				for _, p in ipairs(apiEntry.Props) do
-					if not seen[p] and #out < 70 and pcall(function() return obj[p] end) then seen[p] = true; out[#out + 1] = p end
+					if not seen[p] and #out < 80 then
+						local okP = pcall(function() return obj[p] end)
+						if okP or (E.ShowHidden and App.Cap.getHidden and pcall(App.Cap.getHidden, obj, p)) then
+							seen[p] = true; out[#out + 1] = p
+						end
+					end
 				end
 			end
 			cur = (E.ApiClasses and E.ApiClasses[cur] and E.ApiClasses[cur].Super) or SUPER[cur]
@@ -1973,31 +2388,108 @@ do
 		if E.OnSelectedChanged then E.OnSelectedChanged() end
 	end
 
-	-- Explorer UI
-	local topBar = App.MakeGlass(panel, "ExpToolbar", UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 32), 10, 0.94, 3)
-	local searchBox = App.MakeBox(topBar, "name  |  is:Part  |  prop:Transparency<0.5  |  attr:X  |  tag:T", UDim2.fromOffset(6, 4), UDim2.new(1, -158, 0, 24), 4, true)
-	searchBox:GetPropertyChangedSignal("Text"):Connect(function()
-		E.Search = searchBox.Text or ""
+	-- Explorer Toolbar
+	local topBar = App.MakeGlass(panel, "ExpToolbar", UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 34), 10, 0.94, 3)
+	eUI.searchBox = App.MakeBox(topBar, "Search name, is:Part, prop:X<1, attr:K, tag:T", UDim2.fromOffset(6, 5), UDim2.new(1, -214, 0, 24), 4, true)
+	eUI.searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+		E.Search = eUI.searchBox.Text or ""
 		E.RebuildFlat()
 	end)
-	App.MakeIconBtn(topBar, "RefreshBtn", "act_refresh", "", UDim2.new(1, -146, 0, 4), UDim2.fromOffset(26, 24), function()
+	App.MakeIconBtn(topBar, "RefreshBtn", "act_refresh", "", UDim2.new(1, -202, 0, 5), UDim2.fromOffset(28, 24), function()
 		E.InitRoots(); E.RebuildFlat()
-	end, { IconSize = 13 })
-	local nilBtn = App.MakeIconBtn(topBar, "NilBtn", "cls_nil", "", UDim2.new(1, -116, 0, 4), UDim2.fromOffset(26, 24), function(b)
+	end, { IconSize = 15 })
+	eUI.nilBtn = App.MakeIconBtn(topBar, "NilBtn", "cls_nil", "", UDim2.new(1, -170, 0, 5), UDim2.fromOffset(28, 24), function(b)
 		E.ShowNil = not E.ShowNil; App.SetPillActive(b, E.ShowNil); E.RebuildFlat()
-	end, { IconSize = 13 })
-	App.SetPillActive(nilBtn, E.ShowNil)
-	local liveBtn = App.MakeIconBtn(topBar, "LiveBtn", "act_live", "Live", UDim2.new(1, -86, 0, 4), UDim2.fromOffset(50, 24), function(b)
+	end, { IconSize = 15 })
+	App.SetPillActive(eUI.nilBtn, E.ShowNil)
+	eUI.liveBtn = App.MakeIconBtn(topBar, "LiveBtn", "act_live", "Live", UDim2.new(1, -138, 0, 5), UDim2.fromOffset(52, 24), function(b)
 		E.LiveSync = not E.LiveSync; App.SetPillActive(b, E.LiveSync)
-	end, { IconSize = 11, TextSize = 9.5 })
-	App.SetPillActive(liveBtn, E.LiveSync)
-	App.MakeIconBtn(topBar, "CollapseBtn", "act_fold", "", UDim2.new(1, -32, 0, 4), UDim2.fromOffset(26, 24), function()
+	end, { IconSize = 13, TextSize = 9.5 })
+	App.SetPillActive(eUI.liveBtn, E.LiveSync)
+	eUI.hlBtn = App.MakeIconBtn(topBar, "HLBtn", "cls_vfx", "HL", UDim2.new(1, -82, 0, 5), UDim2.fromOffset(46, 24), function(b)
+		E.HighlightSelected = not E.HighlightSelected
+		App.SetPillActive(b, E.HighlightSelected)
+		updateSelectionHL(E.HighlightSelected and E.Selected or nil)
+	end, { IconSize = 13, TextSize = 9.5 })
+	App.SetPillActive(eUI.hlBtn, E.HighlightSelected)
+	App.MakeIconBtn(topBar, "CollapseBtn", "act_fold", "", UDim2.new(1, -32, 0, 5), UDim2.fromOffset(26, 24), function()
 		for _, rn in ipairs(E.RootNodes) do rn.Expanded = false end
 		for _, nd in pairs(E.Nodes) do nd.Expanded = false end
 		E.RebuildFlat()
-	end, { IconSize = 13 })
+	end, { IconSize = 15 })
 
-	local treePane = App.MakeGlass(panel, "TreePane", UDim2.fromOffset(0, 38), UDim2.new(0.45, -4, 1, -38), 12, 0.945, 2)
+	-- Quick-Jump / Breadcrumb Bar
+	local crumbBar = App.MakeGlass(panel, "CrumbBar", UDim2.fromOffset(0, 39), UDim2.new(1, 0, 0, 24), 8, 0.945, 3)
+	local crumbHolder = Instance.new("Frame")
+	crumbHolder.Name = "CrumbTrail"
+	crumbHolder.BackgroundTransparency = 1
+	crumbHolder.Position = UDim2.fromOffset(6, 2)
+	crumbHolder.Size = UDim2.new(1, -104, 1, -4)
+	crumbHolder.ClipsDescendants = true
+	crumbHolder.ZIndex = 4
+	crumbHolder.Parent = crumbBar
+	local crumbLay = Instance.new("UIListLayout")
+	crumbLay.FillDirection = Enum.FillDirection.Horizontal
+	crumbLay.VerticalAlignment = Enum.VerticalAlignment.Center
+	crumbLay.SortOrder = Enum.SortOrder.LayoutOrder
+	crumbLay.Padding = UDim.new(0, 3)
+	crumbLay.Parent = crumbHolder
+
+	App.MakePill(crumbBar, "JumpMe", "Me", UDim2.new(1, -92, 0, 3), UDim2.fromOffset(38, 18), function()
+		if LocalPlayer then E.RevealObject(LocalPlayer) end
+	end, 0.87, 5).TextSize = 9.5
+	App.MakePill(crumbBar, "JumpChar", "Char", UDim2.new(1, -50, 0, 3), UDim2.fromOffset(44, 18), function()
+		if LocalPlayer and LocalPlayer.Character then E.RevealObject(LocalPlayer.Character)
+		else UI:Notify({ Title = "Explorer", Content = "No character loaded", Duration = 2 }) end
+	end, 0.87, 5).TextSize = 9.5
+
+	local function renderBreadcrumbs()
+		for _, w in ipairs(E.CrumbItems) do pcall(function() w:Destroy() end) end
+		table.clear(E.CrumbItems)
+		local order = 0
+		local function addPill(label, onClick, isActive)
+			order += 1
+			local w = math.min(110, math.max(38, #label * 6.5 + 14))
+			local b = App.MakePill(crumbHolder, "Crumb_" .. order, label, nil, UDim2.fromOffset(w, 18), onClick, isActive and 0.78 or 0.91, 5)
+			b.TextSize = 9.5
+			b.LayoutOrder = order
+			b.TextTruncate = Enum.TextTruncate.AtEnd
+			E.CrumbItems[#E.CrumbItems + 1] = b
+		end
+		if not E.Selected then
+			for _, spec in ipairs({
+				{ "Workspace", "Workspace" },
+				{ "Players", "Players" },
+				{ "RepStorage", "ReplicatedStorage" },
+				{ "CoreGui", "CoreGui" },
+			}) do
+				addPill(spec[1], function()
+					local svc = nil
+					pcall(function() svc = game:GetService(spec[2]) end)
+					if svc then E.RevealObject(svc) end
+				end, false)
+			end
+			return
+		end
+		local chain, cur, g = {}, E.Selected, 0
+		while cur and cur ~= game and g < 24 do
+			g += 1; table.insert(chain, 1, cur); cur = safeProp(cur, "Parent", nil)
+		end
+		local startIdx = math.max(1, #chain - 4)
+		for i = startIdx, #chain do
+			local target = chain[i]
+			if i > startIdx then
+				order += 1
+				local sep = App.MakeLabel(crumbHolder, ">", 10, Enum.Font.GothamBold, true, nil, UDim2.fromOffset(8, 18), Enum.TextXAlignment.Center, 5)
+				sep.LayoutOrder = order
+				E.CrumbItems[#E.CrumbItems + 1] = sep
+			end
+			addPill(tostring(safeProp(target, "Name", "?")), function() E.RevealObject(target) end, i == #chain)
+		end
+	end
+
+	-- Virtualized Tree Pane (0.44 width)
+	local treePane = App.MakeGlass(panel, "TreePane", UDim2.fromOffset(0, 68), UDim2.new(0.44, -4, 1, -68), 12, 0.945, 2)
 	local treeScroll = Instance.new("ScrollingFrame")
 	treeScroll.Name = "VirtualTreeScroll"
 	treeScroll.Active = true
@@ -2031,16 +2523,28 @@ do
 		expBtn.Name = "Exp"
 		expBtn.AutoButtonColor = false
 		expBtn.BackgroundTransparency = 1
-		expBtn.Size = UDim2.fromOffset(16, ROW_H)
+		expBtn.Size = UDim2.fromOffset(20, ROW_H)
 		expBtn.Text = ""
 		expBtn.ZIndex = 5
 		expBtn.Parent = row
-		local expIco = App.MakeIconImg(expBtn, "exp_right", UDim2.fromOffset(3, math.floor((ROW_H - 10) / 2)), 10, UI.Theme.SubText, 6, false)
+		local expIco = App.MakeIconImg(expBtn, "exp_right", UDim2.fromOffset(3, math.floor((ROW_H - 13) / 2)), 13, UI.Theme.SubText, 6, false, 0.15)
 		table.insert(App.ThemeRefs.subIcons, expIco)
 
-		local ico = App.MakeIconImg(row, "cls_service", UDim2.fromOffset(20, 4), 13, Color3.fromRGB(165, 175, 195), 5, false)
-		local nameLbl = App.MakeLabel(row, "", 11, Enum.Font.Gotham, false, UDim2.fromOffset(38, 0), UDim2.new(1, -42, 1, 0), Enum.TextXAlignment.Left, 5)
-		local slot = { Row = row, Exp = expBtn, ExpIco = expIco, Icon = ico, Name = nameLbl, Node = nil }
+		local ico = App.MakeIconImg(row, "cls_service", UDim2.fromOffset(21, 4), 17, Color3.fromRGB(190, 200, 220), 5, false, 0)
+		local nameLbl = App.MakeLabel(row, "", 12, Enum.Font.Gotham, false, UDim2.fromOffset(43, 0), UDim2.new(1, -76, 1, 0), Enum.TextXAlignment.Left, 5)
+		local cntLbl = App.MakeLabel(row, "", 9.5, Enum.Font.RobotoMono, true, UDim2.new(1, -32, 0, 0), UDim2.fromOffset(28, ROW_H), Enum.TextXAlignment.Right, 5)
+		local slot = { Row = row, Exp = expBtn, ExpIco = expIco, Icon = ico, Name = nameLbl, Count = cntLbl, Node = nil }
+
+		row.MouseEnter:Connect(function()
+			if slot.Node and not ((not slot.Node.IsNilRoot) and App.SameInst(E.Selected, slot.Node.Obj)) then
+				row.BackgroundTransparency = 0.90
+			end
+		end)
+		row.MouseLeave:Connect(function()
+			if slot.Node and not ((not slot.Node.IsNilRoot) and App.SameInst(E.Selected, slot.Node.Obj)) then
+				row.BackgroundTransparency = 1
+			end
+		end)
 
 		expBtn.Activated:Connect(function()
 			local nd = slot.Node; if not nd then return end
@@ -2061,6 +2565,18 @@ do
 			local nd = slot.Node; if not nd then return end
 			pcall(function() UI:PlaySFX("click", 1.04, 0.65) end)
 			if nd.IsNilRoot then nd.Expanded = not nd.Expanded; loadKids(nd); E.RebuildFlat(); return end
+			local now = os.clock()
+			if E.LastClickObj and App.SameInst(E.LastClickObj, nd.Obj) and (now - E.LastClickAt) <= 0.35 then
+				if (nd.ChildCount or 0) > 0 then
+					nd.Expanded = not nd.Expanded
+					if nd.Expanded then loadKids(nd) end
+					E.RebuildFlat()
+				end
+				E.LastClickObj = nil
+			else
+				E.LastClickObj = nd.Obj
+				E.LastClickAt = now
+			end
 			E.Selected = nd.Obj
 			updateSelectionHL(nd.Obj)
 			if E.OnTreeChanged then E.OnTreeChanged() end
@@ -2081,22 +2597,25 @@ do
 				slot.Node = nd
 				slot.Row.Visible = true
 				slot.Row.Position = UDim2.fromOffset(0, (dataIdx - 1) * ROW_H)
-				local indent = nd.Depth * 12 + 2
+				local indent = nd.Depth * 13 + 2
 				slot.Exp.Position = UDim2.fromOffset(indent, 0)
 				local hasKids = nd.IsNilRoot or (nd.ChildCount or 0) > 0
 				if hasKids then
 					slot.ExpIco.Image = App.Icon(nd.Expanded and "exp_down" or "exp_right")
-					slot.ExpIco.ImageTransparency = nd.Expanded and 0.08 or 0.25
+					slot.ExpIco.ImageTransparency = nd.Expanded and 0 or 0.15
+					slot.Count.Text = tostring(nd.ChildCount or 0)
 				else
 					slot.ExpIco.Image = App.Icon("exp_leaf")
-					slot.ExpIco.ImageTransparency = 0.62
+					slot.ExpIco.ImageTransparency = 0.50
+					slot.Count.Text = ""
 				end
-				slot.Icon.Position = UDim2.fromOffset(indent + 16, 4)
-				local spec = CLASS_ICON[nd.Class] or { "cls_service", Color3.fromRGB(165, 175, 195) }
-				slot.Icon.Image = App.Icon(spec[1])
-				slot.Icon.ImageColor3 = spec[2]
-				slot.Name.Position = UDim2.fromOffset(indent + 34, 0)
-				slot.Name.Size = UDim2.new(1, -(indent + 38), 1, 0)
+				slot.Icon.Position = UDim2.fromOffset(indent + 21, 4)
+				local icoName, icoCol = App.ResolveClassIcon(nd.Class, nd.Obj)
+				slot.Icon.Image = App.Icon(icoName)
+				slot.Icon.ImageColor3 = icoCol
+				slot.Icon.ImageTransparency = 0
+				slot.Name.Position = UDim2.fromOffset(indent + 43, 0)
+				slot.Name.Size = UDim2.new(1, -(indent + 76), 1, 0)
 				slot.Name.Text = nd.Name
 				slot.Row.BackgroundTransparency = ((not nd.IsNilRoot) and App.SameInst(E.Selected, nd.Obj)) and 0.78 or 1
 			else
@@ -2108,65 +2627,115 @@ do
 	E.OnTreeChanged = renderVisibleTree
 	treeScroll:GetPropertyChangedSignal("CanvasPosition"):Connect(renderVisibleTree)
 
-	-- Right Pane: Inspector
-	local inspPane = App.MakeGlass(panel, "InspPane", UDim2.new(0.45, 4, 0, 38), UDim2.new(0.55, -4, 1, -38), 12, 0.945, 2)
-	local iTitle = App.MakeLabel(inspPane, "Select an instance", 13, Enum.Font.GothamBold, false, UDim2.fromOffset(10, 8), UDim2.new(1, -96, 0, 18), Enum.TextXAlignment.Left, 4)
-	local iSub = App.MakeLabel(inspPane, "Click any node in the Explorer tree", 10, Enum.Font.RobotoMono, true, UDim2.fromOffset(10, 25), UDim2.new(1, -96, 0, 14), Enum.TextXAlignment.Left, 4)
-	App.MakeIconBtn(inspPane, "CopyPathBtn", "act_copy", "Path", UDim2.new(1, -74, 0, 10), UDim2.fromOffset(64, 22), function()
-		if E.Selected then App.CopyText(Ser.InstanceToPath(E.Selected), "Instance path") end
-	end, { IdleT = 0.89, IconSize = 11 })
+	-- Right Pane: Deep Inspector (0.56 width)
+	local inspPane = App.MakeGlass(panel, "InspPane", UDim2.new(0.44, 4, 0, 68), UDim2.new(0.56, -4, 1, -68), 12, 0.945, 2)
+	eUI.iBadge = Instance.new("Frame")
+	eUI.iBadge.BackgroundColor3 = Color3.fromRGB(190, 200, 220)
+	eUI.iBadge.BackgroundTransparency = 0.82
+	eUI.iBadge.BorderSizePixel = 0
+	eUI.iBadge.Position = UDim2.fromOffset(10, 9)
+	eUI.iBadge.Size = UDim2.fromOffset(30, 30)
+	eUI.iBadge.ZIndex = 4
+	eUI.iBadge.Parent = inspPane
+	App.Corner(eUI.iBadge, 8)
+	eUI.iIco = App.MakeIconImg(eUI.iBadge, "cls_service", UDim2.fromOffset(5, 5), 20, Color3.fromRGB(190, 200, 220), 5, false, 0)
 
-	local iTabBtns = {}
-	for idx, nm in ipairs({ "Props", "Attrs", "Actions", "Script" }) do
-		local b = App.MakePill(inspPane, "ITab_" .. nm, nm, UDim2.fromOffset(10 + (idx - 1) * 62, 44), UDim2.fromOffset(58, 22), function()
+	eUI.iTitle = App.MakeLabel(inspPane, "Select an instance", 13.5, Enum.Font.GothamBold, false, UDim2.fromOffset(48, 7), UDim2.new(1, -182, 0, 18), Enum.TextXAlignment.Left, 4)
+	eUI.iSub = App.MakeLabel(inspPane, "Click any node in the Explorer tree", 9.5, Enum.Font.RobotoMono, true, UDim2.fromOffset(48, 25), UDim2.new(1, -182, 0, 14), Enum.TextXAlignment.Left, 4)
+
+	App.MakeIconBtn(inspPane, "CopyPathBtn", "act_copy", "Path", UDim2.new(1, -128, 0, 11), UDim2.fromOffset(58, 22), function()
+		if E.Selected then App.CopyText(Ser.InstanceToPath(E.Selected), "Instance path") end
+	end, { IdleT = 0.89, IconSize = 12 })
+	eUI.tpBtn = App.MakeIconBtn(inspPane, "QuickTP", "act_tp", "", UDim2.new(1, -66, 0, 11), UDim2.fromOffset(26, 22), function()
+		local obj = E.Selected; if not obj then return end
+		local char = LocalPlayer and LocalPlayer.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		local okC, cf = pcall(function()
+			if obj:IsA("BasePart") then return obj.CFrame + Vector3.new(0, 4, 0)
+			elseif obj:IsA("Model") then return obj:GetPivot() + Vector3.new(0, 4, 0) end
+			return nil
+		end)
+		if hrp and okC and cf then hrp.CFrame = cf; UI:Notify({ Title = "Teleport", Content = "Moved to " .. eUI.iTitle.Text, Duration = 2 })
+		else UI:Notify({ Title = "Teleport", Content = "Object has no 3D position", Duration = 2 }) end
+	end, { IdleT = 0.89, IconSize = 12 })
+	App.MakeIconBtn(inspPane, "InspRefresh", "act_refresh", "", UDim2.new(1, -36, 0, 11), UDim2.fromOffset(26, 22), function()
+		if E.Selected then E.ScriptCache[E.Selected] = nil end
+		if E.OnSelectedChanged then E.OnSelectedChanged() end
+	end, { IdleT = 0.89, IconSize = 12 })
+
+	eUI.tabBtns = {}
+	for idx, nm in ipairs({ "Props", "Attrs", "Events", "Script", "Actions" }) do
+		local w = nm == "Actions" and 62 or 56
+		local b = App.MakePill(inspPane, "ITab_" .. nm, nm, UDim2.fromOffset(10 + (idx - 1) * 60, 46), UDim2.fromOffset(w, 22), function()
 			E.InspectorTab = nm
-			for k, btn in pairs(iTabBtns) do App.SetPillActive(btn, k == E.InspectorTab) end
+			for k, btn in pairs(eUI.tabBtns) do App.SetPillActive(btn, k == E.InspectorTab) end
 			if E.OnSelectedChanged then E.OnSelectedChanged() end
 		end, 0.90, 4)
-		iTabBtns[nm] = b
+		eUI.tabBtns[nm] = b
 		App.SetPillActive(b, nm == "Props")
 	end
 
-	local propFilterBox, propFilterWrap = App.MakeBox(inspPane, "Filter properties...", UDim2.fromOffset(10, 72), UDim2.new(1, -20, 0, 22), 4, true)
-	propFilterBox:GetPropertyChangedSignal("Text"):Connect(function()
-		E.PropFilter = propFilterBox.Text or ""
+	eUI.propFilterBox, eUI.propFilterWrap = App.MakeBox(inspPane, "Filter properties...", UDim2.fromOffset(10, 74), UDim2.new(1, -124, 0, 22), 4, true)
+	eUI.propFilterBox:GetPropertyChangedSignal("Text"):Connect(function()
+		E.PropFilter = eUI.propFilterBox.Text or ""
 		if E.InspectorTab == "Props" and E.OnSelectedChanged then E.OnSelectedChanged() end
 	end)
+	eUI.apiBtn = App.MakePill(inspPane, "ApiBtn", "API", UDim2.new(1, -108, 0, 74), UDim2.fromOffset(44, 22), function()
+		if E.ApiClasses then UI:Notify({ Title = "Explorer API", Content = "Full API Dump already loaded", Duration = 2 }); return end
+		task.spawn(function() if E.LoadFullAPIDump() and E.OnSelectedChanged then E.OnSelectedChanged() end end)
+	end, 0.88, 4)
+	eUI.apiBtn.TextSize = 9.5
+	eUI.hidBtn = App.MakePill(inspPane, "HiddenBtn", "Hidden", UDim2.new(1, -60, 0, 74), UDim2.fromOffset(50, 22), function(b)
+		E.ShowHidden = not E.ShowHidden
+		App.SetPillActive(b, E.ShowHidden, 0.88, 0.76)
+		if E.OnSelectedChanged then E.OnSelectedChanged() end
+	end, 0.88, 4)
+	eUI.hidBtn.TextSize = 9.5
 
-	local inspScroll = App.MakeScroll(inspPane, UDim2.fromOffset(6, 98), UDim2.new(1, -12, 1, -104), 4, 4, 3)
+	local inspScroll = App.MakeScroll(inspPane, UDim2.fromOffset(6, 100), UDim2.new(1, -12, 1, -106), 4, 4, 3)
 
 	local function clearInspRows()
 		for _, r in ipairs(E.PropRows) do pcall(function() r:Destroy() end) end
 		table.clear(E.PropRows)
 	end
 
-	local function renderInspector()
-		clearInspRows()
-		local obj = E.Selected
-		local showFilter = (E.InspectorTab == "Props")
-		propFilterWrap.Visible = showFilter
-		inspScroll.Position = showFilter and UDim2.fromOffset(6, 98) or UDim2.fromOffset(6, 72)
-		inspScroll.Size = showFilter and UDim2.new(1, -12, 1, -104) or UDim2.new(1, -12, 1, -78)
-		if not obj then
-			iTitle.Text = "Select an instance"
-			iSub.Text = "Click any node in the Explorer tree"
-			return
-		end
-		local cls = tostring(safeProp(obj, "ClassName", "Instance"))
-		iTitle.Text = tostring(safeProp(obj, "Name", "Instance"))
-		iSub.Text = cls .. "  •  " .. Ser.InstanceToPath(obj)
+	local function addCatHdr(txt, order)
+		local l = App.MakeLabel(inspScroll, txt, 9, Enum.Font.GothamBold, true, nil, UDim2.new(1, 0, 0, 15), Enum.TextXAlignment.Left, 4)
+		l.LayoutOrder = order
+		E.PropRows[#E.PropRows + 1] = l
+	end
 
-		if E.InspectorTab == "Props" then
-			local pq, order = string.lower(E.PropFilter or ""), 0
-			for _, pName in ipairs(getClassProps(obj)) do
-				if pq == "" or pName:lower():find(pq, 1, true) then
+	local function renderPropsTab(obj)
+		local pq = string.lower(E.PropFilter or "")
+		local buckets = {}
+		for _, c in ipairs(CAT_ORDER) do buckets[c] = {} end
+		for _, pName in ipairs(getClassProps(obj)) do
+			if pq == "" or pName:lower():find(pq, 1, true) then
+				local cat = PROP_CAT[pName] or "OTHER"
+				table.insert(buckets[cat], pName)
+			end
+		end
+		local order = 0
+		for _, cat in ipairs(CAT_ORDER) do
+			local list = buckets[cat]
+			if #list > 0 then
+				order += 1
+				addCatHdr(cat, order)
+				for _, pName in ipairs(list) do
 					local okV, val = pcall(function() return obj[pName] end)
+					if not okV and E.ShowHidden and App.Cap.getHidden then
+						okV, val = pcall(App.Cap.getHidden, obj, pName)
+					end
 					if okV then
 						order += 1
 						local row = App.MakeGlass(inspScroll, "Prop_" .. pName, nil, UDim2.new(1, 0, 0, 26), 7, 0.925, 4)
 						row.LayoutOrder = order
 						App.MakeLabel(row, pName, 10.5, Enum.Font.Gotham, true, UDim2.fromOffset(8, 0), UDim2.new(0.44, -8, 1, 0), Enum.TextXAlignment.Left, 5)
-						if typeof(val) == "boolean" and not READONLY[pName] then
+						if typeof(val) == "Instance" then
+							App.MakePill(row, "ValInst", tostring(safeProp(val, "Name", "Instance")) .. " >", UDim2.new(0.46, 0, 0, 3), UDim2.new(0.54, -6, 0, 20), function()
+								if val ~= game then E.RevealObject(val) end
+							end, 0.87, 5).TextSize = 9.5
+						elseif typeof(val) == "boolean" and not READONLY[pName] then
 							local tb = App.MakePill(row, "ValBool", tostring(val), UDim2.new(0.46, 0, 0, 3), UDim2.new(0.54, -6, 0, 20), function(b)
 								local okW = pcall(function() obj[pName] = not obj[pName] end)
 								if not okW and App.Cap.setHidden then pcall(App.Cap.setHidden, obj, pName, not val) end
@@ -2194,7 +2763,10 @@ do
 									local parsed, okParse = parsePropString(val, box.Text)
 									if okParse then
 										local okS = pcall(function() obj[pName] = parsed end)
-										if not okS and App.Cap.setHidden then pcall(App.Cap.setHidden, obj, pName, parsed) end
+										if not okS and App.Cap.setHidden then okS = pcall(App.Cap.setHidden, obj, pName, parsed) end
+										if not okS then UI:Notify({ Title = "Property", Content = "Could not write " .. pName, Duration = 2 }) end
+									else
+										UI:Notify({ Title = "Property", Content = "Invalid value for " .. typeof(val), Duration = 2 })
 									end
 									local okN, nv = pcall(function() return obj[pName] end)
 									if okN then box.Text = fmtPropVal(nv) end
@@ -2205,145 +2777,325 @@ do
 					end
 				end
 			end
-		elseif E.InspectorTab == "Attrs" then
-			local okA, attrs = pcall(function() return obj:GetAttributes() end)
-			local order = 0
-			if okA and type(attrs) == "table" then
-				for k, v in pairs(attrs) do
-					order += 1
-					local row = App.MakeGlass(inspScroll, "Attr_" .. k, nil, UDim2.new(1, 0, 0, 26), 7, 0.925, 4)
-					row.LayoutOrder = order
-					App.MakeLabel(row, k, 10.5, Enum.Font.GothamMedium, false, UDim2.fromOffset(8, 0), UDim2.new(0.45, 0, 1, 0), Enum.TextXAlignment.Left, 5)
-					local ab = Instance.new("TextBox")
-					ab.BackgroundTransparency = 1; ab.ClearTextOnFocus = false
-					ab.Position = UDim2.new(0.46, 0, 0, 0); ab.Size = UDim2.new(0.54, -8, 1, 0)
-					ab.Font = Enum.Font.RobotoMono; ab.TextSize = 10; ab.TextXAlignment = Enum.TextXAlignment.Right
-					ab.TextColor3 = UI.Theme.Text; ab.Text = tostring(v); ab.ZIndex = 5; ab.Parent = row
-					ab.FocusLost:Connect(function(enter)
-						if enter then
-							local nv = tonumber(ab.Text) or (ab.Text == "true" and true) or (ab.Text == "false" and false or ab.Text)
-							pcall(function() obj:SetAttribute(k, nv) end)
-						end
-					end)
-					E.PropRows[#E.PropRows + 1] = row
+		end
+	end
+
+	local function parseAttrInput(rawV)
+		local s = tostring(rawV or "")
+		if s == "true" then return true elseif s == "false" then return false end
+		local num = tonumber(s); if num ~= nil then return num end
+		local x, y, z = s:match("^%s*([-%d%.]+)%s*,%s*([-%d%.]+)%s*,%s*([-%d%.]+)%s*$")
+		if x and y and z then return Vector3.new(tonumber(x), tonumber(y), tonumber(z)) end
+		return s
+	end
+
+	local function renderAttrsTab(obj, rerender)
+		local okA, attrs = pcall(function() return obj:GetAttributes() end)
+		local order = 0
+		addCatHdr("ATTRIBUTES", 0)
+		if okA and type(attrs) == "table" then
+			for k, v in pairs(attrs) do
+				order += 1
+				local row = App.MakeGlass(inspScroll, "Attr_" .. k, nil, UDim2.new(1, 0, 0, 26), 7, 0.925, 4)
+				row.LayoutOrder = order
+				local tv = typeof(v)
+				local shortT = tv == "string" and "str" or (tv == "number" and "num" or (tv == "boolean" and "bool" or (tv == "Vector3" and "v3" or (tv == "Color3" and "c3" or tv:sub(1, 4)))))
+				App.MakeLabel(row, k, 10.5, Enum.Font.GothamMedium, false, UDim2.fromOffset(8, 0), UDim2.new(0.36, 0, 1, 0), Enum.TextXAlignment.Left, 5)
+				App.MakeLabel(row, shortT, 8.5, Enum.Font.RobotoMono, true, UDim2.new(0.38, 0, 0, 0), UDim2.fromOffset(28, 26), Enum.TextXAlignment.Left, 5)
+				local ab = Instance.new("TextBox")
+				ab.BackgroundTransparency = 1; ab.ClearTextOnFocus = false
+				ab.Position = UDim2.new(0.46, 0, 0, 0); ab.Size = UDim2.new(0.54, -32, 1, 0)
+				ab.Font = Enum.Font.RobotoMono; ab.TextSize = 10; ab.TextXAlignment = Enum.TextXAlignment.Right
+				ab.TextColor3 = UI.Theme.Text; ab.Text = fmtPropVal(v); ab.ZIndex = 5; ab.Parent = row
+				ab.FocusLost:Connect(function(enter)
+					if enter then pcall(function() obj:SetAttribute(k, parseAttrInput(ab.Text)) end) end
+				end)
+				App.MakeIconBtn(row, "DelAttr_" .. k, "act_trash", "", UDim2.new(1, -24, 0, 3), UDim2.fromOffset(20, 20), function()
+					pcall(function() obj:SetAttribute(k, nil) end)
+					rerender()
+				end, { IdleT = 0.92, IconSize = 11, IconColor = Color3.fromRGB(248, 113, 113), Z = 5 })
+				E.PropRows[#E.PropRows + 1] = row
+			end
+		end
+		if order == 0 then
+			order += 1
+			local empty = App.MakeLabel(inspScroll, "No attributes set", 10.5, Enum.Font.Gotham, true, nil, UDim2.new(1, 0, 0, 20), Enum.TextXAlignment.Left, 4)
+			empty.LayoutOrder = order; E.PropRows[#E.PropRows + 1] = empty
+		end
+		local addWrap = App.MakeGlass(inspScroll, "AddAttrRow", nil, UDim2.new(1, 0, 0, 28), 7, 0.925, 4)
+		addWrap.LayoutOrder = 50
+		local aName = App.MakeBox(addWrap, "Attr name", UDim2.fromOffset(4, 3), UDim2.new(0.38, -6, 0, 22), 5)
+		local aVal = App.MakeBox(addWrap, "Value (num/bool/x,y,z/str)", UDim2.new(0.38, 2, 0, 3), UDim2.new(0.42, -6, 0, 22), 5)
+		App.MakePill(addWrap, "AddAttrBtn", "+ Add", UDim2.new(0.80, 0, 0, 3), UDim2.new(0.20, -4, 0, 22), function()
+			local k = (aName.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+			if k == "" then return end
+			pcall(function() obj:SetAttribute(k, parseAttrInput(aVal.Text)) end)
+			rerender()
+		end, 0.88, 5).TextSize = 9.5
+		E.PropRows[#E.PropRows + 1] = addWrap
+
+		if CollectionService then
+			addCatHdr("TAGS", 60)
+			local tOrder = 61
+			local okT, tags = pcall(function() return CollectionService:GetTags(obj) end)
+			if okT and type(tags) == "table" and #tags > 0 then
+				for _, tName in ipairs(tags) do
+					tOrder += 1
+					local tr = App.MakeGlass(inspScroll, "Tag_" .. tName, nil, UDim2.new(1, 0, 0, 24), 7, 0.925, 4)
+					tr.LayoutOrder = tOrder
+					App.MakeLabel(tr, "#" .. tName, 10.5, Enum.Font.RobotoMono, false, UDim2.fromOffset(8, 0), UDim2.new(1, -38, 1, 0), Enum.TextXAlignment.Left, 5)
+					App.MakeIconBtn(tr, "RemTag_" .. tName, "act_trash", "", UDim2.new(1, -24, 0, 2), UDim2.fromOffset(20, 20), function()
+						pcall(function() CollectionService:RemoveTag(obj, tName) end)
+						rerender()
+					end, { IdleT = 0.92, IconSize = 11, IconColor = Color3.fromRGB(248, 113, 113), Z = 5 })
+					E.PropRows[#E.PropRows + 1] = tr
 				end
 			end
-			if CollectionService then
-				local okT, tags = pcall(function() return CollectionService:GetTags(obj) end)
-				if okT and type(tags) == "table" and #tags > 0 then
-					order += 1
-					local tRow = App.MakeGlass(inspScroll, "TagsRow", nil, UDim2.new(1, 0, 0, 26), 7, 0.925, 4)
-					tRow.LayoutOrder = order
-					App.MakeLabel(tRow, "Tags: " .. table.concat(tags, ", "), 10.5, Enum.Font.RobotoMono, true, UDim2.fromOffset(8, 0), UDim2.new(1, -16, 1, 0), Enum.TextXAlignment.Left, 5)
-					E.PropRows[#E.PropRows + 1] = tRow
+			local tagAdd = App.MakeGlass(inspScroll, "AddTagRow", nil, UDim2.new(1, 0, 0, 28), 7, 0.925, 4)
+			tagAdd.LayoutOrder = 99
+			local tBox = App.MakeBox(tagAdd, "Tag name...", UDim2.fromOffset(4, 3), UDim2.new(0.76, -6, 0, 22), 5)
+			App.MakePill(tagAdd, "AddTagBtn", "+ Tag", UDim2.new(0.76, 2, 0, 3), UDim2.new(0.24, -6, 0, 22), function()
+				local tn = (tBox.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+				if tn == "" then return end
+				pcall(function() CollectionService:AddTag(obj, tn) end)
+				rerender()
+			end, 0.88, 5).TextSize = 9.5
+			E.PropRows[#E.PropRows + 1] = tagAdd
+		end
+	end
+
+	local function renderEventsTab(obj, rerender)
+		local order = 0
+		order += 1; addCatHdr("ACTIVE CONNECTIONS", order)
+		if App.Cap.getConnections then
+			local totalConns = 0
+			for _, sigName in ipairs(COMMON_EVENTS) do
+				local okS, sig = pcall(function() return obj[sigName] end)
+				if okS and sig and (typeof(sig) == "RBXScriptSignal" or type(sig) == "table") then
+					local okC, conns = pcall(App.Cap.getConnections, sig)
+					if okC and type(conns) == "table" and #conns > 0 then
+						totalConns += #conns
+						order += 1
+						local sr = App.MakeGlass(inspScroll, "Ev_" .. sigName, nil, UDim2.new(1, 0, 0, 26), 7, 0.915, 4)
+						sr.LayoutOrder = order
+						App.MakeLabel(sr, sigName .. "  (" .. #conns .. ")", 10.5, Enum.Font.RobotoMono, false, UDim2.fromOffset(8, 0), UDim2.new(1, -138, 1, 0), Enum.TextXAlignment.Left, 5)
+						local first = conns[1]
+						local dis = (first and first.Enabled == false)
+						App.MakePill(sr, "TogEv", dis and "Enable" or "Disable", UDim2.new(1, -124, 0, 3), UDim2.fromOffset(60, 20), function()
+							for _, cn in ipairs(conns) do
+								if dis then pcall(function() cn:Enable() end) else pcall(function() cn:Disable() end) end
+							end
+							rerender()
+						end, 0.87, 5).TextSize = 9
+						App.MakePill(sr, "FireEv", "Fire", UDim2.new(1, -60, 0, 3), UDim2.fromOffset(54, 20), function()
+							for _, cn in ipairs(conns) do pcall(function() cn:Fire() end) end
+							UI:Notify({ Title = "Event", Content = "Fired " .. sigName, Duration = 2 })
+						end, 0.87, 5).TextSize = 9
+						E.PropRows[#E.PropRows + 1] = sr
+					end
 				end
 			end
-			if order == 0 then
-				local empty = App.MakeLabel(inspScroll, "No attributes or tags", 11, Enum.Font.Gotham, true, nil, UDim2.new(1, 0, 0, 24), Enum.TextXAlignment.Center, 4)
-				empty.LayoutOrder = 98; E.PropRows[#E.PropRows + 1] = empty
-			end
-			local addWrap = App.MakeGlass(inspScroll, "AddAttrRow", nil, UDim2.new(1, 0, 0, 28), 7, 0.925, 4)
-			addWrap.LayoutOrder = 99
-			local aName = App.MakeBox(addWrap, "Attr name", UDim2.fromOffset(4, 3), UDim2.new(0.38, -6, 0, 22), 5)
-			local aVal = App.MakeBox(addWrap, "Value", UDim2.new(0.38, 2, 0, 3), UDim2.new(0.40, -6, 0, 22), 5)
-			App.MakePill(addWrap, "AddAttrBtn", "+ Add", UDim2.new(0.78, 0, 0, 3), UDim2.new(0.22, -4, 0, 22), function()
-				local k = (aName.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
-				if k == "" then return end
-				local rawV = aVal.Text or ""
-				pcall(function() obj:SetAttribute(k, tonumber(rawV) or (rawV == "true" and true) or (rawV == "false" and false or rawV)) end)
-				renderInspector()
-			end, 0.88, 5)
-			E.PropRows[#E.PropRows + 1] = addWrap
-		elseif E.InspectorTab == "Actions" then
-			local acts = {
-				{ "act_copy", "Copy Path", function() App.CopyText(Ser.InstanceToPath(obj), "Path") end },
-				{ "act_tp", "Teleport To", function()
-					local char = LocalPlayer and LocalPlayer.Character
-					local hrp = char and char:FindFirstChild("HumanoidRootPart")
-					local okC, cf = pcall(function()
-						if obj:IsA("BasePart") then return obj.CFrame + Vector3.new(0, 4, 0)
-						elseif obj:IsA("Model") then return obj:GetPivot() + Vector3.new(0, 4, 0) end
-						return nil
-					end)
-					if hrp and okC and cf then hrp.CFrame = cf; UI:Notify({ Title = "Teleport", Content = "Moved to " .. iTitle.Text, Duration = 2 })
-					else UI:Notify({ Title = "Teleport", Content = "Object has no 3D position", Duration = 2 }) end
-				end },
-				{ "act_clone", "Clone Instance", function()
-					local okCl, cl = pcall(function() local c = obj:Clone(); if c then c.Parent = obj.Parent end; return c end)
-					UI:Notify({ Title = okCl and cl and "Cloned" or "Clone failed", Content = iTitle.Text, Duration = 2 })
-					E.RebuildFlat()
-				end },
-				{ "exp_tab", "Select Parent", function()
-					local p = safeProp(obj, "Parent", nil); if p and p ~= game then E.RevealObject(p) end
-				end },
-				{ "cls_part", "Insert Part Inside", function()
-					pcall(function() local pt = Instance.new("Part"); pt.Anchored = true; pt.Parent = obj end)
-					E.RebuildFlat()
-				end },
-				{ "cls_folder", "Insert Folder Inside", function()
-					pcall(function() local fd = Instance.new("Folder"); fd.Parent = obj end)
-					E.RebuildFlat()
-				end },
-				{ "act_trash", "Delete / Destroy", function()
-					if App.SameInst(obj, game) or App.SameInst(obj, workspace) or App.SameInst(obj, Players) then return end
-					pcall(function() obj:Destroy() end)
-					E.Selected = nil; updateSelectionHL(nil); E.RebuildFlat(); renderInspector()
-				end, Color3.fromRGB(248, 113, 113) },
-			}
-			if cls == "RemoteEvent" or cls == "RemoteFunction" or cls == "UnreliableRemoteEvent" then
-				table.insert(acts, 2, { "spy_tab", "Open in Remote Spy", function()
-					App.Spy.RegisterRemote(obj); App.Window:SelectTab(App.Tabs.Spy)
-				end })
-				table.insert(acts, 3, { "act_play", "Fire / Invoke (Test)", function()
-					App.Spy.BypassHook = true
-					local m = cls == "RemoteFunction" and "InvokeServer" or "FireServer"
-					local okF = pcall(function() obj[m](obj) end)
-					App.Spy.BypassHook = false
-					UI:Notify({ Title = okF and "Fired" or "Failed", Content = iTitle.Text .. ":" .. m .. "()", Duration = 2 })
-				end })
-			end
-			if cls == "LocalScript" or cls == "ModuleScript" or cls == "Script" then
-				table.insert(acts, 2, { "act_code", "View / Decompile Script", function()
-					E.InspectorTab = "Script"
-					for k, btn in pairs(iTabBtns) do App.SetPillActive(btn, k == "Script") end
-					renderInspector()
-				end })
-			end
-			for idx, spec in ipairs(acts) do
-				local b = App.MakeIconBtn(inspScroll, "Act_" .. idx, spec[1], spec[2], nil, UDim2.new(1, 0, 0, 28), spec[3], { IdleT = 0.90, IconSize = 13, IconColor = spec[4], TextColor = spec[4] })
-				b.LayoutOrder = idx
-				E.PropRows[#E.PropRows + 1] = b
+			if totalConns == 0 then
+				order += 1
+				local l = App.MakeLabel(inspScroll, "No active connections on common signals", 10.5, Enum.Font.Gotham, true, nil, UDim2.new(1, 0, 0, 20), Enum.TextXAlignment.Left, 4)
+				l.LayoutOrder = order; E.PropRows[#E.PropRows + 1] = l
 			end
 		else
-			local src = E.ScriptCache[obj]
-			if src == nil then
-				local okRaw, directSrc = pcall(function() return obj.Source end)
-				if okRaw and type(directSrc) == "string" and directSrc ~= "" then src = directSrc
-				elseif App.Cap.decompile and (cls == "LocalScript" or cls == "ModuleScript" or cls == "Script") then
-					local okD, dec = pcall(App.Cap.decompile, obj)
-					src = okD and tostring(dec) or ("-- Decompile error: " .. tostring(dec))
-				else src = "-- Select a LocalScript / ModuleScript (requires executor decompile())" end
-				E.ScriptCache[obj] = src
-			end
-			local bar = Instance.new("Frame"); bar.BackgroundTransparency = 1; bar.Size = UDim2.new(1, 0, 0, 24); bar.LayoutOrder = 1; bar.Parent = inspScroll
-			App.MakeIconBtn(bar, "CopySrc", "act_copy", "Copy Source", UDim2.fromOffset(0, 0), UDim2.new(0.65, -2, 1, 0), function()
-				App.CopyText(src, "Script source")
-			end, { IdleT = 0.89, IconSize = 12, Z = 5 })
-			App.MakeIconBtn(bar, "SaveSrc", "act_save", "Save", UDim2.new(0.65, 2, 0, 0), UDim2.new(0.35, -2, 1, 0), function()
-				App.SaveTextFile(iTitle.Text, src)
-			end, { IdleT = 0.89, IconSize = 12, Z = 5 })
-			E.PropRows[#E.PropRows + 1] = bar
-
-			local box = Instance.new("TextBox")
-			box.Name = "ScriptSourceBox"; box.BackgroundTransparency = 1; box.BorderSizePixel = 0
-			box.TextEditable = false; box.ClearTextOnFocus = false; box.MultiLine = true
-			box.RichText = true; box.TextWrapped = true; box.Font = Enum.Font.RobotoMono; box.TextSize = 11
-			box.TextXAlignment = Enum.TextXAlignment.Left; box.TextYAlignment = Enum.TextYAlignment.Top
-			box.TextColor3 = UI.Theme.Text; box.Size = UDim2.new(1, 0, 0, 0); box.AutomaticSize = Enum.AutomaticSize.Y
-			box.LayoutOrder = 2; box.Text = Ser.HighlightLuau(src); box.ZIndex = 4; box.Parent = inspScroll
-			table.insert(App.ThemeRefs.texts, box)
-			E.PropRows[#E.PropRows + 1] = box
+			order += 1
+			local l = App.MakeLabel(inspScroll, "Executor lacks getconnections()", 10.5, Enum.Font.Gotham, true, nil, UDim2.new(1, 0, 0, 20), Enum.TextXAlignment.Left, 4)
+			l.LayoutOrder = order; E.PropRows[#E.PropRows + 1] = l
 		end
+
+		order += 1; addCatHdr("DIRECT CHILDREN BREAKDOWN", order)
+		local counts, keys = {}, {}
+		for _, ch in ipairs(safeChildren(obj)) do
+			local c = tostring(safeProp(ch, "ClassName", "Instance"))
+			if not counts[c] then counts[c] = 0; keys[#keys + 1] = c end
+			counts[c] += 1
+		end
+		table.sort(keys)
+		if #keys == 0 then
+			order += 1
+			local l = App.MakeLabel(inspScroll, "No direct children", 10.5, Enum.Font.Gotham, true, nil, UDim2.new(1, 0, 0, 20), Enum.TextXAlignment.Left, 4)
+			l.LayoutOrder = order; E.PropRows[#E.PropRows + 1] = l
+		else
+			for _, clsName in ipairs(keys) do
+				order += 1
+				local cr = App.MakeGlass(inspScroll, "ChildCls_" .. clsName, nil, UDim2.new(1, 0, 0, 26), 7, 0.925, 4)
+				cr.LayoutOrder = order
+				local iName, iCol = App.ResolveClassIcon(clsName, nil)
+				App.MakeIconImg(cr, iName, UDim2.fromOffset(7, 5), 16, iCol, 5, false, 0)
+				App.MakeLabel(cr, clsName .. "  ×" .. tostring(counts[clsName]), 10.5, Enum.Font.RobotoMono, false, UDim2.fromOffset(29, 0), UDim2.new(1, -96, 1, 0), Enum.TextXAlignment.Left, 5)
+				App.MakePill(cr, "FilterIs", "Filter", UDim2.new(1, -60, 0, 3), UDim2.fromOffset(54, 20), function()
+					eUI.searchBox.Text = "is:" .. clsName
+					E.Search = "is:" .. clsName
+					E.RebuildFlat()
+				end, 0.87, 5).TextSize = 9.5
+				E.PropRows[#E.PropRows + 1] = cr
+			end
+		end
+
+		order += 1; addCatHdr("ANCESTRY", order)
+		order += 1
+		local info = App.MakeGlass(inspScroll, "AncInfo", nil, UDim2.new(1, 0, 0, 38), 7, 0.93, 4)
+		info.LayoutOrder = order
+		local par = safeProp(obj, "Parent", nil)
+		App.MakeLabel(info, "Path: " .. Ser.InstanceToPath(obj), 9.5, Enum.Font.RobotoMono, false, UDim2.fromOffset(8, 4), UDim2.new(1, -16, 0, 14), Enum.TextXAlignment.Left, 5)
+		App.MakeLabel(info, ("Parent: %s  •  Archivable: %s"):format(par and tostring(safeProp(par, "Name", "nil")) or "nil", tostring(safeProp(obj, "Archivable", "?"))), 9.5, Enum.Font.RobotoMono, true, UDim2.fromOffset(8, 20), UDim2.new(1, -16, 0, 14), Enum.TextXAlignment.Left, 5)
+		E.PropRows[#E.PropRows + 1] = info
+	end
+
+	local function renderActionsTab(obj, cls, rerender)
+		local topActs = {}
+		if cls == "RemoteEvent" or cls == "RemoteFunction" or cls == "UnreliableRemoteEvent" then
+			topActs[#topActs + 1] = { "spy_tab", "Open in Remote Spy", function()
+				App.Spy.RegisterRemote(obj); App.Window:SelectTab(App.Tabs.Spy)
+			end, Color3.fromRGB(251, 191, 36) }
+			topActs[#topActs + 1] = { "act_play", "Fire / Invoke (Test)", function()
+				App.Spy.BypassHook = true
+				local m = cls == "RemoteFunction" and "InvokeServer" or "FireServer"
+				local okF = pcall(function() obj[m](obj) end)
+				App.Spy.BypassHook = false
+				UI:Notify({ Title = okF and "Fired" or "Failed", Content = eUI.iTitle.Text .. ":" .. m .. "()", Duration = 2 })
+			end }
+		elseif cls == "LocalScript" or cls == "ModuleScript" or cls == "Script" then
+			topActs[#topActs + 1] = { "act_code", "View / Decompile Script", function()
+				E.InspectorTab = "Script"
+				for k, btn in pairs(eUI.tabBtns) do App.SetPillActive(btn, k == "Script") end
+				rerender()
+			end }
+		elseif cls == "ProximityPrompt" then
+			topActs[#topActs + 1] = { "cls_prompt", "Fire Prompt", function()
+				if App.Cap.firePrompt then pcall(App.Cap.firePrompt, obj)
+				else UI:Notify({ Title = "Prompt", Content = "Executor lacks fireproximityprompt()", Duration = 2 }) end
+			end }
+		elseif cls == "ClickDetector" then
+			topActs[#topActs + 1] = { "cls_prompt", "Fire Click", function()
+				if App.Cap.fireClick then pcall(App.Cap.fireClick, obj)
+				else UI:Notify({ Title = "Click", Content = "Executor lacks fireclickdetector()", Duration = 2 }) end
+			end }
+		end
+
+		local order = 0
+		for _, spec in ipairs(topActs) do
+			order += 1
+			local b = App.MakeIconBtn(inspScroll, "TopAct_" .. order, spec[1], spec[2], nil, UDim2.new(1, 0, 0, 28), spec[3], { IdleT = 0.87, IconSize = 14, IconColor = spec[4], TextColor = spec[4] })
+			b.LayoutOrder = order
+			E.PropRows[#E.PropRows + 1] = b
+		end
+
+		local grid = {
+			{ "act_copy", "Copy Path", function() App.CopyText(Ser.InstanceToPath(obj), "Path") end },
+			{ "act_tp", "Teleport To", function() local char = LocalPlayer and LocalPlayer.Character; local hrp = char and char:FindFirstChild("HumanoidRootPart"); local okC, cf = pcall(function() if obj:IsA("BasePart") then return obj.CFrame + Vector3.new(0, 4, 0) elseif obj:IsA("Model") then return obj:GetPivot() + Vector3.new(0, 4, 0) end; return nil end); if hrp and okC and cf then hrp.CFrame = cf; UI:Notify({ Title = "Teleport", Content = "Moved to " .. eUI.iTitle.Text, Duration = 2 }) else UI:Notify({ Title = "Teleport", Content = "No 3D position", Duration = 2 }) end end },
+			{ "act_tp", "Bring To Me", function() local char = LocalPlayer and LocalPlayer.Character; local hrp = char and char:FindFirstChild("HumanoidRootPart"); if not hrp then return end; local okB = pcall(function() if obj:IsA("BasePart") then obj.CFrame = hrp.CFrame * CFrame.new(0, 0, -5) elseif obj:IsA("Model") then obj:PivotTo(hrp.CFrame * CFrame.new(0, 0, -5)) end end); UI:Notify({ Title = okB and "Brought" or "Failed", Content = eUI.iTitle.Text, Duration = 2 }) end },
+			{ "act_copy", "Copy CFrame", function() local okC, cf = pcall(function() if obj:IsA("BasePart") then return obj.CFrame elseif obj:IsA("Model") then return obj:GetPivot() end; return nil end); if okC and cf then App.CopyText(Ser.ValueToLua(cf, 0, {}), "CFrame") else UI:Notify({ Title = "CFrame", Content = "No CFrame on object", Duration = 2 }) end end },
+			{ "exp_tab", "Select Parent", function() local p = safeProp(obj, "Parent", nil); if p and p ~= game then E.RevealObject(p) end end },
+			{ "act_clone", "Clone Instance", function() local okCl, cl = pcall(function() local c = obj:Clone(); if c then c.Parent = obj.Parent end; return c end); UI:Notify({ Title = okCl and cl and "Cloned" or "Clone failed", Content = eUI.iTitle.Text, Duration = 2 }); E.RebuildFlat() end },
+			{ "cls_part", "Insert Part", function() pcall(function() local pt = Instance.new("Part"); pt.Anchored = true; pt.Parent = obj end); E.RebuildFlat() end },
+			{ "cls_folder", "Insert Folder", function() pcall(function() local fd = Instance.new("Folder"); fd.Parent = obj end); E.RebuildFlat() end },
+			{ "act_save", "Dump Summary", function() local kids = safeChildren(obj); App.CopyText(("-- %s [%s]\n-- Path: %s\n-- Children: %d"):format(eUI.iTitle.Text, cls, Ser.InstanceToPath(obj), #kids), "Summary") end },
+			{ "act_trash", "Delete", function() if App.SameInst(obj, game) or App.SameInst(obj, workspace) or App.SameInst(obj, Players) then return end; pcall(function() obj:Destroy() end); E.Selected = nil; updateSelectionHL(nil); E.RebuildFlat(); rerender() end, Color3.fromRGB(248, 113, 113) },
+		}
+
+		for i = 1, #grid, 2 do
+			order += 1
+			local pairRow = Instance.new("Frame")
+			pairRow.BackgroundTransparency = 1
+			pairRow.Size = UDim2.new(1, 0, 0, 30)
+			pairRow.LayoutOrder = order
+			pairRow.ZIndex = 4
+			pairRow.Parent = inspScroll
+			local s1 = grid[i]
+			App.MakeIconBtn(pairRow, "Act_" .. i, s1[1], s1[2], UDim2.fromOffset(0, 0), UDim2.new(0.5, -3, 1, 0), s1[3], { IdleT = 0.90, IconSize = 14, IconColor = s1[4], TextColor = s1[4], Z = 5 })
+			local s2 = grid[i + 1]
+			if s2 then
+				App.MakeIconBtn(pairRow, "Act_" .. (i + 1), s2[1], s2[2], UDim2.new(0.5, 3, 0, 0), UDim2.new(0.5, -3, 1, 0), s2[3], { IdleT = 0.90, IconSize = 14, IconColor = s2[4], TextColor = s2[4], Z = 5 })
+			end
+			E.PropRows[#E.PropRows + 1] = pairRow
+		end
+	end
+
+	local function renderScriptTab(obj, cls, rerender)
+		local src = E.ScriptCache[obj]
+		if src == nil then
+			local okRaw, directSrc = pcall(function() return obj.Source end)
+			if okRaw and type(directSrc) == "string" and directSrc ~= "" then src = directSrc
+			elseif App.Cap.decompile and (cls == "LocalScript" or cls == "ModuleScript" or cls == "Script") then
+				local okD, dec = pcall(App.Cap.decompile, obj)
+				src = okD and tostring(dec) or ("-- Decompile error: " .. tostring(dec))
+			else src = "-- Select a LocalScript / ModuleScript (requires executor decompile())" end
+			E.ScriptCache[obj] = src
+		end
+		local lineCnt = select(2, src:gsub("\n", "\n")) + 1
+		local bar = Instance.new("Frame")
+		bar.BackgroundTransparency = 1
+		bar.Size = UDim2.new(1, 0, 0, 24)
+		bar.LayoutOrder = 1
+		bar.Parent = inspScroll
+		App.MakeLabel(bar, ("%d lines  •  %d bytes"):format(lineCnt, #src), 9.5, Enum.Font.RobotoMono, true, UDim2.fromOffset(2, 0), UDim2.new(0.45, -4, 1, 0), Enum.TextXAlignment.Left, 5)
+		local isMod = (cls == "ModuleScript")
+		local bx = isMod and 0.45 or 0.56
+		App.MakeIconBtn(bar, "CopySrc", "act_copy", "Copy", UDim2.new(bx, 0, 0, 0), UDim2.fromOffset(58, 24), function()
+			App.CopyText(src, "Script source")
+		end, { IdleT = 0.89, IconSize = 12, Z = 5 })
+		App.MakeIconBtn(bar, "SaveSrc", "act_save", "Save", UDim2.new(bx, 62, 0, 0), UDim2.fromOffset(56, 24), function()
+			App.SaveTextFile(eUI.iTitle.Text, src)
+		end, { IdleT = 0.89, IconSize = 12, Z = 5 })
+		if isMod then
+			App.MakeIconBtn(bar, "ReqMod", "act_play", "Require", UDim2.new(bx, 122, 0, 0), UDim2.fromOffset(66, 24), function()
+				local okR, res = pcall(require, obj)
+				if okR then
+					E.ScriptCache[obj] = "-- require() result:\nreturn " .. Ser.ValueToLua(res, 0, {})
+					rerender()
+				else
+					UI:Notify({ Title = "Require failed", Content = tostring(res), Duration = 3 })
+				end
+			end, { IdleT = 0.87, IconSize = 11, Z = 5 })
+		end
+		E.PropRows[#E.PropRows + 1] = bar
+
+		local box = Instance.new("TextBox")
+		box.Name = "ScriptSourceBox"; box.BackgroundTransparency = 1; box.BorderSizePixel = 0
+		box.TextEditable = false; box.ClearTextOnFocus = false; box.MultiLine = true
+		box.RichText = true; box.TextWrapped = true; box.Font = Enum.Font.RobotoMono; box.TextSize = 11
+		box.TextXAlignment = Enum.TextXAlignment.Left; box.TextYAlignment = Enum.TextYAlignment.Top
+		box.TextColor3 = UI.Theme.Text; box.Size = UDim2.new(1, 0, 0, 0); box.AutomaticSize = Enum.AutomaticSize.Y
+		box.LayoutOrder = 2; box.Text = Ser.HighlightLuau(src); box.ZIndex = 4; box.Parent = inspScroll
+		table.insert(App.ThemeRefs.texts, box)
+		E.PropRows[#E.PropRows + 1] = box
+	end
+
+	local function renderInspector()
+		clearInspRows()
+		renderBreadcrumbs()
+		local obj = E.Selected
+		local showFilter = (E.InspectorTab == "Props")
+		eUI.propFilterWrap.Visible = showFilter
+		eUI.apiBtn.Visible = showFilter
+		eUI.hidBtn.Visible = showFilter
+		inspScroll.Position = showFilter and UDim2.fromOffset(6, 100) or UDim2.fromOffset(6, 74)
+		inspScroll.Size = showFilter and UDim2.new(1, -12, 1, -106) or UDim2.new(1, -12, 1, -80)
+		if not obj then
+			eUI.iBadge.BackgroundColor3 = Color3.fromRGB(190, 200, 220)
+			eUI.iIco.Image = App.Icon("cls_service")
+			eUI.iIco.ImageColor3 = Color3.fromRGB(190, 200, 220)
+			eUI.iTitle.Text = "Select an instance"
+			eUI.iSub.Text = "Click any node in the Explorer tree"
+			return
+		end
+		local cls = tostring(safeProp(obj, "ClassName", "Instance"))
+		local icoName, icoCol = App.ResolveClassIcon(cls, obj)
+		eUI.iBadge.BackgroundColor3 = icoCol
+		eUI.iIco.Image = App.Icon(icoName)
+		eUI.iIco.ImageColor3 = icoCol
+		eUI.iTitle.Text = tostring(safeProp(obj, "Name", "Instance"))
+		eUI.iSub.Text = ("%s  •  %d children"):format(cls, #safeChildren(obj))
+
+		if E.InspectorTab == "Props" then renderPropsTab(obj)
+		elseif E.InspectorTab == "Attrs" then renderAttrsTab(obj, renderInspector)
+		elseif E.InspectorTab == "Events" then renderEventsTab(obj, renderInspector)
+		elseif E.InspectorTab == "Actions" then renderActionsTab(obj, cls, renderInspector)
+		else renderScriptTab(obj, cls, renderInspector) end
 	end
 	E.OnSelectedChanged = renderInspector
 
@@ -2374,6 +3126,7 @@ do
 
 	E.InitRoots()
 	E.RebuildFlat()
+	renderBreadcrumbs()
 	App.Explorer = E
 end
 
@@ -2385,7 +3138,7 @@ do
 	local panel = Instance.new("Frame")
 	panel.Name = "ScannerWorkspace"
 	panel.BackgroundTransparency = 1
-	panel.Size = UDim2.new(1, 0, 0, 412)
+	panel.Size = UDim2.new(1, 0, 0, 444)
 	panel.ZIndex = 2
 	panel.Parent = App.Tabs.Scanner.Left
 
@@ -2566,8 +3319,7 @@ do
 		S.MaxCalls = v
 	end })
 	HookSec:AddButton({ Name = "Clear ignore & block lists", Callback = function()
-		table.clear(S.IgnoredInst); table.clear(S.IgnoredName); table.clear(S.IgnoredArg)
-		table.clear(S.BlockedInst); table.clear(S.BlockedName); table.clear(S.BlockedArg)
+		S.ClearRules()
 		if App.SpyUI then App.SpyUI.renderAll() end
 		UI:Notify({ Title = "Remote Spy", Content = "All ignore & block rules cleared", Duration = 2.5 })
 	end })

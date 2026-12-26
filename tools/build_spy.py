@@ -2,7 +2,7 @@
 BlueSix Spy & Workspace Explorer standalone build pipeline
 ---------------------------------------------------------
 Completely separate from BlueSix-Library (tools/build.py).
-1. Renders 40 monochrome 2D icons (assets/spy_svg/*.svg -> assets/spy_icons/*.png, 64x64 white)
+1. Renders 53 monochrome 2D icons (assets/spy_svg/*.svg -> assets/spy_icons/*.png, 64x64 white)
 2. Embeds PNGs as Base64 into src/SpyExplorer.lua (--@@SPY_ICONS@@)
 3. Writes standalone dist/BlueSix_SpyExplorer.lua (still loads BlueSix.lua externally via loadstring)
 
@@ -176,18 +176,72 @@ SPY_ICONS = {
 
     # Explorer Tree Disclosure (3)
     "exp_right": """
-        <path d="M9.5 6.5 15 12l-5.5 5.5" stroke-width="2.2"/>""",
+        <path d="M9 5.5 15.5 12 9 18.5" stroke-width="2.6"/>""",
     "exp_down": """
-        <path d="M6.5 9.5 12 15l5.5-5.5" stroke-width="2.2"/>""",
+        <path d="M5.5 9 12 15.5 18.5 9" stroke-width="2.6"/>""",
     "exp_leaf": """
-        <circle cx="12" cy="12" r="2.2" fill="#fff" stroke="none"/>""",
+        <circle cx="12" cy="12" r="2.6" fill="#fff" stroke="none"/>""",
+
+    # Extended Roblox Explorer Classes (13)
+    "cls_lighting": """
+        <circle cx="12" cy="12" r="4.5" fill="#fff" stroke="none"/>
+        <path d="M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M5.3 5.3l1.7 1.7M17 17l1.7 1.7M18.7 5.3 17 7M7 17l-1.7 1.7"/>""",
+    "cls_storage": """
+        <rect x="3" y="4" width="18" height="4.8" rx="1.4"/>
+        <path d="M4.8 8.8v9.4a2 2 0 0 0 2 2h10.4a2 2 0 0 0 2-2V8.8"/>
+        <line x1="9.5" y1="13" x2="14.5" y2="13"/>""",
+    "cls_starter": """
+        <rect x="3.5" y="6.5" width="13.5" height="13.5" rx="2"/>
+        <path d="M7.5 6.5V5a2 2 0 0 1 2-2H19a2 2 0 0 1 2 2v9.5a2 2 0 0 1-2 2h-2"/>
+        <path d="M10.2 11v4.6M7.9 13.3h4.6"/>""",
+    "cls_teams": """
+        <line x1="5.5" y1="3.5" x2="5.5" y2="21"/>
+        <path d="M5.5 4.5h12.5l-2.6 4.2 2.6 4.3H5.5z" fill="#fff" fill-opacity="0.22"/>""",
+    "cls_chat": """
+        <path d="M4 5.5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9.2L4.5 20.5V16.5H6a2 2 0 0 1-2-2z"/>
+        <circle cx="8.8" cy="10" r="1.1" fill="#fff" stroke="none"/>
+        <circle cx="12" cy="10" r="1.1" fill="#fff" stroke="none"/>
+        <circle cx="15.2" cy="10" r="1.1" fill="#fff" stroke="none"/>""",
+    "cls_camera": """
+        <path d="M3.5 8.5a2 2 0 0 1 2-2H8l1.6-2h4.8L16 6.5h2.5a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>
+        <circle cx="12" cy="13" r="3.4"/>""",
+    "cls_humanoid": """
+        <circle cx="12" cy="5.5" r="2.6"/>
+        <path d="M6.5 10.5h11"/>
+        <path d="M12 8.5v6.5"/>
+        <path d="M12 15l-3.2 5.5M12 15l3.2 5.5"/>""",
+    "cls_value": """
+        <path d="M4 7.5 12 3.5l8 4v9l-8 4-8-4z"/>
+        <line x1="9.2" y1="10.2" x2="14.8" y2="10.2"/>
+        <line x1="9.2" y1="13.8" x2="14.8" y2="13.8"/>
+        <line x1="10.8" y1="8.2" x2="9.8" y2="15.8"/>
+        <line x1="14.2" y1="8.2" x2="13.2" y2="15.8"/>""",
+    "cls_vfx": """
+        <path d="M12 2.8 14.3 9.7 21.2 12l-6.9 2.3L12 21.2l-2.3-6.9L2.8 12l6.9-2.3z" fill="#fff" fill-opacity="0.25"/>""",
+    "cls_prompt": """
+        <circle cx="12" cy="12" r="8"/>
+        <circle cx="12" cy="12" r="3.2" fill="#fff" stroke="none"/>
+        <path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22"/>""",
+    "cls_anim": """
+        <rect x="3.5" y="4.5" width="17" height="15" rx="2"/>
+        <line x1="8" y1="4.5" x2="8" y2="19.5"/>
+        <line x1="16" y1="4.5" x2="16" y2="19.5"/>
+        <polygon points="10.5 9.2 14.8 12 10.5 14.8" fill="#fff" stroke="none"/>""",
+    "cls_material": """
+        <rect x="3.5" y="3.5" width="7.2" height="7.2" rx="1.6" fill="#fff" fill-opacity="0.35"/>
+        <rect x="13.3" y="3.5" width="7.2" height="7.2" rx="1.6"/>
+        <rect x="3.5" y="13.3" width="7.2" height="7.2" rx="1.6"/>
+        <rect x="13.3" y="13.3" width="7.2" height="7.2" rx="1.6" fill="#fff" fill-opacity="0.35"/>""",
+    "cls_coregui": """
+        <path d="M12 3 4.5 6.2v5.6c0 4.6 3.1 8.1 7.5 9.4 4.4-1.3 7.5-4.8 7.5-9.4V6.2z"/>
+        <path d="M9.5 12l2 2 3.8-4"/>""",
 }
 
 
 def svg_doc(body):
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" '
-        'fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">'
+        'fill="none" stroke="#ffffff" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round">'
         f"{body}</svg>"
     )
 
