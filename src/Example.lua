@@ -1577,7 +1577,7 @@ do
 				local cf = anchorPart.CFrame
 				local rightV, upV, backV = cf.RightVector, cf.UpVector, -cf.LookVector
 				local basePos = cf.Position + rightV * offX + upV * (height + bob) + backV * offZ
-				local localBasis = (loc == "Back") and (cf - cf.Position) or CFrame.new()
+				local localBasis = cf - cf.Position
 				local baseRot = localBasis * CFrame.Angles(math.rad(tiltDeg), math.rad(rotDeg), math.rad(rollDeg))
 				local headYaw = CFrame.new(basePos) * baseRot
 
