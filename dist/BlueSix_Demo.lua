@@ -2301,6 +2301,7 @@ function Library:PlayIntro(o, onDone)
 	-- Single RenderStepped wave + live percentage loop
 	local waveStart = os.clock()
 	local waveActive = true
+	local fadingOut = false
 	local brightAccent = Theme.Accent:Lerp(Color3.new(1, 1, 1), 0.35)
 	if self._IntroWaveConn then pcall(function() self._IntroWaveConn:Disconnect() end) end
 	local waveConn
@@ -2329,11 +2330,13 @@ function Library:PlayIntro(o, onDone)
 				c.lbl.TextColor3 = statusWave.baseColor:Lerp(Theme.Text, crest * 0.65)
 			end
 		end
-		-- Live percentage & tip bloom pulse
-		local pct = math.clamp(math.floor(barFill.Size.X.Scale * 100 + 0.5), 0, 100)
-		pctLbl.Text = tostring(pct) .. "%"
-		if pct > 0 then
-			barGlow.BackgroundTransparency = 0.35 + 0.2 * math.sin(t * 6)
+		-- Live percentage & tip bloom pulse (stopped during outro so barGlow fades cleanly)
+		if not fadingOut then
+			local pct = math.clamp(math.floor(barFill.Size.X.Scale * 100 + 0.5), 0, 100)
+			pctLbl.Text = tostring(pct) .. "%"
+			if pct > 0 then
+				barGlow.BackgroundTransparency = 0.35 + 0.2 * math.sin(t * 6)
+			end
 		end
 	end)
 	self._IntroWaveConn = waveConn
@@ -2431,6 +2434,7 @@ function Library:PlayIntro(o, onDone)
 		Tween(logoScale, TweenInfo.new(0.26, EASE.Quint, DIR.Out), { Scale = 1.09 })
 		task.wait(0.26)
 
+		fadingOut = true
 		local outInfo = TweenInfo.new(0.72, EASE.Back, DIR.In)
 		Tween(logoScale, outInfo, { Scale = 0 })
 		Tween(logoWrap, TweenInfo.new(0.72, EASE.Quint, DIR.In), { Rotation = rot + 120, Position = UDim2.new(0.5, 0, 0.5, -24) })
@@ -2438,12 +2442,16 @@ function Library:PlayIntro(o, onDone)
 		titleWave:setAlpha(1, 0.45, 0)
 		if statusWave then statusWave:setAlpha(1, 0.42, 0) end
 		Tween(pctLbl, TweenInfo.new(0.42, EASE.Quint, DIR.In), { TextTransparency = 1 })
-		Tween(barScale, TweenInfo.new(0.48, EASE.Back, DIR.In), { Scale = 0.90 })
-		Tween(barTrack, TweenInfo.new(0.48, EASE.Quint, DIR.In), { BackgroundTransparency = 1 })
-		Tween(barFill, TweenInfo.new(0.48, EASE.Quint, DIR.In), { BackgroundTransparency = 1 })
-		Tween(barGlow, TweenInfo.new(0.40, EASE.Quint, DIR.In), { BackgroundTransparency = 1 })
-		if barShadow then Tween(barShadow, TweenInfo.new(0.48, EASE.Quint, DIR.In), { ImageTransparency = 1 }) end
-		task.wait(0.38)
+		Tween(barScale, TweenInfo.new(0.46, EASE.Back, DIR.In), { Scale = 0.90 })
+		Tween(barTrack, TweenInfo.new(0.42, EASE.Quint, DIR.In), { BackgroundTransparency = 1 })
+		Tween(barFill, TweenInfo.new(0.42, EASE.Quint, DIR.In), { BackgroundTransparency = 1 })
+		Tween(barGlow, TweenInfo.new(0.28, EASE.Quint, DIR.In), { BackgroundTransparency = 1 })
+		Tween(barSheen, TweenInfo.new(0.28, EASE.Quint, DIR.In), { BackgroundTransparency = 1 })
+		if barShadow then Tween(barShadow, TweenInfo.new(0.42, EASE.Quint, DIR.In), { ImageTransparency = 1 }) end
+		task.wait(0.46)
+		barWrap.Visible = false
+		barGlow.Visible = false
+		barSheen.Visible = false
 
 		Tween(backdrop, TweenInfo.new(0.95, EASE.Quart, DIR.Out), { BackgroundTransparency = 1 })
 		if blur then Tween(blur, TweenInfo.new(0.95, EASE.Quart, DIR.Out), { Size = 0 }) end
