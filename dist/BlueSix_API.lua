@@ -5140,13 +5140,22 @@ do
 	local origChar = nil
 	local origFaceTex = nil
 	local origClothes = {}     -- cloned Shirt / Pants / ShirtGraphic / BodyColors
+	local origHiddenAcc = {}   -- original character accessories stashed client-side
 	local addedInstances = {}  -- [assetId] = { inst, ... }
 	local wornAssets = {}      -- [assetId] = { id = number, name = string }
+	local pendingWear = {}     -- [assetId] = true while downloading/applying async
+	local emoteAnimCache = {}  -- [emoteId] = animId string (instant repeat playback)
+	local pendingEmoteId = nil
+	local emoteLoadSeq = 0
 	local marketRefreshGrid    -- forward-declared
+	local wearingRefresh       -- forward-declared
+	local schedulePreviewRefresh -- forward-declared
+	local marketStatusRef, emoteStatusRef
 
 	local function clearOrigSnapshot()
 		for _, cl in ipairs(origClothes) do pcall(function() cl:Destroy() end) end
 		table.clear(origClothes)
+		table.clear(origHiddenAcc)
 		origFaceTex = nil
 		origChar = nil
 	end
@@ -5169,13 +5178,36 @@ do
 		end)
 	end
 
-	local function removeWornById(assetId)
+	local function removeWornById(assetId, skipUi)
 		local list = addedInstances[assetId]
 		if list then
 			for _, inst in ipairs(list) do pcall(function() inst:Destroy() end) end
 			addedInstances[assetId] = nil
 		end
 		wornAssets[assetId] = nil
+		if not skipUi then
+			if marketRefreshGrid then marketRefreshGrid() end
+			if wearingRefresh then wearingRefresh() end
+			if schedulePreviewRefresh then schedulePreviewRefresh() end
+		end
+	end
+
+	local function restoreOrigHiddenAcc()
+		local char = getCharParts(LocalPlayer)
+		for acc in pairs(origHiddenAcc) do
+			if char then pcall(function() acc.Parent = char end) end
+			origHiddenAcc[acc] = nil
+		end
+	end
+
+	local function removeOrigAccessory(acc)
+		if not acc then return end
+		origHiddenAcc[acc] = true
+		pcall(function() acc.Parent = nil end)
+		BlueSix:PlaySFX("toggle_off", 1.0, 0.85)
+		logActivity(("Hidden original item: %s"):format(tostring(acc.Name)), "info")
+		if wearingRefresh then wearingRefresh() end
+		if schedulePreviewRefresh then schedulePreviewRefresh() end
 	end
 
 	local function attachAccessoryClient(char, acc)
@@ -5303,7 +5335,7 @@ do
 		return ok
 	end
 
-	local function wearAsset(assetId, name, toggle)
+	local function wearAssetSync(assetId, name, toggle)
 		local id = tonumber((tostring(assetId or ""):gsub("%D", "")))
 		if not id or id <= 0 then
 			BlueSix:Notify({ Title = "Avatar", Content = "Invalid Asset ID", Duration = 2, Sound = "error" })
@@ -5311,8 +5343,8 @@ do
 		end
 		if toggle and wornAssets[id] then
 			removeWornById(id)
+			BlueSix:PlaySFX("toggle_off", 1.0, 0.85)
 			logActivity(("Removed item #%d"):format(id), "info")
-			if marketRefreshGrid then marketRefreshGrid() end
 			return false
 		end
 		local char, hum = getCharParts(LocalPlayer)
@@ -5321,7 +5353,7 @@ do
 			return false
 		end
 		snapshotOriginal(char)
-		removeWornById(id)
+		removeWornById(id, true)
 		local objs, loadErr = loadAssetObjects(id)
 		if not objs then
 			objs = loadAssetFromDelivery(id)
@@ -5346,6 +5378,8 @@ do
 				if o.Parent == nil then pcall(function() o:Destroy() end) end
 			end
 			if marketRefreshGrid then marketRefreshGrid() end
+			if wearingRefresh then wearingRefresh() end
+			if schedulePreviewRefresh then schedulePreviewRefresh() end
 			return true
 		end
 		for _, o in ipairs(objs) do pcall(function() o:Destroy() end) end
@@ -5354,12 +5388,40 @@ do
 		return false
 	end
 
+	-- Non-blocking wrapper: prevents UI freeze when downloading a new item for the first time
+	local function wearAsset(assetId, name, toggle)
+		local id = tonumber((tostring(assetId or ""):gsub("%D", "")))
+		if not id or id <= 0 then
+			BlueSix:Notify({ Title = "Avatar", Content = "Invalid Asset ID", Duration = 2, Sound = "error" })
+			return false
+		end
+		if toggle and wornAssets[id] then
+			removeWornById(id)
+			BlueSix:PlaySFX("toggle_off", 1.0, 0.85)
+			logActivity(("Removed item #%d"):format(id), "info")
+			return false
+		end
+		if pendingWear[id] then return false end
+		pendingWear[id] = true
+		if marketStatusRef then marketStatusRef.Text = ("Loading %s..."):format(tostring(name or ("#" .. id))) end
+		if marketRefreshGrid then marketRefreshGrid() end
+		task.spawn(function()
+			local ok = wearAssetSync(id, name, false)
+			pendingWear[id] = nil
+			if marketRefreshGrid then marketRefreshGrid() end
+			if not ok and marketStatusRef then marketStatusRef.Text = "Load failed — see Logs" end
+		end)
+		return true
+	end
+
 	local function resetAvatar(silent)
 		local ids = {}
 		for id in pairs(addedInstances) do table.insert(ids, id) end
-		for _, id in ipairs(ids) do removeWornById(id) end
+		for _, id in ipairs(ids) do removeWornById(id, true) end
 		table.clear(addedInstances)
 		table.clear(wornAssets)
+		table.clear(pendingWear)
+		restoreOrigHiddenAcc()
 		local char = getCharParts(LocalPlayer)
 		if char and origChar == char then
 			pcall(function()
@@ -5383,6 +5445,8 @@ do
 			end)
 		end
 		if marketRefreshGrid then marketRefreshGrid() end
+		if wearingRefresh then wearingRefresh() end
+		if schedulePreviewRefresh then schedulePreviewRefresh() end
 		if not silent then
 			BlueSix:PlaySFX("toggle_off")
 			logActivity("Avatar reset to original", "info")
@@ -5402,8 +5466,10 @@ do
 				pcall(function() newChar:WaitForChild("Head", 3) end)
 				task.wait(0.35)
 				for _, rec in ipairs(copy) do
-					wearAsset(rec.id, rec.name, false)
+					wearAssetSync(rec.id, rec.name, false)
 				end
+			elseif schedulePreviewRefresh then
+				task.defer(schedulePreviewRefresh)
 			end
 		end)
 	end
@@ -5424,6 +5490,7 @@ do
 	end
 
 	local function resolveEmoteAnimId(id)
+		if emoteAnimCache[id] then return emoteAnimCache[id] end
 		local animId = nil
 		local objs = loadAssetObjects(id)
 		if objs then
@@ -5442,7 +5509,10 @@ do
 			end
 			for _, o in ipairs(objs) do pcall(function() o:Destroy() end) end
 		end
-		if animId and animId ~= "" then return animId end
+		if animId and animId ~= "" then
+			emoteAnimCache[id] = animId
+			return animId
+		end
 		-- Fallback: extract real AnimationId directly from assetdelivery binary/XML
 		for _, url in ipairs({
 			("https://assetdelivery.roproxy.com/v1/asset/?id=%d"):format(id),
@@ -5450,11 +5520,16 @@ do
 		}) do
 			local body = httpGetRaw(url)
 			local realId = extractRobloxAssetId(body)
-			if realId then return "rbxassetid://" .. realId end
+			if realId then
+				animId = "rbxassetid://" .. realId
+				emoteAnimCache[id] = animId
+				return animId
+			end
 		end
 		return "rbxassetid://" .. id
 	end
 
+	-- Non-blocking emote loader: instant click feedback, zero freeze on first-time download
 	local function playEmote(assetId, name)
 		local id = tonumber((tostring(assetId or ""):gsub("%D", "")))
 		if not id or id <= 0 then
@@ -5463,6 +5538,7 @@ do
 		end
 		if activeEmoteId == id then
 			stopEmote()
+			BlueSix:PlaySFX("toggle_off", 1.0, 0.8)
 			return
 		end
 		local _, hum = getCharParts(LocalPlayer)
@@ -5470,32 +5546,43 @@ do
 			BlueSix:Notify({ Title = "Emote", Content = "Character not loaded", Duration = 2, Sound = "error" })
 			return
 		end
+		emoteLoadSeq += 1
+		local mySeq = emoteLoadSeq
+		pendingEmoteId = id
 		stopEmote()
-		local animId = resolveEmoteAnimId(id)
-		local okPlay, playErr = pcall(function()
-			local animator = hum:FindFirstChildOfClass("Animator")
-			if not animator then
-				animator = Instance.new("Animator")
-				animator.Parent = hum
+		if emoteStatusRef then emoteStatusRef.Text = ("Loading %s..."):format(tostring(name or ("#" .. id))) end
+		if emoteRefreshGrid then emoteRefreshGrid() end
+		task.spawn(function()
+			local animId = resolveEmoteAnimId(id)
+			if mySeq ~= emoteLoadSeq then return end
+			local _, curHum = getCharParts(LocalPlayer)
+			if not curHum then pendingEmoteId = nil; return end
+			local okPlay, playErr = pcall(function()
+				local animator = curHum:FindFirstChildOfClass("Animator")
+				if not animator then
+					animator = Instance.new("Animator")
+					animator.Parent = curHum
+				end
+				local anim = Instance.new("Animation")
+				anim.AnimationId = animId
+				local track = animator:LoadAnimation(anim)
+				pcall(function() track.Priority = Enum.AnimationPriority.Action4 end)
+				track.Looped = true
+				track:Play(0.15)
+				activeEmoteTrack = track
+				activeEmoteId = id
+			end)
+			pendingEmoteId = nil
+			if okPlay then
+				BlueSix:PlaySFX("click", 1.1)
+				logActivity(("Playing emote: %s (#%d)"):format(tostring(name or id), id), "success")
+			else
+				local msg = ("Emote failed: %s"):format(tostring(playErr or "unknown"))
+				logActivity(msg, "error")
+				BlueSix:Notify({ Title = "Emote", Content = msg, Duration = 3, Sound = "error" })
 			end
-			local anim = Instance.new("Animation")
-			anim.AnimationId = animId
-			local track = animator:LoadAnimation(anim)
-			pcall(function() track.Priority = Enum.AnimationPriority.Action4 end)
-			track.Looped = true
-			track:Play(0.15)
-			activeEmoteTrack = track
-			activeEmoteId = id
-		end)
-		if okPlay then
-			BlueSix:PlaySFX("click", 1.1)
-			logActivity(("Playing emote: %s (#%d)"):format(tostring(name or id), id), "success")
 			if emoteRefreshGrid then emoteRefreshGrid() end
-		else
-			local msg = ("Emote failed: %s"):format(tostring(playErr or "unknown"))
-			logActivity(msg, "error")
-			BlueSix:Notify({ Title = "Emote", Content = msg, Duration = 3, Sound = "error" })
-		end
+		end)
 	end
 
 	-- Realtime Catalog fetcher (verified HTTP v1 roproxy -> roblox -> AvatarEditorService)
@@ -5613,7 +5700,59 @@ do
 		return results, lastCatalogErr
 	end
 
-	-- Shared builder for BlueSix-styled borderless frosted-glass floating HUDs
+	-- Shared BlueSix-styled borderless frosted-glass HUD helpers (dynamic SFX + spring animations)
+	local TweenService = getServiceSafe("TweenService")
+	local function uiTween(obj, info, props)
+		if not (TweenService and obj) then
+			pcall(function() for k, v in pairs(props) do obj[k] = v end end)
+			return
+		end
+		pcall(function()
+			if type(info) == "number" then
+				info = TweenInfo.new(info, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+			end
+			TweenService:Create(obj, info, props):Play()
+		end)
+	end
+
+	local function getHudGlassAlpha()
+		local okG, a = pcall(function() return BlueSix:GetGlassTransparency() end)
+		return (okG and type(a) == "number") and a or (BlueSix.Theme.GlassTransparency or 0.24)
+	end
+
+	local function attachDynamicFx(obj, idleTrans, hoverTrans, pressScale)
+		local sc = Instance.new("UIScale")
+		sc.Scale = 1
+		sc.Parent = obj
+		local hovering, pressing = false, false
+		local function paintFx()
+			local isAct = obj:GetAttribute("BSActive") == true
+			local targetT = pressing and 0.78 or (isAct and 0.76 or (hovering and hoverTrans or idleTrans))
+			uiTween(obj, 0.18, { BackgroundTransparency = targetT })
+			uiTween(sc, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = pressing and (pressScale or 0.96) or (hovering and 1.02 or 1) })
+		end
+		obj.MouseEnter:Connect(function()
+			hovering = true
+			BlueSix:PlaySFX("hover", 1.04, 0.45)
+			paintFx()
+		end)
+		obj.MouseLeave:Connect(function()
+			hovering, pressing = false, false
+			paintFx()
+		end)
+		obj.InputBegan:Connect(function(i)
+			if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+				pressing = true; paintFx()
+			end
+		end)
+		obj.InputEnded:Connect(function(i)
+			if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+				pressing = false; paintFx()
+			end
+		end)
+		return paintFx
+	end
+
 	local function makeFloatingHUD(guiName, titleText, w, h, pos, onClose)
 		local gui = Instance.new("ScreenGui")
 		gui.Name = guiName
@@ -5632,25 +5771,77 @@ do
 		main.Position = pos
 		main.Size = UDim2.fromOffset(w, h)
 		main.BackgroundColor3 = BlueSix.Theme.Background
-		main.BackgroundTransparency = 0.14
+		main.BackgroundTransparency = getHudGlassAlpha()
 		main.Parent = gui
-		local mc = Instance.new("UICorner"); mc.CornerRadius = UDim.new(0, 16); mc.Parent = main
+		local mc = Instance.new("UICorner"); mc.CornerRadius = UDim.new(0, 18); mc.Parent = main
+		local mScale = Instance.new("UIScale"); mScale.Scale = 1; mScale.Parent = main
+
+		-- BlueSix 9-slice soft outer shadow (zero colored border)
+		local shadowImg = nil
+		pcall(function()
+			local img = BlueSix:GetIcon("shadow")
+			if img and img ~= "" then
+				shadowImg = Instance.new("ImageLabel")
+				shadowImg.Name = "Shadow"
+				shadowImg.AnchorPoint = Vector2.new(0.5, 0.5)
+				shadowImg.Position = UDim2.fromScale(0.5, 0.5)
+				shadowImg.Size = UDim2.new(1, 144, 1, 144)
+				shadowImg.BackgroundTransparency = 1
+				shadowImg.Image = img
+				shadowImg.ScaleType = Enum.ScaleType.Slice
+				shadowImg.SliceCenter = Rect.new(140, 140, 372, 372)
+				shadowImg.ImageColor3 = BlueSix.Theme.Shadow or Color3.new(0, 0, 0)
+				shadowImg.ImageTransparency = BlueSix.Theme.ShadowTransparency or 0.30
+				shadowImg.ZIndex = 0
+				shadowImg.Parent = main
+			end
+		end)
+
+		-- Subtle diagonal frosted-glass sheen (matches BlueSix main window)
+		local sheen = Instance.new("Frame")
+		sheen.Name = "GlassSheen"
+		sheen.Size = UDim2.fromScale(1, 1)
+		sheen.BackgroundColor3 = Color3.new(1, 1, 1)
+		sheen.BackgroundTransparency = 0
+		sheen.ZIndex = 0
+		sheen.Parent = main
+		local scC = Instance.new("UICorner"); scC.CornerRadius = UDim.new(0, 18); scC.Parent = sheen
+		local sGrad = Instance.new("UIGradient")
+		sGrad.Rotation = 128
+		sGrad.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.945),
+			NumberSequenceKeypoint.new(0.38, 1),
+			NumberSequenceKeypoint.new(1, 0.975),
+		})
+		sGrad.Parent = sheen
 
 		-- Header (draggable)
 		local head = Instance.new("Frame")
 		head.Active = true
-		head.Size = UDim2.new(1, 0, 0, 42)
+		head.Size = UDim2.new(1, 0, 0, 44)
 		head.BackgroundTransparency = 1
+		head.ZIndex = 2
 		head.Parent = main
+		local dot = Instance.new("Frame")
+		dot.AnchorPoint = Vector2.new(0, 0.5)
+		dot.Position = UDim2.new(0, 14, 0.5, 0)
+		dot.Size = UDim2.fromOffset(6, 6)
+		dot.BackgroundColor3 = BlueSix.Theme.Accent
+		dot.BorderSizePixel = 0
+		dot.ZIndex = 3
+		dot.Parent = head
+		local dc = Instance.new("UICorner"); dc.CornerRadius = UDim.new(1, 0); dc.Parent = dot
+
 		local tLbl = Instance.new("TextLabel")
 		tLbl.BackgroundTransparency = 1
-		tLbl.Position = UDim2.fromOffset(14, 0)
-		tLbl.Size = UDim2.new(1, -60, 1, 0)
+		tLbl.Position = UDim2.fromOffset(26, 0)
+		tLbl.Size = UDim2.new(1, -72, 1, 0)
 		tLbl.Font = Enum.Font.GothamBold
 		tLbl.TextSize = 14
 		tLbl.TextXAlignment = Enum.TextXAlignment.Left
 		tLbl.TextColor3 = BlueSix.Theme.Text
 		tLbl.Text = titleText
+		tLbl.ZIndex = 3
 		tLbl.Parent = head
 		local closeBtn = Instance.new("TextButton")
 		closeBtn.AutoButtonColor = false
@@ -5659,16 +5850,55 @@ do
 		closeBtn.TextSize = 18
 		closeBtn.TextColor3 = BlueSix.Theme.SubText
 		closeBtn.BackgroundColor3 = BlueSix.Theme.Surface
-		closeBtn.BackgroundTransparency = 0.94
+		closeBtn.BackgroundTransparency = 0.925
 		closeBtn.AnchorPoint = Vector2.new(1, 0.5)
 		closeBtn.Position = UDim2.new(1, -10, 0.5, 0)
-		closeBtn.Size = UDim2.fromOffset(26, 26)
+		closeBtn.Size = UDim2.fromOffset(28, 28)
+		closeBtn.ZIndex = 3
 		closeBtn.Parent = head
-		local cc = Instance.new("UICorner"); cc.CornerRadius = UDim.new(0, 8); cc.Parent = closeBtn
+		local cc = Instance.new("UICorner"); cc.CornerRadius = UDim.new(0, 9); cc.Parent = closeBtn
+		attachDynamicFx(closeBtn, 0.925, 0.85, 0.92)
 		closeBtn.Activated:Connect(function()
 			BlueSix:PlaySFX("click", 0.95)
 			if onClose then onClose() end
 		end)
+
+		local animSeq = 0
+		local function setOpen(open, instant)
+			animSeq += 1
+			local mySeq = animSeq
+			local targetGlass = getHudGlassAlpha()
+			local targetShadow = BlueSix.Theme.ShadowTransparency or 0.30
+			if open then
+				gui.Enabled = true
+				if instant then
+					mScale.Scale = 1
+					main.BackgroundTransparency = targetGlass
+					if shadowImg then shadowImg.ImageTransparency = targetShadow end
+				else
+					BlueSix:PlaySFX("open", 1.0, 0.85)
+					mScale.Scale = 0.90
+					main.BackgroundTransparency = 1
+					if shadowImg then shadowImg.ImageTransparency = 1 end
+					uiTween(mScale, TweenInfo.new(0.42, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 })
+					uiTween(main, 0.28, { BackgroundTransparency = targetGlass })
+					if shadowImg then uiTween(shadowImg, 0.32, { ImageTransparency = targetShadow }) end
+				end
+			else
+				if not gui.Enabled then return end
+				if instant then
+					gui.Enabled = false
+				else
+					BlueSix:PlaySFX("close", 1.0, 0.85)
+					uiTween(mScale, TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.In), { Scale = 0.92 })
+					uiTween(main, 0.20, { BackgroundTransparency = 1 })
+					if shadowImg then uiTween(shadowImg, 0.20, { ImageTransparency = 1 }) end
+					task.delay(0.23, function()
+						if animSeq == mySeq then gui.Enabled = false end
+					end)
+				end
+			end
+		end
 
 		if UserInputService then
 			local drag, dStart, pStart
@@ -5693,12 +5923,19 @@ do
 		BlueSix:OnThemeChanged(function()
 			pcall(function()
 				main.BackgroundColor3 = BlueSix.Theme.Background
+				if gui.Enabled then main.BackgroundTransparency = getHudGlassAlpha() end
+				if shadowImg then
+					shadowImg.ImageColor3 = BlueSix.Theme.Shadow or Color3.new(0, 0, 0)
+					if gui.Enabled then shadowImg.ImageTransparency = BlueSix.Theme.ShadowTransparency or 0.30 end
+				end
+				dot.BackgroundColor3 = BlueSix.Theme.Accent
 				tLbl.TextColor3 = BlueSix.Theme.Text
 				closeBtn.TextColor3 = BlueSix.Theme.SubText
+				closeBtn.BackgroundColor3 = BlueSix.Theme.Surface
 			end)
 		end)
 
-		return gui, main
+		return gui, main, setOpen
 	end
 
 	local function makePillButton(parent, text, pos, size, onClick)
@@ -5709,20 +5946,22 @@ do
 		b.TextSize = 11
 		b.TextColor3 = BlueSix.Theme.Text
 		b.BackgroundColor3 = BlueSix.Theme.Surface
-		b.BackgroundTransparency = 0.92
+		b.BackgroundTransparency = 0.925
 		b.Position = pos
 		b.Size = size
+		b.ZIndex = 3
 		b.Parent = parent
-		local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 8); c.Parent = b
-		b.MouseEnter:Connect(function()
-			if not b:GetAttribute("BSActive") then b.BackgroundTransparency = 0.85 end
-		end)
-		b.MouseLeave:Connect(function()
-			if not b:GetAttribute("BSActive") then b.BackgroundTransparency = 0.92 end
-		end)
+		local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 9); c.Parent = b
+		attachDynamicFx(b, 0.925, 0.85, 0.95)
 		b.Activated:Connect(function()
 			BlueSix:PlaySFX("click", 1.05, 0.75)
 			if onClick then onClick(b) end
+		end)
+		BlueSix:OnThemeChanged(function()
+			pcall(function()
+				b.BackgroundColor3 = BlueSix.Theme.Surface
+				b.TextColor3 = (b:GetAttribute("BSActive") == true) and BlueSix.Theme.Accent or BlueSix.Theme.Text
+			end)
 		end)
 		return b
 	end
@@ -5730,18 +5969,19 @@ do
 	local function setPillActive(btn, active)
 		if not btn then return end
 		btn:SetAttribute("BSActive", active and true or false)
-		btn.BackgroundTransparency = active and 0.78 or 0.92
+		uiTween(btn, 0.18, { BackgroundTransparency = active and 0.76 or 0.925 })
 		btn.TextColor3 = active and BlueSix.Theme.Accent or BlueSix.Theme.Text
 	end
 
 	local function makeSearchBox(parent, placeholder, pos, size)
 		local wrap = Instance.new("Frame")
 		wrap.BackgroundColor3 = BlueSix.Theme.Surface
-		wrap.BackgroundTransparency = 0.92
+		wrap.BackgroundTransparency = 0.925
 		wrap.Position = pos
 		wrap.Size = size
+		wrap.ZIndex = 3
 		wrap.Parent = parent
-		local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 9); c.Parent = wrap
+		local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 10); c.Parent = wrap
 		local tb = Instance.new("TextBox")
 		tb.BackgroundTransparency = 1
 		tb.Position = UDim2.fromOffset(10, 0)
@@ -5754,7 +5994,17 @@ do
 		tb.ClearTextOnFocus = false
 		tb.Text = ""
 		tb.TextXAlignment = Enum.TextXAlignment.Left
+		tb.ZIndex = 4
 		tb.Parent = wrap
+		tb.Focused:Connect(function() uiTween(wrap, 0.18, { BackgroundTransparency = 0.85 }) end)
+		tb.FocusLost:Connect(function() uiTween(wrap, 0.22, { BackgroundTransparency = 0.925 }) end)
+		BlueSix:OnThemeChanged(function()
+			pcall(function()
+				wrap.BackgroundColor3 = BlueSix.Theme.Surface
+				tb.TextColor3 = BlueSix.Theme.Text
+				tb.PlaceholderColor3 = BlueSix.Theme.SubText
+			end)
+		end)
 		return tb
 	end
 
@@ -5767,8 +6017,10 @@ do
 		sc.Size = size
 		sc.ScrollBarThickness = 3
 		sc.ScrollBarImageColor3 = BlueSix.Theme.SubText
+		sc.ScrollBarImageTransparency = 0.5
 		sc.CanvasSize = UDim2.new()
 		sc.AutomaticCanvasSize = Enum.AutomaticSize.Y
+		sc.ZIndex = 3
 		sc.Parent = parent
 		local gl = Instance.new("UIGridLayout")
 		gl.CellSize = UDim2.fromOffset(cellW, cellH)
@@ -5784,13 +6036,13 @@ do
 	-- === Emote Floating HUD ===
 	local emoteItems, emoteSort, emoteQuery, emoteItemsQuery, emoteNewestId = {}, "Top", "", "", nil
 	local emoteSeq = 0
-	local emoteGui, emoteMain = makeFloatingHUD("BlueSixEmoteHUD", "Emotes", 326, 400, UDim2.new(0.18, 0, 0.5, 0), function()
+	local emoteGui, emoteMain, setEmoteOpen = makeFloatingHUD("BlueSixEmoteHUD", "Emotes", 326, 404, UDim2.new(0.18, 0, 0.5, 0), function()
 		if BlueSix.Options.HUD_Emote then BlueSix.Options.HUD_Emote:Set(false) end
 	end)
-	local emoteSearch = makeSearchBox(emoteMain, "Search emotes or paste ID...", UDim2.fromOffset(10, 44), UDim2.new(1, -20, 0, 30))
+	local emoteSearch = makeSearchBox(emoteMain, "Search emotes or paste ID...", UDim2.fromOffset(10, 46), UDim2.new(1, -20, 0, 30))
 	local emoteStatus = Instance.new("TextLabel")
 	emoteStatus.BackgroundTransparency = 1
-	emoteStatus.Position = UDim2.fromOffset(12, 108)
+	emoteStatus.Position = UDim2.fromOffset(12, 110)
 	emoteStatus.Size = UDim2.new(1, -24, 0, 16)
 	emoteStatus.Font = Enum.Font.Gotham
 	emoteStatus.TextSize = 10
@@ -5798,8 +6050,10 @@ do
 	emoteStatus.TextColor3 = BlueSix.Theme.SubText
 	emoteStatus.TextXAlignment = Enum.TextXAlignment.Left
 	emoteStatus.Text = "Ready"
+	emoteStatus.ZIndex = 3
 	emoteStatus.Parent = emoteMain
-	local emoteGrid = makeCardGrid(emoteMain, UDim2.fromOffset(10, 126), UDim2.new(1, -20, 1, -136), 92, 112)
+	emoteStatusRef = emoteStatus
+	local emoteGrid = makeCardGrid(emoteMain, UDim2.fromOffset(10, 128), UDim2.new(1, -20, 1, -138), 92, 116)
 
 	emoteRefreshGrid = function(errMsg)
 		for _, ch in ipairs(emoteGrid:GetChildren()) do
@@ -5812,38 +6066,54 @@ do
 			if serverMatched or q == "" or string.find(string.lower(item.name), q, 1, true) or tostring(item.id) == q then
 				shown += 1
 				local active = (activeEmoteId == item.id)
+				local loading = (pendingEmoteId == item.id)
 				local card = Instance.new("TextButton")
 				card.AutoButtonColor = false
 				card.Text = ""
 				card.LayoutOrder = i
 				card.BackgroundColor3 = BlueSix.Theme.Surface
-				card.BackgroundTransparency = active and 0.80 or 0.93
+				card.BackgroundTransparency = (active or loading) and 0.78 or 0.93
+				card.ZIndex = 3
+				card:SetAttribute("BSActive", active or loading)
 				card.Parent = emoteGrid
-				local cc = Instance.new("UICorner"); cc.CornerRadius = UDim.new(0, 10); cc.Parent = card
+				local cc = Instance.new("UICorner"); cc.CornerRadius = UDim.new(0, 11); cc.Parent = card
+				attachDynamicFx(card, 0.93, 0.86, 0.95)
 				local img = Instance.new("ImageLabel")
 				img.BackgroundTransparency = 1
 				img.Position = UDim2.fromOffset(10, 6)
-				img.Size = UDim2.new(1, -20, 0, 68)
+				img.Size = UDim2.new(1, -20, 0, 64)
 				img.ScaleType = Enum.ScaleType.Fit
 				img.Image = ("rbxthumb://type=Asset&id=%d&w=150&h=150"):format(item.id)
+				img.ZIndex = 4
 				img.Parent = card
 				local lbl = Instance.new("TextLabel")
 				lbl.BackgroundTransparency = 1
-				lbl.Position = UDim2.fromOffset(4, 76)
-				lbl.Size = UDim2.new(1, -8, 0, 30)
+				lbl.Position = UDim2.fromOffset(4, 72)
+				lbl.Size = UDim2.new(1, -8, 0, 26)
 				lbl.Font = Enum.Font.GothamMedium
 				lbl.TextSize = 10
 				lbl.TextWrapped = true
 				lbl.TextTruncate = Enum.TextTruncate.AtEnd
 				lbl.TextColor3 = active and BlueSix.Theme.Accent or BlueSix.Theme.Text
 				lbl.Text = item.name
+				lbl.ZIndex = 4
 				lbl.Parent = card
+				local tag = Instance.new("TextLabel")
+				tag.BackgroundTransparency = 1
+				tag.Position = UDim2.fromOffset(4, 98)
+				tag.Size = UDim2.new(1, -8, 0, 14)
+				tag.Font = Enum.Font.GothamBold
+				tag.TextSize = 9
+				tag.TextColor3 = loading and Color3.fromRGB(251, 191, 36) or (active and Color3.fromRGB(52, 211, 153) or BlueSix.Theme.SubText)
+				tag.Text = loading and "LOADING..." or (active and "PLAYING" or "PLAY")
+				tag.ZIndex = 4
+				tag.Parent = card
 				card.Activated:Connect(function() playEmote(item.id, item.name) end)
 			end
 		end
 		if errMsg then
 			emoteStatus.Text = "Error: " .. tostring(errMsg)
-		else
+		elseif not pendingEmoteId then
 			emoteStatus.Text = ("%d emotes  •  %s  •  Realtime"):format(shown, emoteSort)
 		end
 	end
@@ -5876,15 +6146,15 @@ do
 		end)
 	end
 
-	emoteSortBtns.Top = makePillButton(emoteMain, "Top", UDim2.fromOffset(10, 80), UDim2.fromOffset(62, 24), function()
+	emoteSortBtns.Top = makePillButton(emoteMain, "Top", UDim2.fromOffset(10, 82), UDim2.fromOffset(62, 24), function()
 		emoteSort = "Top"; updateEmotePills(); fetchEmotes(false)
 	end)
-	emoteSortBtns.New = makePillButton(emoteMain, "New", UDim2.fromOffset(76, 80), UDim2.fromOffset(62, 24), function()
+	emoteSortBtns.New = makePillButton(emoteMain, "New", UDim2.fromOffset(76, 82), UDim2.fromOffset(62, 24), function()
 		emoteSort = "New"; updateEmotePills(); fetchEmotes(false)
 	end)
 	updateEmotePills()
-	makePillButton(emoteMain, "Refresh", UDim2.fromOffset(142, 80), UDim2.fromOffset(82, 24), function() fetchEmotes(false) end)
-	makePillButton(emoteMain, "Stop",    UDim2.fromOffset(228, 80), UDim2.fromOffset(86, 24), function() stopEmote() end)
+	makePillButton(emoteMain, "Refresh", UDim2.fromOffset(142, 82), UDim2.fromOffset(82, 24), function() fetchEmotes(false) end)
+	makePillButton(emoteMain, "Stop",    UDim2.fromOffset(228, 82), UDim2.fromOffset(86, 24), function() stopEmote() end)
 	emoteSearch.FocusLost:Connect(function()
 		local txt = emoteSearch.Text
 		local onlyDigits = txt:match("^%s*(%d+)%s*$")
@@ -5901,14 +6171,15 @@ do
 	-- === Marketplace Floating HUD ===
 	local marketItems, marketCat, marketSort, marketQuery, marketItemsQuery, marketNewestId = {}, "All", "Top", "", "", nil
 	local marketSeq = 0
-	local marketGui, marketMain = makeFloatingHUD("BlueSixMarketHUD", "Marketplace (Free Client)", 424, 430, UDim2.new(0.80, 0, 0.5, 0), function()
+	local marketGui, marketMain, setMarketOpen = makeFloatingHUD("BlueSixMarketHUD", "Marketplace (Free Client)", 424, 434, UDim2.new(0.76, 0, 0.5, 0), function()
 		if BlueSix.Options.HUD_Marketplace then BlueSix.Options.HUD_Marketplace:Set(false) end
 	end)
-	local marketSearch = makeSearchBox(marketMain, "Search catalog or paste Asset ID...", UDim2.fromOffset(10, 44), UDim2.new(1, -20, 0, 30))
+	local marketSearch = makeSearchBox(marketMain, "Search catalog or paste Asset ID...", UDim2.fromOffset(10, 46), UDim2.new(1, -20, 0, 30))
 	local catBar = Instance.new("Frame")
 	catBar.BackgroundTransparency = 1
-	catBar.Position = UDim2.fromOffset(10, 80)
+	catBar.Position = UDim2.fromOffset(10, 82)
 	catBar.Size = UDim2.new(1, -20, 0, 24)
+	catBar.ZIndex = 3
 	catBar.Parent = marketMain
 	local catLayout = Instance.new("UIListLayout")
 	catLayout.FillDirection = Enum.FillDirection.Horizontal
@@ -5917,7 +6188,7 @@ do
 
 	local marketStatus = Instance.new("TextLabel")
 	marketStatus.BackgroundTransparency = 1
-	marketStatus.Position = UDim2.fromOffset(12, 108)
+	marketStatus.Position = UDim2.fromOffset(12, 110)
 	marketStatus.Size = UDim2.new(1, -24, 0, 16)
 	marketStatus.Font = Enum.Font.Gotham
 	marketStatus.TextSize = 10
@@ -5925,8 +6196,10 @@ do
 	marketStatus.TextColor3 = BlueSix.Theme.SubText
 	marketStatus.TextXAlignment = Enum.TextXAlignment.Left
 	marketStatus.Text = "Ready"
+	marketStatus.ZIndex = 3
 	marketStatus.Parent = marketMain
-	local marketGrid = makeCardGrid(marketMain, UDim2.fromOffset(10, 126), UDim2.new(1, -20, 1, -164), 92, 118)
+	marketStatusRef = marketStatus
+	local marketGrid = makeCardGrid(marketMain, UDim2.fromOffset(10, 128), UDim2.new(1, -20, 1, -168), 92, 118)
 
 	marketRefreshGrid = function(errMsg)
 		for _, ch in ipairs(marketGrid:GetChildren()) do
@@ -5939,20 +6212,25 @@ do
 			if serverMatched or q == "" or string.find(string.lower(item.name), q, 1, true) or tostring(item.id) == q then
 				shown += 1
 				local worn = wornAssets[item.id] ~= nil
+				local loading = pendingWear[item.id] == true
 				local card = Instance.new("TextButton")
 				card.AutoButtonColor = false
 				card.Text = ""
 				card.LayoutOrder = i
 				card.BackgroundColor3 = BlueSix.Theme.Surface
-				card.BackgroundTransparency = worn and 0.78 or 0.93
+				card.BackgroundTransparency = (worn or loading) and 0.78 or 0.93
+				card.ZIndex = 3
+				card:SetAttribute("BSActive", worn or loading)
 				card.Parent = marketGrid
-				local cc = Instance.new("UICorner"); cc.CornerRadius = UDim.new(0, 10); cc.Parent = card
+				local cc = Instance.new("UICorner"); cc.CornerRadius = UDim.new(0, 11); cc.Parent = card
+				attachDynamicFx(card, 0.93, 0.86, 0.95)
 				local img = Instance.new("ImageLabel")
 				img.BackgroundTransparency = 1
 				img.Position = UDim2.fromOffset(10, 6)
 				img.Size = UDim2.new(1, -20, 0, 66)
 				img.ScaleType = Enum.ScaleType.Fit
 				img.Image = ("rbxthumb://type=Asset&id=%d&w=150&h=150"):format(item.id)
+				img.ZIndex = 4
 				img.Parent = card
 				local lbl = Instance.new("TextLabel")
 				lbl.BackgroundTransparency = 1
@@ -5964,6 +6242,7 @@ do
 				lbl.TextTruncate = Enum.TextTruncate.AtEnd
 				lbl.TextColor3 = worn and BlueSix.Theme.Accent or BlueSix.Theme.Text
 				lbl.Text = item.name
+				lbl.ZIndex = 4
 				lbl.Parent = card
 				local tag = Instance.new("TextLabel")
 				tag.BackgroundTransparency = 1
@@ -5971,8 +6250,9 @@ do
 				tag.Size = UDim2.new(1, -8, 0, 14)
 				tag.Font = Enum.Font.GothamBold
 				tag.TextSize = 9
-				tag.TextColor3 = worn and Color3.fromRGB(52, 211, 153) or BlueSix.Theme.SubText
-				tag.Text = worn and "WORN" or "FREE CLIENT"
+				tag.TextColor3 = loading and Color3.fromRGB(251, 191, 36) or (worn and Color3.fromRGB(52, 211, 153) or BlueSix.Theme.SubText)
+				tag.Text = loading and "LOADING..." or (worn and "WORN" or "FREE CLIENT")
+				tag.ZIndex = 4
 				tag.Parent = card
 				card.Activated:Connect(function() wearAsset(item.id, item.name, true) end)
 			end
@@ -5980,7 +6260,11 @@ do
 		if errMsg then
 			marketStatus.Text = "Error: " .. tostring(errMsg)
 		else
-			marketStatus.Text = ("%d items  •  %s  •  Realtime"):format(shown, marketCat == "All" and marketSort or marketCat)
+			local anyPending = false
+			for _ in pairs(pendingWear) do anyPending = true break end
+			if not anyPending then
+				marketStatus.Text = ("%d items  •  %s  •  Realtime"):format(shown, marketCat == "All" and marketSort or marketCat)
+			end
 		end
 	end
 
@@ -6021,8 +6305,12 @@ do
 		end)
 	end
 	updateMarketPills()
-	makePillButton(marketMain, "Refresh", UDim2.fromOffset(10, 396), UDim2.fromOffset(96, 26), function() fetchMarket(false) end)
-	makePillButton(marketMain, "Reset Avatar", UDim2.fromOffset(112, 396), UDim2.fromOffset(118, 26), function() resetAvatar(false) end)
+	makePillButton(marketMain, "Refresh", UDim2.fromOffset(10, 398), UDim2.fromOffset(92, 26), function() fetchMarket(false) end)
+	makePillButton(marketMain, "Reset Avatar", UDim2.fromOffset(108, 398), UDim2.fromOffset(112, 26), function() resetAvatar(false) end)
+	makePillButton(marketMain, "3D Wearing", UDim2.fromOffset(226, 398), UDim2.fromOffset(188, 26), function()
+		if BlueSix.Options.HUD_Wearing then BlueSix.Options.HUD_Wearing:Set(true) end
+		if CoreCleanup.SetWearingHud then CoreCleanup.SetWearingHud(true) end
+	end)
 	marketSearch.FocusLost:Connect(function()
 		local txt = marketSearch.Text
 		local onlyDigits = txt:match("^%s*(%d+)%s*$") or txt:match("catalog/(%d+)")
@@ -6036,20 +6324,329 @@ do
 		fetchMarket(false)
 	end)
 
+	-- === 3D Avatar & Currently Wearing HUD (Catalog Avatar Creator style) ===
+	local wearGui, wearMain, setWearOpen = makeFloatingHUD("BlueSixWearingHUD", "Wearing & 3D Preview", 564, 424, UDim2.new(0.50, 0, 0.52, 0), function()
+		if BlueSix.Options.HUD_Wearing then BlueSix.Options.HUD_Wearing:Set(false) end
+	end)
+
+	-- Left: Interactive 3D ViewportFrame preview
+	local vpCard = Instance.new("Frame")
+	vpCard.BackgroundColor3 = BlueSix.Theme.Surface
+	vpCard.BackgroundTransparency = 0.94
+	vpCard.Position = UDim2.fromOffset(12, 46)
+	vpCard.Size = UDim2.fromOffset(244, 330)
+	vpCard.ZIndex = 3
+	vpCard.Parent = wearMain
+	local vpc = Instance.new("UICorner"); vpc.CornerRadius = UDim.new(0, 14); vpc.Parent = vpCard
+
+	local vpFrame = Instance.new("ViewportFrame")
+	vpFrame.Active = true
+	vpFrame.BackgroundTransparency = 1
+	vpFrame.Size = UDim2.new(1, 0, 1, 0)
+	vpFrame.Ambient = Color3.fromRGB(205, 210, 225)
+	vpFrame.LightColor = Color3.fromRGB(255, 255, 255)
+	vpFrame.LightDirection = Vector3.new(-1, -1, -1)
+	vpFrame.ZIndex = 4
+	vpFrame.Parent = vpCard
+	local vpCorner = Instance.new("UICorner"); vpCorner.CornerRadius = UDim.new(0, 14); vpCorner.Parent = vpFrame
+
+	local vpCam = Instance.new("Camera")
+	vpCam.FieldOfView = 34
+	vpCam.Parent = vpFrame
+	vpFrame.CurrentCamera = vpCam
+
+	local vpWorld = nil
+	pcall(function()
+		vpWorld = Instance.new("WorldModel")
+		vpWorld.Parent = vpFrame
+	end)
+	local vpHint = Instance.new("TextLabel")
+	vpHint.BackgroundTransparency = 1
+	vpHint.Position = UDim2.new(0, 8, 1, -20)
+	vpHint.Size = UDim2.new(1, -16, 0, 16)
+	vpHint.Font = Enum.Font.Gotham
+	vpHint.TextSize = 10
+	vpHint.TextColor3 = BlueSix.Theme.SubText
+	vpHint.Text = "Drag to rotate  •  Scroll to zoom"
+	vpHint.ZIndex = 5
+	vpHint.Parent = vpCard
+
+	local vpModel = nil
+	local vpCenter = Vector3.new(0, 2.5, 0)
+	local vpYaw = math.pi
+	local vpPitch = 0.08
+	local vpDist = 7.4
+	local vpAutoSpin = true
+	local vpDragging = false
+	local vpLastPos = Vector2.zero
+
+	local function updateVpCamera()
+		pcall(function()
+			local offset = Vector3.new(
+				math.sin(vpYaw) * math.cos(vpPitch) * vpDist,
+				math.sin(vpPitch) * vpDist,
+				math.cos(vpYaw) * math.cos(vpPitch) * vpDist
+			)
+			vpCam.CFrame = CFrame.lookAt(vpCenter + offset, vpCenter)
+		end)
+	end
+
+	local function refreshAvatarPreview()
+		local container = vpWorld or vpFrame
+		if vpModel then pcall(function() vpModel:Destroy() end); vpModel = nil end
+		local char = getCharParts(LocalPlayer)
+		if not char then return end
+		pcall(function()
+			local prevArch = char.Archivable
+			char.Archivable = true
+			local clone = char:Clone()
+			char.Archivable = prevArch
+			if not clone then return end
+			for _, d in ipairs(clone:GetDescendants()) do
+				if d:IsA("Script") or d:IsA("LocalScript") or d:IsA("ModuleScript") or d:IsA("Sound") or d:IsA("ForceField") or d:IsA("Highlight") then
+					d:Destroy()
+				elseif d:IsA("BasePart") then
+					d.Anchored = true
+				elseif d:IsA("Humanoid") then
+					pcall(function() d.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None end)
+					pcall(function() d.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff end)
+				end
+			end
+			clone.Parent = container
+			vpModel = clone
+			local hrp = clone:FindFirstChild("HumanoidRootPart") or clone:FindFirstChild("UpperTorso") or clone:FindFirstChild("Torso") or clone.PrimaryPart
+			if hrp then
+				vpCenter = hrp.Position + Vector3.new(0, 0.3, 0)
+			else
+				local okBB, cf = pcall(function() return clone:GetBoundingBox() end)
+				if okBB and cf then vpCenter = cf.Position end
+			end
+			updateVpCamera()
+		end)
+	end
+
+	local previewQueued = false
+	schedulePreviewRefresh = function()
+		if not wearGui.Enabled or previewQueued then return end
+		previewQueued = true
+		task.delay(0.12, function()
+			previewQueued = false
+			if wearGui.Enabled then refreshAvatarPreview() end
+		end)
+	end
+
+	vpFrame.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			vpDragging = true
+			vpAutoSpin = false
+			vpLastPos = i.Position
+		end
+	end)
+	if UserInputService then
+		coreConnect(UserInputService.InputChanged, function(i)
+			if vpDragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+				local d = i.Position - vpLastPos
+				vpLastPos = i.Position
+				vpYaw -= d.X * 0.011
+				vpPitch = math.clamp(vpPitch + d.Y * 0.008, -0.55, 0.65)
+				updateVpCamera()
+			elseif wearGui.Enabled and i.UserInputType == Enum.UserInputType.MouseWheel then
+				-- Zoom only when pointer is over ViewportFrame
+				local m, ap, as = getMouseScreenPos(), vpFrame.AbsolutePosition, vpFrame.AbsoluteSize
+				if m.X >= ap.X and m.X <= ap.X + as.X and m.Y >= ap.Y and m.Y <= ap.Y + as.Y then
+					vpDist = math.clamp(vpDist - i.Position.Z * 0.65, 3.8, 13.0)
+					updateVpCamera()
+				end
+			end
+		end)
+		coreConnect(UserInputService.InputEnded, function(i)
+			if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+				vpDragging = false
+			end
+		end)
+	end
+
+	local spinBtn
+	spinBtn = makePillButton(wearMain, "Spin: ON", UDim2.fromOffset(12, 384), UDim2.fromOffset(78, 28), function()
+		vpAutoSpin = not vpAutoSpin
+		spinBtn.Text = vpAutoSpin and "Spin: ON" or "Spin: OFF"
+		setPillActive(spinBtn, vpAutoSpin)
+	end)
+	setPillActive(spinBtn, true)
+	makePillButton(wearMain, "Reset Cam", UDim2.fromOffset(95, 384), UDim2.fromOffset(78, 28), function()
+		vpYaw, vpPitch, vpDist = math.pi, 0.08, 7.4
+		updateVpCamera()
+	end)
+	makePillButton(wearMain, "Refresh 3D", UDim2.fromOffset(178, 384), UDim2.fromOffset(78, 28), function()
+		refreshAvatarPreview()
+	end)
+
+	-- Right: Currently Worn Items list (remove BlueSix client items OR hide original accessories)
+	local wearTitle = Instance.new("TextLabel")
+	wearTitle.BackgroundTransparency = 1
+	wearTitle.Position = UDim2.fromOffset(268, 46)
+	wearTitle.Size = UDim2.new(1, -280, 0, 20)
+	wearTitle.Font = Enum.Font.GothamBold
+	wearTitle.TextSize = 12
+	wearTitle.TextXAlignment = Enum.TextXAlignment.Left
+	wearTitle.TextColor3 = BlueSix.Theme.Text
+	wearTitle.Text = "Currently Wearing (0)"
+	wearTitle.ZIndex = 3
+	wearTitle.Parent = wearMain
+
+	local wearList = Instance.new("ScrollingFrame")
+	wearList.Active = true
+	wearList.BackgroundColor3 = BlueSix.Theme.Surface
+	wearList.BackgroundTransparency = 0.955
+	wearList.BorderSizePixel = 0
+	wearList.Position = UDim2.fromOffset(266, 70)
+	wearList.Size = UDim2.new(1, -278, 0, 306)
+	wearList.ScrollBarThickness = 3
+	wearList.ScrollBarImageColor3 = BlueSix.Theme.SubText
+	wearList.ScrollBarImageTransparency = 0.5
+	wearList.CanvasSize = UDim2.new()
+	wearList.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	wearList.ZIndex = 3
+	wearList.Parent = wearMain
+	local wlc = Instance.new("UICorner"); wlc.CornerRadius = UDim.new(0, 12); wlc.Parent = wearList
+	local wll = Instance.new("UIListLayout")
+	wll.SortOrder = Enum.SortOrder.LayoutOrder
+	wll.Padding = UDim.new(0, 6)
+	wll.Parent = wearList
+	local wlp = Instance.new("UIPadding")
+	wlp.PaddingTop = UDim.new(0, 6); wlp.PaddingBottom = UDim.new(0, 6)
+	wlp.PaddingLeft = UDim.new(0, 6); wlp.PaddingRight = UDim.new(0, 8)
+	wlp.Parent = wearList
+
+	local function makeWornRow(order, labelText, tagText, thumbUrl, isClient, onRemove)
+		local row = Instance.new("Frame")
+		row.BackgroundColor3 = BlueSix.Theme.Surface
+		row.BackgroundTransparency = 0.925
+		row.Size = UDim2.new(1, 0, 0, 46)
+		row.LayoutOrder = order
+		row.ZIndex = 4
+		row.Parent = wearList
+		local rc = Instance.new("UICorner"); rc.CornerRadius = UDim.new(0, 10); rc.Parent = row
+		local img = Instance.new("ImageLabel")
+		img.BackgroundTransparency = 1
+		img.Position = UDim2.fromOffset(6, 5)
+		img.Size = UDim2.fromOffset(36, 36)
+		img.ScaleType = Enum.ScaleType.Fit
+		img.Image = thumbUrl or ""
+		img.ZIndex = 5
+		img.Parent = row
+		local nm = Instance.new("TextLabel")
+		nm.BackgroundTransparency = 1
+		nm.Position = UDim2.fromOffset(48, 6)
+		nm.Size = UDim2.new(1, -124, 0, 18)
+		nm.Font = Enum.Font.GothamMedium
+		nm.TextSize = 11
+		nm.TextXAlignment = Enum.TextXAlignment.Left
+		nm.TextTruncate = Enum.TextTruncate.AtEnd
+		nm.TextColor3 = BlueSix.Theme.Text
+		nm.Text = labelText
+		nm.ZIndex = 5
+		nm.Parent = row
+		local tg = Instance.new("TextLabel")
+		tg.BackgroundTransparency = 1
+		tg.Position = UDim2.fromOffset(48, 24)
+		tg.Size = UDim2.new(1, -124, 0, 14)
+		tg.Font = Enum.Font.GothamBold
+		tg.TextSize = 9
+		tg.TextXAlignment = Enum.TextXAlignment.Left
+		tg.TextColor3 = isClient and Color3.fromRGB(52, 211, 153) or BlueSix.Theme.SubText
+		tg.Text = tagText
+		tg.ZIndex = 5
+		tg.Parent = row
+		local rem = makePillButton(row, "Remove", UDim2.new(1, -68, 0.5, -13), UDim2.fromOffset(62, 26), function()
+			if onRemove then onRemove() end
+		end)
+		rem.TextColor3 = Color3.fromRGB(248, 113, 113)
+	end
+
+	wearingRefresh = function()
+		for _, ch in ipairs(wearList:GetChildren()) do
+			if ch:IsA("Frame") or ch:IsA("TextLabel") then ch:Destroy() end
+		end
+		local count = 0
+		-- 1) BlueSix client-equipped items
+		for id, rec in pairs(wornAssets) do
+			count += 1
+			makeWornRow(count, rec.name, ("CLIENT  •  #%d"):format(id),
+				("rbxthumb://type=Asset&id=%d&w=150&h=150"):format(id), true, function()
+					removeWornById(id)
+					BlueSix:PlaySFX("toggle_off", 1.0, 0.85)
+					logActivity(("Removed item #%d"):format(id), "info")
+				end)
+		end
+		-- 2) Original character accessories (allows hiding/removing them client-side)
+		local char = getCharParts(LocalPlayer)
+		if char then
+			for _, ch in ipairs(char:GetChildren()) do
+				if (ch:IsA("Accessory") or ch:IsA("Hat") or ch:IsA("Accoutrement")) and not ch:GetAttribute("BlueSixAssetId") then
+					count += 1
+					local accRef = ch
+					makeWornRow(count, tostring(accRef.Name), "ORIGINAL ACCESSORY",
+						BlueSix:GetIcon("avatar") or "", false, function()
+							removeOrigAccessory(accRef)
+						end)
+				end
+			end
+		end
+		wearTitle.Text = ("Currently Wearing (%d)"):format(count)
+		if count == 0 then
+			local empty = Instance.new("TextLabel")
+			empty.BackgroundTransparency = 1
+			empty.Size = UDim2.new(1, 0, 0, 48)
+			empty.Font = Enum.Font.Gotham
+			empty.TextSize = 11
+			empty.TextColor3 = BlueSix.Theme.SubText
+			empty.Text = "No removable accessories worn"
+			empty.ZIndex = 4
+			empty.Parent = wearList
+		end
+	end
+
+	makePillButton(wearMain, "Reset Avatar", UDim2.fromOffset(266, 384), UDim2.fromOffset(142, 28), function() resetAvatar(false) end)
+	makePillButton(wearMain, "Open Market", UDim2.fromOffset(414, 384), UDim2.fromOffset(138, 28), function()
+		if BlueSix.Options.HUD_Marketplace then BlueSix.Options.HUD_Marketplace:Set(true) end
+		if CoreCleanup.SetMarketHud then CoreCleanup.SetMarketHud(true) end
+	end)
+
+	BlueSix:OnThemeChanged(function()
+		pcall(function()
+			vpCard.BackgroundColor3 = BlueSix.Theme.Surface
+			vpHint.TextColor3 = BlueSix.Theme.SubText
+			wearTitle.TextColor3 = BlueSix.Theme.Text
+			wearList.BackgroundColor3 = BlueSix.Theme.Surface
+		end)
+	end)
+
 	CoreCleanup.SetEmoteHud = function(on)
-		emoteGui.Enabled = on and true or false
+		setEmoteOpen(on and true or false)
 		if on and #emoteItems == 0 then fetchEmotes(false) end
 	end
 	CoreCleanup.SetMarketHud = function(on)
-		marketGui.Enabled = on and true or false
+		setMarketOpen(on and true or false)
 		if on and #marketItems == 0 then fetchMarket(false) end
 	end
+	CoreCleanup.SetWearingHud = function(on)
+		setWearOpen(on and true or false)
+		if on then
+			wearingRefresh()
+			refreshAvatarPreview()
+		end
+	end
 
-	-- Realtime polling every 90s while either HUD is open
+	-- Realtime polling every 90s + smooth 3D auto-spin
 	local lastPoll = os.clock()
 	if RunService then
-		coreConnect(RunService.RenderStepped, function()
+		coreConnect(RunService.RenderStepped, function(dt)
 			if BlueSix.Unloaded then return end
+			if wearGui.Enabled and vpAutoSpin and not vpDragging and vpModel then
+				vpYaw += (tonumber(dt) or 0.016) * 0.55
+				updateVpCamera()
+			end
 			if os.clock() - lastPoll >= 90 then
 				lastPoll = os.clock()
 				if emoteGui.Enabled then fetchEmotes(true) end
@@ -6085,6 +6682,10 @@ do
 	CatSec:AddButton({ Name = "Open Marketplace HUD", Callback = function()
 		if BlueSix.Options.HUD_Marketplace then BlueSix.Options.HUD_Marketplace:Set(true) end
 		if not marketGui.Enabled then CoreCleanup.SetMarketHud(true) end
+	end })
+	CatSec:AddButton({ Name = "Open 3D Wearing HUD", Callback = function()
+		if BlueSix.Options.HUD_Wearing then BlueSix.Options.HUD_Wearing:Set(true) end
+		if not wearGui.Enabled then CoreCleanup.SetWearingHud(true) end
 	end })
 	CatSec:AddButton({ Name = "Open Emote HUD", Callback = function()
 		if BlueSix.Options.HUD_Emote then BlueSix.Options.HUD_Emote:Set(true) end
@@ -6125,7 +6726,7 @@ do
 		task.spawn(function()
 			local okCount = 0
 			for _, rec in ipairs(list) do
-				if wearAsset(rec.id, rec.name, false) then okCount += 1 end
+				if wearAssetSync(rec.id, rec.name, false) then okCount += 1 end
 			end
 			BlueSix:Notify({ Title = "Outfit loaded", Content = ("%s (%d/%d)"):format(nm, okCount, #list), Duration = 2.5 })
 		end)
@@ -6150,8 +6751,10 @@ do
 		stopEmote()
 		resetAvatar(true)
 		clearOrigSnapshot()
+		if vpModel then pcall(function() vpModel:Destroy() end) end
 		if emoteGui then pcall(function() emoteGui:Destroy() end) end
 		if marketGui then pcall(function() marketGui:Destroy() end) end
+		if wearGui then pcall(function() wearGui:Destroy() end) end
 	end
 end
 
@@ -6317,6 +6920,9 @@ do
 	end })
 	HudSec:AddToggle({ Name = "Marketplace HUD", Description = "Show floating Catalog dresser HUD", Default = false, Flag = "HUD_Marketplace", Callback = function(v)
 		if CoreCleanup.SetMarketHud then CoreCleanup.SetMarketHud(v) end
+	end })
+	HudSec:AddToggle({ Name = "Wearing 3D HUD", Description = "Show 3D avatar preview & remove worn items", Default = false, Flag = "HUD_Wearing", Callback = function(v)
+		if CoreCleanup.SetWearingHud then CoreCleanup.SetWearingHud(v) end
 	end })
 
 	-- Privacy / Hide system (both disabled by default) ----------------------
