@@ -3621,31 +3621,52 @@ do
 	local heroCard = makeGlassCard(root, "HeroCard", UDim2.new(1, 0, 0, 148), 16, 0.94, 1)
 	heroCard.ClipsDescendants = true
 
-	local heroBanner = Instance.new("ImageLabel")
-	heroBanner.Name = "Banner"
-	heroBanner.BackgroundColor3 = BlueSix.Theme.Background
-	heroBanner.BackgroundTransparency = 0.45
-	heroBanner.Size = UDim2.new(1, 0, 0, 72)
-	heroBanner.Image = bannerUrl
-	heroBanner.ImageTransparency = 0.38
-	heroBanner.ScaleType = Enum.ScaleType.Crop
-	heroBanner.ZIndex = 2
-	heroBanner.Parent = heroCard
-	table.insert(pUI.fadeBgs, heroBanner)
+	local bannerClip = Instance.new("CanvasGroup")
+	bannerClip.Name = "Banner"
+	bannerClip.BackgroundColor3 = BlueSix.Theme.Background
+	bannerClip.BackgroundTransparency = 0.25
+	bannerClip.BorderSizePixel = 0
+	bannerClip.Size = UDim2.fromScale(1, 1)
+	bannerClip.GroupTransparency = 0
+	bannerClip.ZIndex = 2
+	bannerClip.Parent = heroCard
+	corner(bannerClip, 16)
+	table.insert(pUI.fadeBgs, bannerClip)
+
+	local blurOffsets = {
+		{ 0, 0, 0.56 },
+		{ -6, -4, 0.72 }, { 6, -4, 0.72 }, { -6, 4, 0.72 }, { 6, 4, 0.72 },
+		{ -12, 0, 0.78 }, { 12, 0, 0.78 }, { 0, -7, 0.78 }, { 0, 7, 0.78 },
+	}
+	for idx, spec in ipairs(blurOffsets) do
+		local img = Instance.new("ImageLabel")
+		img.Name = "BlurPass" .. idx
+		img.AnchorPoint = Vector2.new(0.5, 0.5)
+		img.Position = UDim2.new(0.5, spec[1], 0.5, spec[2])
+		img.Size = UDim2.new(1, 36, 1, 28)
+		img.BackgroundTransparency = 1
+		img.Image = bannerUrl
+		img.ImageTransparency = spec[3]
+		img.ScaleType = Enum.ScaleType.Crop
+		img.ZIndex = 2
+		img.Parent = bannerClip
+	end
 
 	local bannerFade = Instance.new("Frame")
+	bannerFade.Name = "BannerFade"
 	bannerFade.BackgroundColor3 = BlueSix.Theme.Background
 	bannerFade.BackgroundTransparency = 0
 	bannerFade.BorderSizePixel = 0
-	bannerFade.Size = UDim2.new(1, 0, 0, 74)
+	bannerFade.Size = UDim2.fromScale(1, 1)
 	bannerFade.ZIndex = 3
 	bannerFade.Parent = heroCard
+	corner(bannerFade, 16)
 	local bfGrad = Instance.new("UIGradient")
 	bfGrad.Rotation = 90
 	bfGrad.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.82),
-		NumberSequenceKeypoint.new(0.55, 0.42),
-		NumberSequenceKeypoint.new(1, 0.08),
+		NumberSequenceKeypoint.new(0, 0.58),
+		NumberSequenceKeypoint.new(0.5, 0.42),
+		NumberSequenceKeypoint.new(1, 0.22),
 	})
 	bfGrad.Parent = bannerFade
 	table.insert(pUI.fadeBgs, bannerFade)
@@ -3694,7 +3715,7 @@ do
 	local avatarWrap = Instance.new("Frame")
 	avatarWrap.Name = "AvatarWrap"
 	avatarWrap.BackgroundTransparency = 1
-	avatarWrap.Position = UDim2.fromOffset(16, 30)
+	avatarWrap.Position = UDim2.fromOffset(16, 28)
 	avatarWrap.Size = UDim2.fromOffset(92, 92)
 	avatarWrap.ZIndex = 5
 	avatarWrap.Parent = heroCard
@@ -3747,7 +3768,7 @@ do
 	local idBlock = Instance.new("Frame")
 	idBlock.Name = "Identity"
 	idBlock.BackgroundTransparency = 1
-	idBlock.Position = UDim2.fromOffset(122, 66)
+	idBlock.Position = UDim2.fromOffset(122, 38)
 	idBlock.Size = UDim2.new(1, -134, 0, 74)
 	idBlock.ZIndex = 5
 	idBlock.Parent = heroCard
