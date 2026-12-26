@@ -2078,6 +2078,7 @@ do
 	panel.Size = UDim2.new(1, 0, 0, 444)
 	panel.ZIndex = 2
 	panel.Parent = App.Tabs.Spy.Left
+	App.SpyPanel = panel
 
 	local sUI = {
 		tab = "Script",
@@ -2780,8 +2781,9 @@ do
 	panel.Size = UDim2.new(1, 0, 0, 444)
 	panel.ZIndex = 2
 	panel.Parent = App.Tabs.Explorer.Left
+	App.ExpPanel = panel
 
-	local ROW_H, POOL_N = 26, 16
+	local ROW_H, POOL_N = 26, 30
 	local BASE_PROPS = {
 		Instance = { "Name", "ClassName", "Parent", "Archivable" },
 		BasePart = { "Position", "Orientation", "Size", "CFrame", "Color", "Transparency", "Reflectance", "Material", "Anchored", "CanCollide", "CanTouch", "CanQuery", "CastShadow", "Massless" },
@@ -3989,6 +3991,7 @@ do
 	panel.Size = UDim2.new(1, 0, 0, 444)
 	panel.ZIndex = 2
 	panel.Parent = App.Tabs.Scanner.Left
+	App.ScanPanel = panel
 
 	local sc = { Mode = "Remotes", Results = {}, Rows = {}, TabBtns = {} }
 	local bar = App.MakeGlass(panel, "ScanToolbar", UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 32), 10, 0.94, 3)
@@ -4224,6 +4227,104 @@ do
 end
 
 UI:EnableAutoSave("bluesix_spy")
+
+-- =========================================================================
+-- Base UI Resizer (Balanced Minimum Limits + Live Workspace Sync)
+-- =========================================================================
+do
+	local win = App.Window
+	local winMain = win and win.Main
+	local winBody = win and win.Body
+	if winMain and winBody and UserInputService then
+		local MIN_SIZE = Vector2.new(800, 520)
+		local grip = Instance.new("TextButton")
+		grip.Name = "BaseResizeGrip"
+		grip.AutoButtonColor = false
+		grip.Text = ""
+		grip.BackgroundColor3 = UI.Theme.Surface
+		grip.BackgroundTransparency = 0.88
+		grip.BorderSizePixel = 0
+		grip.Position = UDim2.new(1, -22, 1, -22)
+		grip.Size = UDim2.fromOffset(18, 18)
+		grip.ZIndex = 20
+		grip.Parent = winBody
+		App.Corner(grip, 6)
+		App.WireHover(grip, 0.88, 0.68)
+		table.insert(App.ThemeRefs.surfaces, grip)
+		local rIco = App.MakeIconImg(grip, "act_resize", UDim2.new(0.5, -7, 0.5, -7), 14, UI.Theme.SubText, 21, false, 0.12)
+		table.insert(App.ThemeRefs.subIcons, rIco)
+		local rScale = Instance.new("UIScale"); rScale.Scale = 1; rScale.Parent = grip
+
+		local function getViewport()
+			local okC, cam = pcall(function() return workspace and workspace.CurrentCamera end)
+			if okC and cam and cam.ViewportSize and cam.ViewportSize.X > 100 then
+				return cam.ViewportSize
+			end
+			return Vector2.new(1280, 720)
+		end
+
+		local function applyBaseSize(w, h, topLeft)
+			local vp = getViewport()
+			local maxW = math.max(MIN_SIZE.X, vp.X - (topLeft and topLeft.X or 0) - 8)
+			local maxH = math.max(MIN_SIZE.Y, vp.Y - (topLeft and topLeft.Y or 0) - 8)
+			local nw = math.clamp(w, MIN_SIZE.X, maxW)
+			local nh = math.clamp(h, MIN_SIZE.Y, maxH)
+			winMain.Size = UDim2.fromOffset(nw, nh)
+			if topLeft then
+				winMain.Position = UDim2.fromOffset(topLeft.X + nw * 0.5, topLeft.Y + nh * 0.5)
+			end
+			win.Size = Vector2.new(nw, nh)
+			local wsH = math.max(380, nh - 140)
+			if App.SpyPanel then App.SpyPanel.Size = UDim2.new(1, 0, 0, wsH) end
+			if App.ExpPanel then App.ExpPanel.Size = UDim2.new(1, 0, 0, wsH) end
+			if App.ScanPanel then App.ScanPanel.Size = UDim2.new(1, 0, 0, wsH) end
+			if App.Explorer and App.Explorer.OnTreeChanged then App.Explorer.OnTreeChanged() end
+			return nw, nh
+		end
+
+		local resizing, startPos, startSize, topLeft = false, nil, nil, nil
+		grip.InputBegan:Connect(function(inp)
+			if inp.UserInputType ~= Enum.UserInputType.MouseButton1 and inp.UserInputType ~= Enum.UserInputType.Touch then return end
+			resizing = true
+			startPos = inp.Position
+			local curSz = winMain.AbsoluteSize
+			local szX = (curSz and curSz.X > 0) and curSz.X or (winMain.Size.X.Offset > 0 and winMain.Size.X.Offset or 920)
+			local szY = (curSz and curSz.Y > 0) and curSz.Y or (winMain.Size.Y.Offset > 0 and winMain.Size.Y.Offset or 584)
+			startSize = Vector2.new(szX, szY)
+			local ap = winMain.AbsolutePosition
+			if ap and curSz and curSz.X > 0 then
+				topLeft = Vector2.new(ap.X, ap.Y)
+			else
+				local vp = getViewport()
+				topLeft = Vector2.new(vp.X * 0.5 - szX * 0.5, vp.Y * 0.5 - szY * 0.5)
+			end
+			if TweenService then
+				pcall(function() TweenService:Create(rScale, TweenInfo.new(0.10, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Scale = 0.88 }):Play() end)
+			end
+		end)
+		connectSafe(UserInputService.InputChanged, function(inp)
+			if not resizing then return end
+			if inp.UserInputType ~= Enum.UserInputType.MouseMovement and inp.UserInputType ~= Enum.UserInputType.Touch then return end
+			local d = inp.Position - startPos
+			applyBaseSize(startSize.X + d.X, startSize.Y + d.Y, topLeft)
+		end)
+		connectSafe(UserInputService.InputEnded, function(inp)
+			if not resizing then return end
+			if inp.UserInputType ~= Enum.UserInputType.MouseButton1 and inp.UserInputType ~= Enum.UserInputType.Touch then return end
+			resizing = false
+			if TweenService then
+				pcall(function() TweenService:Create(rScale, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play() end)
+			end
+		end)
+
+		App.BaseResize = {
+			MinSize = MIN_SIZE,
+			Grip = grip,
+			SetSize = function(w, h) return applyBaseSize(w, h, nil) end,
+		}
+	end
+end
+
 App.Window:SelectTab(App.Tabs.Spy)
 App.UI = UI
 return App
