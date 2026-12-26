@@ -4830,22 +4830,7 @@ do
 		return string.format("%d:%02d", math.floor(sec / 60), sec % 60)
 	end
 
-	local function parseLrc(lrcText)
-		local lines = {}
-		if type(lrcText) ~= "string" then return lines end
-		for row in (lrcText .. "\n"):gmatch("([^\r\n]+)") do
-			local mm, ss, cs, txt = row:match("%[(%d+):(%d+)%.?(%d*)%]%s*(.*)$")
-			if mm and ss and txt and txt ~= "" then
-				local frac = (#cs > 0) and (tonumber("0." .. cs) or 0) or 0
-				local t = (tonumber(mm) or 0) * 60 + (tonumber(ss) or 0) + frac
-				table.insert(lines, { time = t, text = txt })
-			end
-		end
-		table.sort(lines, function(a, b) return a.time < b.time end)
-		return lines
-	end
-
-	local musicHudGui, musicHudMain, setMusicHudOpen = makeFloatingHUD("BlueSixMusicHUD", "Music Player", 344, 248, UDim2.new(0.20, 0, 0.78, 0), function()
+	local musicHudGui, musicHudMain, setMusicHudOpen, musicHudOuter = makeFloatingHUD("BlueSixMusicHUD", "Music Player", 344, 368, UDim2.new(0.20, 0, 0.72, 0), function()
 		if BlueSix.Options.HUD_Music then BlueSix.Options.HUD_Music:Set(false) end
 	end)
 
@@ -4978,86 +4963,12 @@ do
 	timeR.ZIndex = 3
 	timeR.Parent = musicHudMain
 
-	-- Synced Lyrics Drawer (LRCLIB karaoke)
-	local lyricsOn = true
-	local lyricsLines = {}
-	local lyricsPlain = nil
-	local lyricsSeq = 0
-	local lyricsBox = Instance.new("Frame")
-	lyricsBox.BackgroundColor3 = BlueSix.Theme.Surface
-	lyricsBox.BackgroundTransparency = 0.94
-	lyricsBox.Position = UDim2.fromOffset(12, 142)
-	lyricsBox.Size = UDim2.new(1, -24, 0, 38)
-	lyricsBox.ClipsDescendants = true
-	lyricsBox.ZIndex = 3
-	lyricsBox.Parent = musicHudMain
-	local lbc = Instance.new("UICorner"); lbc.CornerRadius = UDim.new(0, 9); lbc.Parent = lyricsBox
-	local lyrCur = Instance.new("TextLabel")
-	lyrCur.BackgroundTransparency = 1
-	lyrCur.Position = UDim2.fromOffset(8, 3)
-	lyrCur.Size = UDim2.new(1, -16, 0, 16)
-	lyrCur.Font = Enum.Font.GothamBold
-	lyrCur.TextSize = 11
-	lyrCur.TextTruncate = Enum.TextTruncate.AtEnd
-	lyrCur.TextColor3 = BlueSix.Theme.Text
-	lyrCur.Text = "Synced lyrics ready"
-	lyrCur.ZIndex = 4
-	lyrCur.Parent = lyricsBox
-	local lyrNext = Instance.new("TextLabel")
-	lyrNext.BackgroundTransparency = 1
-	lyrNext.Position = UDim2.fromOffset(8, 19)
-	lyrNext.Size = UDim2.new(1, -16, 0, 15)
-	lyrNext.Font = Enum.Font.Gotham
-	lyrNext.TextSize = 10
-	lyrNext.TextTruncate = Enum.TextTruncate.AtEnd
-	lyrNext.TextColor3 = BlueSix.Theme.SubText
-	lyrNext.Text = "Play a track to fetch LRCLIB lyrics"
-	lyrNext.ZIndex = 4
-	lyrNext.Parent = lyricsBox
+	-- Transport buttons: Prev | Play/Pause | Next | Loop | List
+	local listOpen = true
+	local listFilter = "All"
+	local playPauseBtn, loopBtn, listBtn, allFilterBtn, favFilterBtn, listCountLbl
+	local refreshPlaylist -- forward-declared
 
-	local function fetchLyricsFor(queryText)
-		lyricsSeq += 1
-		local mySeq = lyricsSeq
-		table.clear(lyricsLines)
-		lyricsPlain = nil
-		local q = tostring(queryText or "")
-		if q == "" or q == "No track playing" or q:match("^Audio #%d+$") then
-			lyrCur.Text = "No lyrics for unnamed audio"
-			lyrNext.Text = "Paste a song name or ID below"
-			return
-		end
-		lyrCur.Text = "Searching lyrics..."
-		lyrNext.Text = q
-		task.spawn(function()
-			local body = httpGetRaw("https://lrclib.net/api/search?q=" .. urlEncode(q), true)
-			if mySeq ~= lyricsSeq then return end
-			if body then
-				local okJ, data = pcall(function() return HttpService:JSONDecode(body) end)
-				if okJ and type(data) == "table" and data[1] then
-					local pick = data[1]
-					for _, tr in ipairs(data) do
-						if type(tr.syncedLyrics) == "string" and #tr.syncedLyrics > 10 then pick = tr; break end
-					end
-					if type(pick.syncedLyrics) == "string" and #pick.syncedLyrics > 10 then
-						lyricsLines = parseLrc(pick.syncedLyrics)
-						lyrCur.Text = tostring(pick.trackName or q)
-						lyrNext.Text = tostring(pick.artistName or "")
-						return
-					elseif type(pick.plainLyrics) == "string" and #pick.plainLyrics > 5 then
-						lyricsPlain = pick.plainLyrics:match("([^\r\n]+)")
-						lyrCur.Text = lyricsPlain or tostring(pick.trackName or q)
-						lyrNext.Text = tostring(pick.artistName or "Plain lyrics")
-						return
-					end
-				end
-			end
-			lyrCur.Text = "No synced lyrics found"
-			lyrNext.Text = q
-		end)
-	end
-
-	-- Transport buttons: Prev | Play/Pause | Next | Loop | Lyrics
-	local playPauseBtn, loopBtn, lyrBtn
 	local function playAtIndex(idx)
 		if #playlist == 0 then return end
 		playlistIdx = ((idx - 1) % #playlist) + 1
@@ -5067,10 +4978,10 @@ do
 		end
 	end
 
-	makePillButton(musicHudMain, "Prev", UDim2.fromOffset(12, 186), UDim2.fromOffset(52, 24), function()
+	makePillButton(musicHudMain, "Prev", UDim2.fromOffset(12, 144), UDim2.fromOffset(52, 24), function()
 		if #playlist > 0 then playAtIndex(playlistIdx - 1) end
 	end)
-	playPauseBtn = makePillButton(musicHudMain, "Play", UDim2.fromOffset(69, 186), UDim2.fromOffset(74, 24), function()
+	playPauseBtn = makePillButton(musicHudMain, "Play", UDim2.fromOffset(69, 144), UDim2.fromOffset(74, 24), function()
 		local snd = CoreCleanup.MusicSound
 		if not snd then return end
 		pcall(function()
@@ -5088,64 +4999,247 @@ do
 			end
 		end)
 	end)
-	makePillButton(musicHudMain, "Next", UDim2.fromOffset(148, 186), UDim2.fromOffset(52, 24), function()
+	makePillButton(musicHudMain, "Next", UDim2.fromOffset(148, 144), UDim2.fromOffset(52, 24), function()
 		if #playlist > 0 then playAtIndex(playlistIdx + 1) end
 	end)
-	loopBtn = makePillButton(musicHudMain, "Loop", UDim2.fromOffset(205, 186), UDim2.fromOffset(58, 24), function()
+	loopBtn = makePillButton(musicHudMain, "Loop", UDim2.fromOffset(205, 144), UDim2.fromOffset(58, 24), function()
 		local nextLoop = not (BlueSix.Flags.Music_Loop ~= false)
 		if BlueSix.Options.Music_Loop then BlueSix.Options.Music_Loop:Set(nextLoop) end
 		if CoreCleanup.MusicSound then pcall(function() CoreCleanup.MusicSound.Looped = nextLoop end) end
 		setPillActive(loopBtn, nextLoop)
 	end)
 	setPillActive(loopBtn, BlueSix.Flags.Music_Loop ~= false)
-	lyrBtn = makePillButton(musicHudMain, "Lyrics", UDim2.fromOffset(268, 186), UDim2.fromOffset(64, 24), function()
-		lyricsOn = not lyricsOn
-		lyricsBox.Visible = lyricsOn
-		setPillActive(lyrBtn, lyricsOn)
-	end)
-	setPillActive(lyrBtn, lyricsOn)
 
-	-- Sound ID / Lyrics search input + Add button
-	local mInput = makeSearchBox(musicHudMain, "Sound ID or lyric search...", UDim2.fromOffset(12, 215), UDim2.new(1, -82, 0, 24))
-	makePillButton(musicHudMain, "Add", UDim2.new(1, -64, 0, 215), UDim2.fromOffset(52, 24), function()
-		local txt = tostring(mInput.Text or "")
+	-- Add track row
+	local mInput = makeSearchBox(musicHudMain, "Paste Sound ID to add...", UDim2.fromOffset(12, 174), UDim2.new(1, -82, 0, 24))
+
+	-- Playlist page panel (All / Favorites filter + scrollable tracks with Play / Favorite / Delete)
+	local listPanel = Instance.new("Frame")
+	listPanel.BackgroundTransparency = 1
+	listPanel.Position = UDim2.fromOffset(12, 206)
+	listPanel.Size = UDim2.new(1, -24, 1, -216)
+	listPanel.Visible = listOpen
+	listPanel.ZIndex = 3
+	listPanel.Parent = musicHudMain
+
+	allFilterBtn = makePillButton(listPanel, "All", UDim2.fromOffset(0, 0), UDim2.fromOffset(52, 22), function()
+		listFilter = "All"
+		setPillActive(allFilterBtn, true)
+		setPillActive(favFilterBtn, false)
+		refreshPlaylist()
+	end)
+	favFilterBtn = makePillButton(listPanel, "★ Fav", UDim2.fromOffset(57, 0), UDim2.fromOffset(62, 22), function()
+		listFilter = "Fav"
+		setPillActive(allFilterBtn, false)
+		setPillActive(favFilterBtn, true)
+		refreshPlaylist()
+	end)
+	setPillActive(allFilterBtn, true)
+	setPillActive(favFilterBtn, false)
+
+	listCountLbl = Instance.new("TextLabel")
+	listCountLbl.BackgroundTransparency = 1
+	listCountLbl.AnchorPoint = Vector2.new(1, 0)
+	listCountLbl.Position = UDim2.new(1, 0, 0, 0)
+	listCountLbl.Size = UDim2.fromOffset(90, 22)
+	listCountLbl.Font = Enum.Font.GothamMedium
+	listCountLbl.TextSize = 10
+	listCountLbl.TextXAlignment = Enum.TextXAlignment.Right
+	listCountLbl.TextColor3 = BlueSix.Theme.SubText
+	listCountLbl.Text = "0 tracks"
+	listCountLbl.ZIndex = 3
+	listCountLbl.Parent = listPanel
+
+	local playlistScroll = Instance.new("ScrollingFrame")
+	playlistScroll.Active = true
+	playlistScroll.BackgroundColor3 = BlueSix.Theme.Surface
+	playlistScroll.BackgroundTransparency = 0.955
+	playlistScroll.BorderSizePixel = 0
+	playlistScroll.Position = UDim2.fromOffset(0, 28)
+	playlistScroll.Size = UDim2.new(1, 0, 1, -28)
+	playlistScroll.ScrollBarThickness = 3
+	playlistScroll.ScrollBarImageColor3 = BlueSix.Theme.SubText
+	playlistScroll.ScrollBarImageTransparency = 0.5
+	playlistScroll.CanvasSize = UDim2.new()
+	playlistScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	playlistScroll.ZIndex = 3
+	playlistScroll.Parent = listPanel
+	local psc = Instance.new("UICorner"); psc.CornerRadius = UDim.new(0, 11); psc.Parent = playlistScroll
+	local psl = Instance.new("UIListLayout")
+	psl.SortOrder = Enum.SortOrder.LayoutOrder
+	psl.Padding = UDim.new(0, 5)
+	psl.Parent = playlistScroll
+	local psp = Instance.new("UIPadding")
+	psp.PaddingTop = UDim.new(0, 5); psp.PaddingBottom = UDim.new(0, 5)
+	psp.PaddingLeft = UDim.new(0, 5); psp.PaddingRight = UDim.new(0, 7)
+	psp.Parent = playlistScroll
+
+	refreshPlaylist = function()
+		for _, ch in ipairs(playlistScroll:GetChildren()) do
+			if ch:IsA("Frame") or ch:IsA("TextLabel") then ch:Destroy() end
+		end
+		local curId = CoreCleanup.MusicState and tostring(CoreCleanup.MusicState.Id or "") or ""
+		local shown = 0
+		for realIdx, tr in ipairs(playlist) do
+			if listFilter == "All" or tr.fav == true then
+				shown += 1
+				local isPlayingCur = (curId ~= "" and tostring(tr.id) == curId)
+				local row = Instance.new("Frame")
+				row.BackgroundColor3 = BlueSix.Theme.Surface
+				row.BackgroundTransparency = isPlayingCur and 0.80 or 0.925
+				row.Size = UDim2.new(1, 0, 0, 42)
+				row.LayoutOrder = shown
+				row.ZIndex = 4
+				row.Parent = playlistScroll
+				local rc = Instance.new("UICorner"); rc.CornerRadius = UDim.new(0, 9); rc.Parent = row
+
+				-- Clickable left play hit-area (thumbnail + title + artist)
+				local playHit = Instance.new("TextButton")
+				playHit.AutoButtonColor = false
+				playHit.BackgroundTransparency = 1
+				playHit.Text = ""
+				playHit.Size = UDim2.new(1, -74, 1, 0)
+				playHit.ZIndex = 5
+				playHit.Parent = row
+				local rImg = Instance.new("ImageLabel")
+				rImg.BackgroundTransparency = 1
+				rImg.Position = UDim2.fromOffset(5, 5)
+				rImg.Size = UDim2.fromOffset(32, 32)
+				rImg.ScaleType = Enum.ScaleType.Crop
+				local rNum = tonumber(tr.id)
+				rImg.Image = rNum and ("rbxthumb://type=Asset&id=%d&w=150&h=150"):format(rNum) or (BlueSix:GetIcon("music") or "")
+				rImg.ZIndex = 6
+				rImg.Parent = playHit
+				local rIc = Instance.new("UICorner"); rIc.CornerRadius = UDim.new(0, 7); rIc.Parent = rImg
+				local rTitle = Instance.new("TextLabel")
+				rTitle.BackgroundTransparency = 1
+				rTitle.Position = UDim2.fromOffset(42, 5)
+				rTitle.Size = UDim2.new(1, -46, 0, 16)
+				rTitle.Font = Enum.Font.GothamMedium
+				rTitle.TextSize = 11
+				rTitle.TextXAlignment = Enum.TextXAlignment.Left
+				rTitle.TextTruncate = Enum.TextTruncate.AtEnd
+				rTitle.TextColor3 = isPlayingCur and BlueSix.Theme.Accent or BlueSix.Theme.Text
+				rTitle.Text = tostring(tr.title or ("Audio #" .. tostring(tr.id)))
+				rTitle.ZIndex = 6
+				rTitle.Parent = playHit
+				local rSub = Instance.new("TextLabel")
+				rSub.BackgroundTransparency = 1
+				rSub.Position = UDim2.fromOffset(42, 22)
+				rSub.Size = UDim2.new(1, -46, 0, 14)
+				rSub.Font = Enum.Font.Gotham
+				rSub.TextSize = 9
+				rSub.TextXAlignment = Enum.TextXAlignment.Left
+				rSub.TextTruncate = Enum.TextTruncate.AtEnd
+				rSub.TextColor3 = BlueSix.Theme.SubText
+				rSub.Text = ("%s  •  #%s"):format(tostring(tr.artist or "Roblox Audio"), tostring(tr.id))
+				rSub.ZIndex = 6
+				rSub.Parent = playHit
+				playHit.Activated:Connect(function()
+					BlueSix:PlaySFX("click", 1.05, 0.75)
+					playAtIndex(realIdx)
+				end)
+
+				-- Favorite ★ toggle button
+				local favBtn = makePillButton(row, tr.fav and "★" or "☆", UDim2.new(1, -68, 0.5, -12), UDim2.fromOffset(26, 24), function()
+					tr.fav = not tr.fav
+					savePlaylist()
+					refreshPlaylist()
+				end)
+				if tr.fav then
+					favBtn.TextColor3 = Color3.fromRGB(251, 191, 36)
+					setPillActive(favBtn, true)
+				end
+
+				-- Delete button
+				local delBtn = makePillButton(row, "Del", UDim2.new(1, -38, 0.5, -12), UDim2.fromOffset(34, 24), function()
+					table.remove(playlist, realIdx)
+					if playlistIdx > #playlist then playlistIdx = #playlist end
+					if playlistIdx < 1 and #playlist > 0 then playlistIdx = 1 end
+					savePlaylist()
+					BlueSix:PlaySFX("toggle_off", 1.0, 0.85)
+					refreshPlaylist()
+				end)
+				delBtn.TextColor3 = Color3.fromRGB(248, 113, 113)
+			end
+		end
+		listCountLbl.Text = (shown == 1) and "1 track" or ("%d tracks"):format(shown)
+		if shown == 0 then
+			local empty = Instance.new("TextLabel")
+			empty.BackgroundTransparency = 1
+			empty.Size = UDim2.new(1, 0, 0, 48)
+			empty.Font = Enum.Font.Gotham
+			empty.TextSize = 11
+			empty.TextColor3 = BlueSix.Theme.SubText
+			empty.Text = (listFilter == "Fav") and "No favorite songs yet" or "No songs added yet"
+			empty.ZIndex = 4
+			empty.Parent = playlistScroll
+		end
+	end
+
+	listBtn = makePillButton(musicHudMain, "List", UDim2.fromOffset(268, 144), UDim2.fromOffset(64, 24), function()
+		listOpen = not listOpen
+		listPanel.Visible = listOpen
+		setPillActive(listBtn, listOpen)
+		uiTween(musicHudOuter, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(344, listOpen and 368 or 206) })
+	end)
+	setPillActive(listBtn, listOpen)
+
+	local function addOrPlayTrack(rawText)
+		local txt = tostring(rawText or "")
 		local id = txt:match("(%d+)")
-		if id and #id >= 4 then
-			table.insert(playlist, { id = id, title = "Audio #" .. id, artist = "Queue" })
+		if not (id and #id >= 4) then return end
+		local existingIdx = nil
+		for i, tr in ipairs(playlist) do
+			if tostring(tr.id) == id then existingIdx = i; break end
+		end
+		if existingIdx then
+			playlistIdx = existingIdx
+			playAtIndex(existingIdx)
+		else
+			table.insert(playlist, { id = id, title = "Audio #" .. id, artist = "Roblox Audio", fav = false })
 			playlistIdx = #playlist
 			savePlaylist()
 			if CoreCleanup.PlayMusicId then CoreCleanup.PlayMusicId(id) end
-			mInput.Text = ""
-		elseif txt ~= "" then
-			fetchLyricsFor(txt)
 		end
+		refreshPlaylist()
+		mInput.Text = ""
+	end
+
+	makePillButton(musicHudMain, "Add", UDim2.new(1, -64, 0, 174), UDim2.fromOffset(52, 24), function()
+		addOrPlayTrack(mInput.Text)
 	end)
 	mInput.FocusLost:Connect(function(enter)
-		if not enter then return end
-		local txt = tostring(mInput.Text or "")
-		local id = txt:match("^%s*(%d+)%s*$")
-		if id and #id >= 4 then
-			if CoreCleanup.PlayMusicId then CoreCleanup.PlayMusicId(id) end
-		elseif txt ~= "" then
-			fetchLyricsFor(txt)
-		end
+		if enter then addOrPlayTrack(mInput.Text) end
 	end)
 
 	CoreCleanup.OnMusicChanged = function(st)
 		if not st then return end
+		local idStr = tostring(st.Id or "")
 		mTitle.Text = tostring(st.Title or "No track playing")
 		mArtist.Text = tostring(st.Artist or "")
-		local numId = tonumber(st.Id)
+		local numId = tonumber(idStr)
 		coverImg.Image = numId and ("rbxthumb://type=Asset&id=%d&w=150&h=150"):format(numId) or (BlueSix:GetIcon("music") or "")
 		if CoreCleanup.MusicSound then
 			local playing = false
 			pcall(function() playing = CoreCleanup.MusicSound.IsPlaying end)
 			playPauseBtn.Text = playing and "Pause" or "Play"
 		end
-		if st.Title and st.Title ~= "No track playing" and not st.Title:match("^Audio #%d+$") then
-			fetchLyricsFor(st.Title .. " " .. (st.Artist ~= "Loading track info..." and st.Artist or ""))
+		if idStr ~= "" and st.Title and not st.Title:match("^Audio #%d+$") then
+			local dirty = false
+			for _, tr in ipairs(playlist) do
+				if tostring(tr.id) == idStr and (tr.title ~= st.Title or tr.artist ~= st.Artist) then
+					tr.title = tostring(st.Title)
+					tr.artist = tostring(st.Artist or tr.artist)
+					dirty = true
+				end
+			end
+			if dirty then savePlaylist() end
 		end
+		refreshPlaylist()
 	end
+
+	refreshPlaylist()
 
 	BlueSix:OnThemeChanged(function()
 		pcall(function()
@@ -5154,17 +5248,17 @@ do
 			mArtist.TextColor3 = BlueSix.Theme.SubText
 			scrubBtn.BackgroundColor3 = BlueSix.Theme.Surface
 			scrubFill.BackgroundColor3 = BlueSix.Theme.Accent
-			lyricsBox.BackgroundColor3 = BlueSix.Theme.Surface
-			lyrCur.TextColor3 = BlueSix.Theme.Text
-			lyrNext.TextColor3 = BlueSix.Theme.SubText
+			playlistScroll.BackgroundColor3 = BlueSix.Theme.Surface
+			listCountLbl.TextColor3 = BlueSix.Theme.SubText
 			for _, bar in ipairs(vizBars) do bar.BackgroundColor3 = BlueSix.Theme.Accent end
 		end)
 	end)
 
 	CoreCleanup.SetMusicHud = function(on)
 		setMusicHudOpen(on and true or false)
-		if on and CoreCleanup.OnMusicChanged then
-			CoreCleanup.OnMusicChanged(CoreCleanup.MusicState)
+		if on then
+			refreshPlaylist()
+			if CoreCleanup.OnMusicChanged then CoreCleanup.OnMusicChanged(CoreCleanup.MusicState) end
 		end
 	end
 	MusicHudRef.Gui = musicHudGui
@@ -5176,10 +5270,6 @@ do
 	MusicHudRef.Title = mTitle
 	MusicHudRef.Artist = mArtist
 	MusicHudRef.InfoClip = infoClip
-	MusicHudRef.LyricsOn = function() return lyricsOn end
-	MusicHudRef.LyricsLines = lyricsLines
-	MusicHudRef.LyrCur = lyrCur
-	MusicHudRef.LyrNext = lyrNext
 	MusicHudRef.FmtClock = fmtClock
 	end
 
@@ -5582,17 +5672,6 @@ do
 				else
 					MusicHudRef.Title.Position = UDim2.fromOffset(0, 0)
 				end
-				-- Synced LRCLIB karaoke lyrics
-				if MusicHudRef.LyricsOn() and #MusicHudRef.LyricsLines > 0 then
-					local activeIdx = 0
-					for i = 1, #MusicHudRef.LyricsLines do
-						if pos >= MusicHudRef.LyricsLines[i].time then activeIdx = i else break end
-					end
-					if activeIdx > 0 then
-						MusicHudRef.LyrCur.Text = MusicHudRef.LyricsLines[activeIdx].text
-						MusicHudRef.LyrNext.Text = MusicHudRef.LyricsLines[activeIdx + 1] and MusicHudRef.LyricsLines[activeIdx + 1].text or ""
-					end
-				end
 			end
 			if os.clock() - lastPoll >= 90 then
 				lastPoll = os.clock()
@@ -5781,7 +5860,7 @@ do
 	HudSec:AddToggle({ Name = "Wearing 3D HUD", Description = "Show 3D avatar preview & remove worn items", Default = false, Flag = "HUD_Wearing", Callback = function(v)
 		if CoreCleanup.SetWearingHud then CoreCleanup.SetWearingHud(v) end
 	end })
-	HudSec:AddToggle({ Name = "Music HUD", Description = "Show floating Music player & synced lyrics HUD", Default = false, Flag = "HUD_Music", Callback = function(v)
+	HudSec:AddToggle({ Name = "Music HUD", Description = "Show floating Music player & playlist HUD", Default = false, Flag = "HUD_Music", Callback = function(v)
 		if CoreCleanup.SetMusicHud then CoreCleanup.SetMusicHud(v) end
 	end })
 	HudSec:AddToggle({ Name = "Web HUD", Description = "Show floating in-game Web reader & bookmarks HUD", Default = false, Flag = "HUD_Web", Callback = function(v)
