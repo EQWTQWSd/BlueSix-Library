@@ -5832,6 +5832,7 @@ do
 
 	local Config = Tabs.Settings:AddSection({ Name = "Config", Side = "Right" })
 	Config:AddToggle({ Name = "Auto save", Description = "Remember toggles, colors & settings", Default = true, Flag = "UI_AutoSave", Callback = function(v)
+		if BlueSix._LoadingConfig then return end
 		BlueSix:SetAutoSave(v)
 		if not v then BlueSix:SaveConfig(BlueSix.AutoSaveName or "autosave") end
 	end })
@@ -6201,9 +6202,11 @@ do
 end
 
 -- Load last saved toggles, colors, keybinds & settings, and keep auto-saving changes
-local loadedAutosave = BlueSix:EnableAutoSave("autosave")
+local loadedAutosave, autosaveErr = BlueSix:EnableAutoSave("autosave")
 if loadedAutosave then
 	logActivity("Restored latest saved settings (autosave)", "success")
+elseif autosaveErr and autosaveErr ~= "Config not found" then
+	logActivity("AutoSave load failed: " .. tostring(autosaveErr), "error")
 end
 
 Window:SelectTab(Tabs.Home)

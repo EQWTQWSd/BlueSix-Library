@@ -372,7 +372,11 @@ local function Base64Decode(s)
 end
 
 local function EnsureFolder(path)
-	if fs.ok and not fs.isfolder(path) then pcall(fs.makefolder, path) end
+	if not fs.ok then return end
+	local ok, exists = pcall(fs.isfolder, path)
+	if not (ok and exists) then
+		pcall(fs.makefolder, path)
+	end
 end
 
 function Library:LoadAssets()
@@ -875,8 +879,12 @@ local function FireFlag(flag, value)
 	end
 end
 
-local function TouchAutoSave()
-	if Library.AutoSave and not Library._LoadingConfig and Library._ScheduleAutoSave then
+local function TouchAutoSave(immediate)
+	if not (Library.AutoSave and not Library._LoadingConfig) then return end
+	if immediate then
+		Library._autoSaveSeq = (Library._autoSaveSeq or 0) + 1
+		pcall(function() Library:SaveConfig(Library.AutoSaveName or "autosave") end)
+	elseif Library._ScheduleAutoSave then
 		Library:_ScheduleAutoSave()
 	end
 end
@@ -986,7 +994,7 @@ function Section:AddToggle(o)
 			Library:PlaySFX(self.Value and "toggle_on" or "toggle_off")
 			SafeCall(o.Callback, self.Value)
 			FireFlag(self.Flag, self.Value)
-			TouchAutoSave()
+			TouchAutoSave(true)
 		end
 	end
 	function T:Get() return self.Value end
@@ -1129,7 +1137,7 @@ function Section:AddInput(o)
 		if not silent then
 			SafeCall(o.Callback, self.Value)
 			FireFlag(self.Flag, self.Value)
-			TouchAutoSave()
+			TouchAutoSave(true)
 		end
 	end
 	function I:Get() return self.Value end
@@ -1262,7 +1270,7 @@ function Section:AddDropdown(o)
 		Library:PlaySFX("click", 1.08, 0.85)
 		SafeCall(o.Callback, self.Value)
 		FireFlag(self.Flag, self.Value)
-		TouchAutoSave()
+		TouchAutoSave(true)
 	end
 
 	function D:Set(v, silent)
@@ -1277,7 +1285,7 @@ function Section:AddDropdown(o)
 		if not silent then
 			SafeCall(o.Callback, self.Value)
 			FireFlag(self.Flag, self.Value)
-			TouchAutoSave()
+			TouchAutoSave(true)
 		end
 	end
 	function D:Get() return self.Value end
@@ -1473,7 +1481,7 @@ function Section:AddColorPicker(o)
 		if not silent then
 			SafeCall(o.Callback, self.Value)
 			FireFlag(self.Flag, self.Value)
-			TouchAutoSave()
+			TouchAutoSave(true)
 		end
 	end
 	function CP:Get() return self.Value end
@@ -1727,7 +1735,7 @@ function Section:AddKeybind(o)
 		if not silent then
 			SafeCall(o.OnModeChanged, mode)
 			SafeCall(o.OnState, self.State)
-			TouchAutoSave()
+			TouchAutoSave(true)
 		end
 	end
 	function K:GetMode() return self.Mode end
@@ -1778,7 +1786,7 @@ function Section:AddKeybind(o)
 		if not silent then
 			Library:PlaySFX("click", 1.05, 0.8)
 			SafeCall(o.Callback, self.Value)
-			TouchAutoSave()
+			TouchAutoSave(true)
 		end
 	end
 	function K:Get() return self.Value end
@@ -3206,29 +3214,36 @@ function Library:SaveConfig(name)
 	for flag, el in pairs(self.Options) do
 		local v = el.Value
 		if el.Type == "Keybind" then
-			v = v and v.Name or "None"
-			data[flag] = { Type = el.Type, Value = v, Mode = el.Mode }
-		else
+			local keyName = (typeof(v) == "EnumItem" and v.Name) or (type(v) == "string" and v) or "None"
+			data[flag] = { Type = el.Type, Value = keyName, Mode = el.Mode }
+		elseif el.Type ~= "Button" then
 			if el.Type == "ColorPicker" and typeof(v) == "Color3" then
 				v = { v.R, v.G, v.B }
 			elseif el.Type == "Dropdown" and el.Multi then
 				local t = {}
-				for k, on in pairs(v) do if on then table.insert(t, k) end end
+				if type(v) == "table" then
+					for k, on in pairs(v) do if on then table.insert(t, tostring(k)) end end
+				end
 				v = t
+			elseif type(v) ~= "boolean" and type(v) ~= "number" and type(v) ~= "string" and type(v) ~= "nil" then
+				v = tostring(v)
 			end
-			if el.Type ~= "Button" then data[flag] = { Type = el.Type, Value = v } end
+			data[flag] = { Type = el.Type, Value = v }
 		end
 	end
 	EnsureFolder(self.Folder)
 	EnsureFolder(self.Folder .. "/configs")
-	local ok, err = pcall(fs.writefile, self.Folder .. "/configs/" .. name .. ".json", HttpService:JSONEncode(data))
+	local ok, err = pcall(function()
+		fs.writefile(self.Folder .. "/configs/" .. name .. ".json", HttpService:JSONEncode(data))
+	end)
 	return ok, err
 end
 
 function Library:LoadConfig(name, quiet)
 	if not fs.ok then return false, "File functions are not supported by this executor" end
 	local path = self.Folder .. "/configs/" .. name .. ".json"
-	if not fs.isfile(path) then return false, "Config not found" end
+	local okExists, exists = pcall(fs.isfile, path)
+	if not (okExists and exists) then return false, "Config not found" end
 	local ok, data = pcall(function() return HttpService:JSONDecode(fs.readfile(path)) end)
 	if not ok or type(data) ~= "table" then return false, data end
 
@@ -3236,28 +3251,32 @@ function Library:LoadConfig(name, quiet)
 	self._LoadingConfig = true
 	if quiet then self.SFXEnabled = false end
 
-	local function applyFlag(flag, d)
+	local function applyFlag(flag, d, silent)
 		local el = self.Options[flag]
 		if el and el.Set and type(d) == "table" then
 			local val = d.Value
 			if (d.Type == "ColorPicker" or el.Type == "ColorPicker") and type(val) == "table" and val[1] and val[2] and val[3] then
 				val = Color3.new(val[1], val[2], val[3])
 			end
-			pcall(function() el:Set(val) end)
+			pcall(function() el:Set(val, silent) end)
 			if el.Type == "Keybind" and d.Mode and el.SetMode then
 				pcall(function() el:SetMode(d.Mode, true) end)
 			end
 		end
 	end
 
-	-- Apply UI_Theme first so custom UI_Accent overrides it afterwards
-	if data.UI_Theme then applyFlag("UI_Theme", data.UI_Theme) end
-	for flag, d in pairs(data) do
-		if flag ~= "UI_Theme" and flag ~= "UI_Accent" then
-			applyFlag(flag, d)
+	-- Apply UI_Theme first, other flags next, UI_Accent after theme, and UI_AutoSave silently last
+	-- so loading never triggers SetAutoSave -> SaveConfig halfway through with default values.
+	pcall(function()
+		if data.UI_Theme then applyFlag("UI_Theme", data.UI_Theme, false) end
+		for flag, d in pairs(data) do
+			if flag ~= "UI_Theme" and flag ~= "UI_Accent" and flag ~= "UI_AutoSave" then
+				applyFlag(flag, d, false)
+			end
 		end
-	end
-	if data.UI_Accent then applyFlag("UI_Accent", data.UI_Accent) end
+		if data.UI_Accent then applyFlag("UI_Accent", data.UI_Accent, false) end
+		if data.UI_AutoSave then applyFlag("UI_AutoSave", data.UI_AutoSave, true) end
+	end)
 
 	self._LoadingConfig = false
 	if quiet and data.UI_SFX == nil then
@@ -3269,30 +3288,30 @@ end
 function Library:_ScheduleAutoSave()
 	self._autoSaveSeq = (self._autoSaveSeq or 0) + 1
 	local seq = self._autoSaveSeq
-	task.delay(0.35, function()
+	task.delay(0.2, function()
 		if self.AutoSave and not self.Unloaded and self._autoSaveSeq == seq then
-			self:SaveConfig(self.AutoSaveName or "autosave")
+			pcall(function() self:SaveConfig(self.AutoSaveName or "autosave") end)
 		end
 	end)
 end
 
 function Library:SetAutoSave(enabled)
 	self.AutoSave = enabled and true or false
-	if self.AutoSave then
+	if self.AutoSave and not self._LoadingConfig then
 		self:SaveConfig(self.AutoSaveName or "autosave")
 	end
 end
 
 function Library:EnableAutoSave(name)
 	self.AutoSaveName = name or "autosave"
-	local loaded = self:LoadConfig(self.AutoSaveName, true)
+	local loaded, err = self:LoadConfig(self.AutoSaveName, true)
 	-- Honor saved UI_AutoSave = false; otherwise default to enabled
 	if self.Flags.UI_AutoSave == false then
 		self.AutoSave = false
 	else
 		self.AutoSave = true
 	end
-	return loaded
+	return loaded, err
 end
 
 function Library:ListConfigs()
@@ -9159,6 +9178,7 @@ do
 
 	local Config = Tabs.Settings:AddSection({ Name = "Config", Side = "Right" })
 	Config:AddToggle({ Name = "Auto save", Description = "Remember toggles, colors & settings", Default = true, Flag = "UI_AutoSave", Callback = function(v)
+		if BlueSix._LoadingConfig then return end
 		BlueSix:SetAutoSave(v)
 		if not v then BlueSix:SaveConfig(BlueSix.AutoSaveName or "autosave") end
 	end })
@@ -9528,9 +9548,11 @@ do
 end
 
 -- Load last saved toggles, colors, keybinds & settings, and keep auto-saving changes
-local loadedAutosave = BlueSix:EnableAutoSave("autosave")
+local loadedAutosave, autosaveErr = BlueSix:EnableAutoSave("autosave")
 if loadedAutosave then
 	logActivity("Restored latest saved settings (autosave)", "success")
+elseif autosaveErr and autosaveErr ~= "Config not found" then
+	logActivity("AutoSave load failed: " .. tostring(autosaveErr), "error")
 end
 
 Window:SelectTab(Tabs.Home)
