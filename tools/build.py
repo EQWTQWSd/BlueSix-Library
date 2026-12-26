@@ -249,13 +249,29 @@ def build_wings():
         src = os.path.join(VFX_SRC, name + ".png")
         if not os.path.exists(src):
             continue
-        im = Image.open(src).convert("RGBA").resize((256, 256), Image.LANCZOS)
+        im = Image.open(src).convert("RGBA")
+        # Tight-crop to alpha bbox so wing root sits flush on the player's back (zero dead margin)
+        bbox = im.getchannel("A").getbbox()
+        if bbox:
+            pad = 4
+            l = max(0, bbox[0] - pad)
+            t = max(0, bbox[1] - pad)
+            r_x = min(im.width, bbox[2] + pad)
+            b_y = min(im.height, bbox[3] + pad)
+            im = im.crop((l, t, r_x, b_y))
+        # Fit vertically inside 256x256 while anchoring the wing root flush to the LEFT edge (x = 2)
+        w0, h0 = im.size
+        ratio = min(252.0 / max(w0, 1), 248.0 / max(h0, 1))
+        nw, nh = max(1, int(w0 * ratio)), max(1, int(h0 * ratio))
+        im_fit = im.resize((nw, nh), Image.LANCZOS)
+        canvas = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
+        canvas.paste(im_fit, (2, (256 - nh) // 2), im_fit)
+        im = canvas
         r, g, b, a = im.split()
         # Convert to normalized white/silver luminance preserving alpha so ImageColor3 tints cleanly
         px_r, px_g, px_b, px_a = r.load(), g.load(), b.load(), a.load()
         out = Image.new("RGBA", im.size, (0, 0, 0, 0))
         px_o = out.load()
-        # Find peak luminance to normalize cleanly
         peak = 1
         for y in range(256):
             for x in range(256):
@@ -269,7 +285,8 @@ def build_wings():
                 al = px_a[x, y]
                 if al > 0:
                     lum = 0.299 * px_r[x, y] + 0.587 * px_g[x, y] + 0.114 * px_b[x, y]
-                    v = int(min(255, max(0, (lum * scale) ** 0.85 * (255 ** 0.15))))
+                    # Lift midtones slightly so Neon glow stays vivid and crisp
+                    v = int(min(255, max(0, (lum * scale) ** 0.72 * (255 ** 0.28))))
                     px_o[x, y] = (v, v, v, al)
         out.save(os.path.join(VFX_DIR, name + ".png"), optimize=True)
         count += 1

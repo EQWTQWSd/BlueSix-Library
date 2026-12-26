@@ -1211,19 +1211,18 @@ do
 	DynSec:AddSlider({ Name = "Scale", Min = 0.5, Max = 2.2, Default = 1.05, Increment = 0.05, Flag = "Wing_Scale" })
 	DynSec:AddSlider({ Name = "Flap speed", Min = 0, Max = 6, Default = 1.8, Increment = 0.1, Flag = "Wing_FlapSpeed" })
 	DynSec:AddSlider({ Name = "Flap amount", Min = 0, Max = 2, Default = 1.0, Increment = 0.05, Flag = "Wing_FlapAmount" })
-	DynSec:AddSlider({ Name = "Opacity", Min = 0.15, Max = 1.0, Default = 0.88, Increment = 0.02, Flag = "Wing_Opacity" })
-	DynSec:AddSlider({ Name = "Y offset", Min = -1.5, Max = 1.5, Default = 0.25, Increment = 0.05, Flag = "Wing_YOffset" })
+	DynSec:AddSlider({ Name = "Opacity", Min = 0.15, Max = 1.0, Default = 0.92, Increment = 0.02, Flag = "Wing_Opacity" })
+	DynSec:AddSlider({ Name = "Neon glow", Min = 1.0, Max = 6.0, Default = 3.5, Increment = 0.1, Flag = "Wing_Brightness" })
+	DynSec:AddSlider({ Name = "Y offset", Min = -1.5, Max = 1.5, Default = 0.2, Increment = 0.05, Flag = "Wing_YOffset" })
 
-	-- Ported geometry constants (scaled cleanly from Minecraft blocks -> Roblox studs)
-	local STRIPS = 4
+	-- Seamless 1-panel-per-side HDR Neon Wings (zero strip seams, flush on back)
 	local TEX_SIZE = 256
-	local STRIP_PX = TEX_SIZE / STRIPS
-	local SHOULDER_SEP = 0.18
-	local WING_SPAN = 3.8
+	local SHOULDER_SEP = 0.0
+	local WING_SPAN = 3.6
 	local WING_HEIGHT = 3.45
 
 	local wingFolder
-	local wingStrips = {} -- [1..8] = { Part, FrontDark, FrontGlow, BackDark, BackGlow, Side, Index }
+	local wingParts = {} -- [1..2] = { Part, Side, FrontGui, BackGui, FrontHalo, BackHalo, FrontGlow, BackGlow, FrontCore, BackCore }
 	local flapPhase = 0
 	local lastFrameTime = os.clock()
 
@@ -1238,50 +1237,50 @@ do
 			pcall(function() wingFolder:Destroy() end)
 			wingFolder = nil
 		end
-		table.clear(wingStrips)
+		table.clear(wingParts)
 	end
 	CoreCleanup.DestroyWings = destroyWings
 
-	local function makeStripGui(part, face, side, stripIdx)
+	local function makeWingGui(part, face, side)
 		local sg = Instance.new("SurfaceGui")
 		sg.Face = face
 		sg.LightInfluence = 0
+		sg.Brightness = 3.5
 		sg.AlwaysOnTop = false
 		sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
 		sg.PixelsPerStud = 64
 		sg.Parent = part
 
-		-- Cross-product verified mirroring:
-		-- On Back face (+Z toward viewer behind player), right wing (side=+1) unflipped; left wing (side=-1) flipped.
-		-- On Front face (-Z toward viewer in front), left wing unflipped; right wing flipped.
+		-- Cross-product verified mirroring with full 256x256 texture (zero seams):
 		local flip = (face == Enum.NormalId.Back and side == -1) or (face == Enum.NormalId.Front and side == 1)
-		local rectOff = Vector2.new(flip and ((stripIdx + 1) * STRIP_PX) or (stripIdx * STRIP_PX), 0)
-		local rectSize = Vector2.new(flip and -STRIP_PX or STRIP_PX, TEX_SIZE)
+		local rectOff = Vector2.new(flip and TEX_SIZE or 0, 0)
+		local rectSize = Vector2.new(flip and -TEX_SIZE or TEX_SIZE, TEX_SIZE)
 
-		local dark = Instance.new("ImageLabel")
-		dark.Name = "Dark"
-		dark.BackgroundTransparency = 1
-		dark.Size = UDim2.fromScale(1, 1)
-		dark.ImageRectOffset = rectOff
-		dark.ImageRectSize = rectSize
-		dark.ZIndex = 1
-		dark.Parent = sg
+		local function layer(name, scale, z)
+			local img = Instance.new("ImageLabel")
+			img.Name = name
+			img.BackgroundTransparency = 1
+			img.AnchorPoint = Vector2.new(0.5, 0.5)
+			img.Position = UDim2.fromScale(0.5, 0.5)
+			img.Size = UDim2.fromScale(scale, scale)
+			img.ImageRectOffset = rectOff
+			img.ImageRectSize = rectSize
+			img.ScaleType = Enum.ScaleType.Stretch
+			img.ZIndex = z
+			img.Parent = sg
+			return img
+		end
 
-		local glow = Instance.new("ImageLabel")
-		glow.Name = "Glow"
-		glow.BackgroundTransparency = 1
-		glow.Size = UDim2.fromScale(1, 1)
-		glow.ImageRectOffset = rectOff
-		glow.ImageRectSize = rectSize
-		glow.ZIndex = 2
-		glow.Parent = sg
-		return dark, glow
+		local halo = layer("Halo", 1.07, 1)
+		local glow = layer("Glow", 1.00, 2)
+		local core = layer("Core", 0.99, 3)
+		return sg, halo, glow, core
 	end
 
 	local function ensureWings()
 		local cam = workspace.CurrentCamera
 		local parentTarget = cam or workspace
-		if wingFolder and wingFolder.Parent == parentTarget and #wingStrips == STRIPS * 2 then
+		if wingFolder and wingFolder.Parent == parentTarget and #wingParts == 2 then
 			return
 		end
 		destroyWings()
@@ -1289,42 +1288,27 @@ do
 		wingFolder.Name = "BlueSixWings"
 		wingFolder.Parent = parentTarget
 		for _, side in ipairs({ -1, 1 }) do
-			for i = 0, STRIPS - 1 do
-				local p = Instance.new("Part")
-				p.Name = ("Wing_%s_%d"):format(side == -1 and "L" or "R", i)
-				p.Anchored = true
-				p.CanCollide = false
-				p.CanQuery = false
-				p.CanTouch = false
-				p.CastShadow = false
-				p.Massless = true
-				p.Transparency = 1
-				p.Size = Vector3.new(1, 1, 0.02)
-				p.Parent = wingFolder
-				local fDark, fGlow = makeStripGui(p, Enum.NormalId.Front, side, i)
-				local bDark, bGlow = makeStripGui(p, Enum.NormalId.Back, side, i)
-				table.insert(wingStrips, {
-					Part = p, Side = side, Index = i,
-					FrontDark = fDark, FrontGlow = fGlow,
-					BackDark = bDark, BackGlow = bGlow,
-				})
-			end
+			local p = Instance.new("Part")
+			p.Name = "Wing_" .. (side == -1 and "L" or "R")
+			p.Anchored = true
+			p.CanCollide = false
+			p.CanQuery = false
+			p.CanTouch = false
+			p.CastShadow = false
+			p.Massless = true
+			p.Transparency = 1
+			p.Size = Vector3.new(WING_SPAN, WING_HEIGHT, 0.02)
+			p.Parent = wingFolder
+			local fGui, fHalo, fGlow, fCore = makeWingGui(p, Enum.NormalId.Front, side)
+			local bGui, bHalo, bGlow, bCore = makeWingGui(p, Enum.NormalId.Back, side)
+			table.insert(wingParts, {
+				Part = p, Side = side,
+				FrontGui = fGui, BackGui = bGui,
+				FrontHalo = fHalo, BackHalo = bHalo,
+				FrontGlow = fGlow, BackGlow = bGlow,
+				FrontCore = fCore, BackCore = bCore,
+			})
 		end
-	end
-
-	local function wingPoint(ax, ay, az, rightV, upV, backV, side, out, lift, aft, foldRad, phase, flapAmt, sc)
-		local spanU = math.min(1, math.abs(out) / WING_SPAN)
-		local angle = foldRad + math.sin(phase - spanU * 0.90) * 0.17 * flapAmt * spanU
-		local cosA, sinA = math.cos(angle), math.sin(angle)
-		local oS, aS = out * sc, aft * sc
-		local rotOut = SHOULDER_SEP + oS * cosA - aS * sinA
-		local rotAft = oS * sinA + aS * cosA
-		local rotLift = lift * sc + math.sin(phase - spanU * 0.45) * 0.14 * flapAmt * sc * spanU
-		return Vector3.new(
-			ax + rightV.X * (side * rotOut) + upV.X * rotLift + backV.X * rotAft,
-			ay + rightV.Y * (side * rotOut) + upV.Y * rotLift + backV.Y * rotAft,
-			az + rightV.Z * (side * rotOut) + upV.Z * rotLift + backV.Z * rotAft
-		)
 	end
 
 	if RunService then
@@ -1357,7 +1341,6 @@ do
 				end
 			end
 
-			-- Attach directly to UpperTorso (R15) / Torso (R6) / root fallback
 			local torso
 			pcall(function()
 				torso = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or root
@@ -1382,60 +1365,72 @@ do
 			local flapSpeed = tonumber(BlueSix.Flags.Wing_FlapSpeed) or 1.8
 			local flapAmt = tonumber(BlueSix.Flags.Wing_FlapAmount) or 1.0
 			local sc = tonumber(BlueSix.Flags.Wing_Scale) or 1.05
-			local op = math.clamp(tonumber(BlueSix.Flags.Wing_Opacity) or 0.88, 0.15, 1)
-			local yOff = tonumber(BlueSix.Flags.Wing_YOffset) or 0.25
+			local op = math.clamp(tonumber(BlueSix.Flags.Wing_Opacity) or 0.92, 0.15, 1)
+			local bright = math.clamp(tonumber(BlueSix.Flags.Wing_Brightness) or 3.5, 1, 6)
+			local yOff = tonumber(BlueSix.Flags.Wing_YOffset) or 0.2
 			flapPhase += dt * flapSpeed * mult
 
-			local foldRad = 0.36 + math.sin(flapPhase) * 0.24 * flapAmt
+			local foldRad = 0.28 + math.sin(flapPhase) * 0.30 * flapAmt
+			local liftWave = math.sin(flapPhase - 0.5) * 0.14 * flapAmt * sc
+			local tiltRad = math.cos(flapPhase) * 0.08 * flapAmt
 			local img = resolveWingImage(BlueSix.Flags.Wing_Style or "Angel") or ""
 			local col = BlueSix.Flags.Wing_UseTheme ~= false and BlueSix.Theme.Accent
 				or ((typeof(BlueSix.Flags.Wing_Color) == "Color3") and BlueSix.Flags.Wing_Color or Color3.fromRGB(139, 92, 246))
-			local darkCol = Color3.new(col.R * 0.32, col.G * 0.32, col.B * 0.32)
+			local coreCol = Color3.new(
+				col.R * 0.55 + 0.45,
+				col.G * 0.55 + 0.45,
+				col.B * 0.55 + 0.45
+			)
 
 			pcall(function()
 				local cf = torso.CFrame
 				local rightV = cf.RightVector
 				local upV = cf.UpVector
 				local backV = -cf.LookVector
-				local backDist = (torso.Size and torso.Size.Z or 1) * 0.5 + 0.14
-				local anchor = cf.Position + backV * backDist + upV * yOff
-				local ax, ay, az = anchor.X, anchor.Y, anchor.Z
-				local stripW = (WING_SPAN / STRIPS) * sc * 1.04 -- tiny overlap removes subpixel seams
+				-- Flush right against the back of the torso
+				local backDist = (torso.Size and torso.Size.Z or 1) * 0.5 + 0.02
+				local anchor = cf.Position + backV * backDist + upV * (yOff + liftWave)
+				local w = WING_SPAN * sc
 				local h = WING_HEIGHT * sc
+				local halfW = w * 0.5
+				local cosA, sinA = math.cos(foldRad), math.sin(foldRad)
 
-				for _, st in ipairs(wingStrips) do
-					local i, side = st.Index, st.Side
-					local u0 = i / STRIPS
-					local u1 = (i + 1) / STRIPS
-					local out0, out1 = u0 * WING_SPAN, u1 * WING_SPAN
-					local aft0, aft1 = u0 * u0 * 0.58, u1 * u1 * 0.58
-
-					local p0 = wingPoint(ax, ay, az, rightV, upV, backV, side, out0, 0, aft0, foldRad, flapPhase, flapAmt, sc)
-					local p1 = wingPoint(ax, ay, az, rightV, upV, backV, side, out1, 0, aft1, foldRad, flapPhase, flapAmt, sc)
-					local mid = (p0 + p1) * 0.5
-					local chord = p1 - p0
-					local spanDir = chord.Magnitude > 0.001 and chord.Unit or rightV
-					local sRight = (side == 1) and spanDir or -spanDir
+				for _, wp in ipairs(wingParts) do
+					local side = wp.Side
+					local dirOut = rightV * (side * cosA) + backV * sinA
+					local center = anchor + rightV * (side * SHOULDER_SEP) + dirOut * halfW
+					local sRight = (side == 1) and dirOut or -dirOut
 					local sBack = sRight:Cross(upV)
 					sBack = sBack.Magnitude > 0.001 and sBack.Unit or backV
+					local baseCF = CFrame.fromMatrix(center, sRight, upV, sBack)
+					local finalCF = baseCF * CFrame.Angles(0, 0, side * tiltRad)
 
-					st.Part.Size = Vector3.new(math.max(stripW, chord.Magnitude * 1.04), h, 0.02)
-					st.Part.CFrame = CFrame.fromMatrix(mid, sRight, upV, sBack)
+					wp.Part.Size = Vector3.new(w, h, 0.02)
+					wp.Part.CFrame = finalCF
 
-					st.FrontDark.Image = img
-					st.BackDark.Image = img
-					st.FrontGlow.Image = img
-					st.BackGlow.Image = img
+					wp.FrontGui.Brightness = bright
+					wp.BackGui.Brightness = bright
 
-					st.FrontDark.ImageColor3 = darkCol
-					st.BackDark.ImageColor3 = darkCol
-					st.FrontDark.ImageTransparency = 1 - op * 0.55
-					st.BackDark.ImageTransparency = 1 - op * 0.55
+					wp.FrontHalo.Image = img
+					wp.BackHalo.Image = img
+					wp.FrontHalo.ImageColor3 = col
+					wp.BackHalo.ImageColor3 = col
+					wp.FrontHalo.ImageTransparency = 1 - op * 0.36
+					wp.BackHalo.ImageTransparency = 1 - op * 0.36
 
-					st.FrontGlow.ImageColor3 = col
-					st.BackGlow.ImageColor3 = col
-					st.FrontGlow.ImageTransparency = 1 - op
-					st.BackGlow.ImageTransparency = 1 - op
+					wp.FrontGlow.Image = img
+					wp.BackGlow.Image = img
+					wp.FrontGlow.ImageColor3 = col
+					wp.BackGlow.ImageColor3 = col
+					wp.FrontGlow.ImageTransparency = 1 - op
+					wp.BackGlow.ImageTransparency = 1 - op
+
+					wp.FrontCore.Image = img
+					wp.BackCore.Image = img
+					wp.FrontCore.ImageColor3 = coreCol
+					wp.BackCore.ImageColor3 = coreCol
+					wp.FrontCore.ImageTransparency = 1 - op * 0.32
+					wp.BackCore.ImageTransparency = 1 - op * 0.32
 				end
 			end)
 		end)
