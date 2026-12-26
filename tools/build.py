@@ -342,6 +342,49 @@ def build_halos():
     print(f"  halos   : {count} normalized -> assets/vfx")
 
 
+NATURE_SRC = os.path.join(ROOT, "VFX PACK - BlueSix", "08_Snow_Nature")
+
+
+def build_weather():
+    os.makedirs(VFX_DIR, exist_ok=True)
+    mapping = {
+        "fx_snow1": "snow_01.png",
+        "fx_snow2": "snow_02.png",
+        "fx_snow3": "snow_03.png",
+        "fx_leaf": "leaf_01.png",
+        "fx_flower": "flower_01.png",
+        "fx_firefly": "firefly_01.png",
+    }
+    count = 0
+    for out_name, fn in mapping.items():
+        src = os.path.join(NATURE_SRC, fn)
+        if not os.path.exists(src):
+            continue
+        im = Image.open(src).convert("RGBA").resize((128, 128), Image.LANCZOS)
+        r, g, b, a = im.split()
+        px_r, px_g, px_b, px_a = r.load(), g.load(), b.load(), a.load()
+        out = Image.new("RGBA", (128, 128), (0, 0, 0, 0))
+        px_o = out.load()
+        peak = 1
+        for y in range(128):
+            for x in range(128):
+                if px_a[x, y] > 16:
+                    lum = int(0.299 * px_r[x, y] + 0.587 * px_g[x, y] + 0.114 * px_b[x, y])
+                    if lum > peak:
+                        peak = lum
+        scale = 255.0 / max(peak, 64)
+        for y in range(128):
+            for x in range(128):
+                al = px_a[x, y]
+                if al > 0:
+                    lum = 0.299 * px_r[x, y] + 0.587 * px_g[x, y] + 0.114 * px_b[x, y]
+                    v = int(min(255, max(0, (lum * scale) ** 0.72 * (255 ** 0.28))))
+                    px_o[x, y] = (v, v, v, al)
+        out.save(os.path.join(VFX_DIR, out_name + ".png"), optimize=True)
+        count += 1
+    print(f"  weather : {count} normalized -> assets/vfx")
+
+
 def build_sfx():
     specs = {
         "hover":      _sweep(0.035, 1650, 1420, gain=0.14, attack=0.002, decay=11.0),
@@ -440,6 +483,7 @@ if __name__ == "__main__":
     build_pill_shadow()
     build_wings()
     build_halos()
+    build_weather()
     build_sfx()
     if "--assets-only" not in sys.argv:
         bundle()

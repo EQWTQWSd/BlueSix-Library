@@ -513,16 +513,38 @@ do
 
 	-- Save original Lighting / Camera FOV for clean restore
 	local origLighting = {}
+	local origAtmo = nil
+	local origAtmoProps = nil
+	local customAtmo = nil
+	local savedSkies = {}
+	local customSky = nil
+	local weatherPart, weatherEmitter = nil, nil
+
 	if Lighting then
 		pcall(function()
 			origLighting = {
 				Brightness     = Lighting.Brightness,
 				ClockTime      = Lighting.ClockTime,
+				FogStart       = Lighting.FogStart,
 				FogEnd         = Lighting.FogEnd,
+				FogColor       = Lighting.FogColor,
 				GlobalShadows  = Lighting.GlobalShadows,
 				Ambient        = Lighting.Ambient,
 				OutdoorAmbient = Lighting.OutdoorAmbient,
 			}
+		end)
+		pcall(function()
+			origAtmo = Lighting:FindFirstChildOfClass("Atmosphere")
+			if origAtmo then
+				origAtmoProps = {
+					Density = origAtmo.Density,
+					Offset  = origAtmo.Offset,
+					Color   = origAtmo.Color,
+					Decay   = origAtmo.Decay,
+					Glare   = origAtmo.Glare,
+					Haze    = origAtmo.Haze,
+				}
+			end
 		end)
 	end
 	local origCamFOV = 70
@@ -530,25 +552,210 @@ do
 		if workspace.CurrentCamera then origCamFOV = workspace.CurrentCamera.FieldOfView end
 	end)
 
-	local function applyFullbright(on)
-		if not Lighting then return end
+	local function ensureAtmo()
+		if not Lighting then return nil end
+		if origAtmo and origAtmo.Parent then return origAtmo end
+		if customAtmo and customAtmo.Parent then return customAtmo end
+		local ok, a = pcall(function()
+			local inst = Instance.new("Atmosphere")
+			inst.Name = "BlueSixAtmosphere"
+			inst.Density = 0.25
+			inst.Offset = 0
+			inst.Glare = 0
+			inst.Haze = 0
+			inst.Parent = Lighting
+			return inst
+		end)
+		if ok then customAtmo = a; return a end
+		return nil
+	end
+
+	local function restoreSky()
+		if customSky then pcall(function() customSky:Destroy() end); customSky = nil end
+		for _, rec in ipairs(savedSkies) do
+			pcall(function() if rec.inst and rec.parent then rec.inst.Parent = rec.parent end end)
+		end
+		table.clear(savedSkies)
+	end
+
+	local function stashExistingSkies()
+		if not Lighting or #savedSkies > 0 then return end
 		pcall(function()
-			if on then
-				Lighting.Brightness     = 2
-				Lighting.ClockTime      = 14
-				Lighting.FogEnd         = 1e5
-				Lighting.GlobalShadows  = false
-				Lighting.Ambient        = Color3.fromRGB(178, 178, 178)
-				Lighting.OutdoorAmbient = Color3.fromRGB(178, 178, 178)
-			else
-				for k, v in pairs(origLighting) do Lighting[k] = v end
+			for _, ch in ipairs(Lighting:GetChildren()) do
+				if ch:IsA("Sky") and ch ~= customSky then
+					table.insert(savedSkies, { inst = ch, parent = ch.Parent })
+					ch.Parent = nil
+				end
 			end
 		end)
 	end
 
+	local SKY_PRESETS = {
+		Sunset = { Time = 18.2, Color = Color3.fromRGB(255, 130, 88), Decay = Color3.fromRGB(90, 45, 95), Haze = 2.5, Glare = 0.6, Stars = 500 },
+		Night  = { Time = 0.5,  Color = Color3.fromRGB(36, 48, 92),   Decay = Color3.fromRGB(12, 16, 36), Haze = 1.2, Glare = 0,   Stars = 5000 },
+		Cyber  = { Time = 21.5, Color = Color3.fromRGB(130, 70, 255), Decay = Color3.fromRGB(20, 12, 55), Haze = 2.0, Glare = 0.4, Stars = 3000 },
+		Galaxy = { Time = 23.0, Color = Color3.fromRGB(70, 110, 255), Decay = Color3.fromRGB(40, 15, 70), Haze = 1.5, Glare = 0.2, Stars = 8000 },
+	}
+
+	local function applyWorldRender()
+		if not Lighting then return end
+		local fullbright = BlueSix.Flags.Fullbright == true
+		local customTimeOn = BlueSix.Flags.World_TimeEnabled == true
+		local skyTintOn = BlueSix.Flags.World_SkyTint == true
+		local skyCol = (typeof(BlueSix.Flags.World_SkyColor) == "Color3") and BlueSix.Flags.World_SkyColor or Color3.fromRGB(120, 165, 255)
+		local skyStyle = BlueSix.Flags.World_SkyStyle or "Default"
+		local customSkyId = tostring(BlueSix.Flags.World_SkyID or ""):gsub("%D", "")
+		local fogOn = BlueSix.Flags.World_FogEnabled == true
+		local fogCol = (typeof(BlueSix.Flags.World_FogColor) == "Color3") and BlueSix.Flags.World_FogColor or Color3.fromRGB(180, 195, 225)
+		local fogDist = math.clamp(tonumber(BlueSix.Flags.World_FogDist) or 250, 20, 2000)
+
+		pcall(function()
+			-- Brightness / Ambient / Shadows
+			if fullbright then
+				Lighting.Brightness     = 2
+				Lighting.GlobalShadows  = false
+				Lighting.Ambient        = Color3.fromRGB(178, 178, 178)
+				Lighting.OutdoorAmbient = Color3.fromRGB(178, 178, 178)
+			else
+				Lighting.Brightness     = origLighting.Brightness
+				Lighting.GlobalShadows  = origLighting.GlobalShadows
+				Lighting.Ambient        = origLighting.Ambient
+				Lighting.OutdoorAmbient = skyTintOn and skyCol or origLighting.OutdoorAmbient
+			end
+
+			-- Time changer
+			local preset = SKY_PRESETS[skyStyle]
+			if customTimeOn then
+				Lighting.ClockTime = tonumber(BlueSix.Flags.World_Time) or 14
+			elseif preset then
+				Lighting.ClockTime = preset.Time
+			elseif fullbright then
+				Lighting.ClockTime = 14
+			else
+				Lighting.ClockTime = origLighting.ClockTime
+			end
+
+			-- Custom sky texture / preset
+			if skyStyle == "Custom ID" and customSkyId ~= "" then
+				stashExistingSkies()
+				if not customSky or not customSky.Parent then
+					customSky = Instance.new("Sky")
+					customSky.Name = "BlueSixSky"
+					customSky.Parent = Lighting
+				end
+				local uri = "rbxassetid://" .. customSkyId
+				customSky.SkyboxBk = uri
+				customSky.SkyboxDn = uri
+				customSky.SkyboxFt = uri
+				customSky.SkyboxLf = uri
+				customSky.SkyboxRt = uri
+				customSky.SkyboxUp = uri
+			elseif preset then
+				stashExistingSkies()
+				if not customSky or not customSky.Parent then
+					customSky = Instance.new("Sky")
+					customSky.Name = "BlueSixSky"
+					customSky.Parent = Lighting
+				end
+				customSky.StarCount = preset.Stars
+				customSky.CelestialBodiesShown = true
+			else
+				restoreSky()
+			end
+
+			-- Atmosphere (drives sky color + modern fog cleanly)
+			if skyTintOn or fogOn or preset then
+				local atmo = ensureAtmo()
+				if atmo then
+					if fogOn then
+						atmo.Color = fogCol
+						atmo.Decay = skyTintOn and skyCol or fogCol
+						atmo.Density = math.clamp(0.95 - (fogDist / 2000) * 0.72, 0.22, 0.92)
+						atmo.Haze = math.clamp(2.5 - (fogDist / 1200), 0.8, 3.0)
+					elseif skyTintOn then
+						atmo.Color = skyCol
+						atmo.Decay = Color3.new(skyCol.R * 0.45, skyCol.G * 0.45, skyCol.B * 0.45)
+						atmo.Density = 0.38
+						atmo.Haze = 2.0
+					elseif preset then
+						atmo.Color = preset.Color
+						atmo.Decay = preset.Decay
+						atmo.Density = 0.36
+						atmo.Haze = preset.Haze
+						atmo.Glare = preset.Glare
+					end
+				end
+			else
+				if customAtmo then pcall(function() customAtmo:Destroy() end); customAtmo = nil end
+				if origAtmo and origAtmo.Parent and origAtmoProps then
+					for k, v in pairs(origAtmoProps) do origAtmo[k] = v end
+				end
+			end
+
+			-- Legacy fog
+			if fogOn then
+				Lighting.FogColor = fogCol
+				Lighting.FogStart = 0
+				Lighting.FogEnd   = fogDist
+			elseif fullbright then
+				Lighting.FogEnd   = 1e5
+				Lighting.FogStart = origLighting.FogStart
+				Lighting.FogColor = origLighting.FogColor
+			else
+				Lighting.FogStart = origLighting.FogStart
+				Lighting.FogEnd   = origLighting.FogEnd
+				Lighting.FogColor = origLighting.FogColor
+			end
+		end)
+	end
+
+	local function destroyWeather()
+		if weatherPart then pcall(function() weatherPart:Destroy() end); weatherPart = nil end
+		weatherEmitter = nil
+	end
+
+	local function resolveWeatherIcon(style)
+		if style == "Snow 2" then return BlueSix:GetIcon("fx_snow2") end
+		if style == "Snow 3" then return BlueSix:GetIcon("fx_snow3") end
+		if style == "Leaves" then return BlueSix:GetIcon("fx_leaf") end
+		if style == "Flowers" then return BlueSix:GetIcon("fx_flower") end
+		if style == "Fireflies" then return BlueSix:GetIcon("fx_firefly") end
+		return BlueSix:GetIcon("fx_snow1")
+	end
+
+	local function ensureWeather()
+		local cam = workspace.CurrentCamera
+		local parentTarget = cam or workspace
+		if weatherPart and weatherPart.Parent == parentTarget and weatherEmitter then return end
+		destroyWeather()
+		local p = Instance.new("Part")
+		p.Name = "BlueSixWeather"
+		p.Anchored = true
+		p.CanCollide = false
+		p.CanQuery = false
+		p.CanTouch = false
+		p.CastShadow = false
+		p.Transparency = 1
+		p.Size = Vector3.new(64, 1, 64)
+		p.Parent = parentTarget
+		local em = Instance.new("ParticleEmitter")
+		em.EmissionDirection = Enum.NormalId.Bottom
+		em.LightInfluence = 0
+		em.LightEmission = 0.65
+		em.Lifetime = NumberRange.new(3.5, 5.5)
+		em.Speed = NumberRange.new(5, 11)
+		em.SpreadAngle = Vector2.new(25, 25)
+		em.Rotation = NumberRange.new(0, 360)
+		em.RotSpeed = NumberRange.new(-55, 55)
+		em.Size = NumberSequence.new(0.45)
+		em.Rate = 45
+		em.Parent = p
+		weatherPart, weatherEmitter = p, em
+	end
+
 	local World = Tabs.Vision:AddSection({ Name = "World", Side = "Right" })
 	World:AddToggle({ Name = "Fullbright", Flag = "Fullbright", Callback = function(v)
-		applyFullbright(v)
+		applyWorldRender()
 		logActivity("Fullbright -> " .. (v and "ON" or "OFF"), v and "success" or "info")
 	end })
 	World:AddSlider({ Name = "Field of view", Min = 30, Max = 120, Default = 70, Suffix = "°", Flag = "CamFOV", Callback = function(v)
@@ -558,8 +765,66 @@ do
 	end })
 	World:AddSlider({ Name = "Max distance", Min = 50, Max = 5000, Default = 1500, Increment = 50, Suffix = " studs", Flag = "ESP_Dist" })
 
+	local SkySec = Tabs.Vision:AddSection({ Name = "Sky & Time", Side = "Right" })
+	SkySec:AddToggle({ Name = "Sky color tint", Flag = "World_SkyTint", Callback = applyWorldRender })
+	SkySec:AddColorPicker({ Name = "Sky color", Default = Color3.fromRGB(120, 165, 255), Flag = "World_SkyColor", Callback = applyWorldRender })
+	SkySec:AddDropdown({ Name = "Sky style", Options = { "Default", "Sunset", "Night", "Cyber", "Galaxy", "Custom ID" }, Default = "Default", Flag = "World_SkyStyle", Callback = applyWorldRender })
+	SkySec:AddInput({ Name = "Custom Sky ID", Placeholder = "rbxassetid://", Numeric = true, Flag = "World_SkyID", Callback = applyWorldRender })
+	SkySec:AddToggle({ Name = "Time changer", Flag = "World_TimeEnabled", Callback = applyWorldRender })
+	SkySec:AddSlider({ Name = "Time", Min = 0, Max = 24, Default = 14, Increment = 0.25, Suffix = "h", Flag = "World_Time", Callback = applyWorldRender })
+
+	local AtmoSec = Tabs.Vision:AddSection({ Name = "Fog & Snow", Side = "Left" })
+	AtmoSec:AddToggle({ Name = "Fog", Flag = "World_FogEnabled", Callback = applyWorldRender })
+	AtmoSec:AddColorPicker({ Name = "Fog color", Default = Color3.fromRGB(180, 195, 225), Flag = "World_FogColor", Callback = applyWorldRender })
+	AtmoSec:AddSlider({ Name = "Fog distance", Min = 20, Max = 2000, Default = 250, Increment = 10, Suffix = " studs", Flag = "World_FogDist", Callback = applyWorldRender })
+	AtmoSec:AddToggle({ Name = "Snow / Weather", Flag = "World_SnowEnabled" })
+	AtmoSec:AddDropdown({ Name = "Weather style", Options = { "Snow 1", "Snow 2", "Snow 3", "Leaves", "Flowers", "Fireflies" }, Default = "Snow 1", Flag = "World_SnowStyle" })
+	AtmoSec:AddColorPicker({ Name = "Snow color", Default = Color3.fromRGB(235, 245, 255), Flag = "World_SnowColor" })
+	AtmoSec:AddSlider({ Name = "Snow density", Min = 10, Max = 160, Default = 50, Increment = 5, Flag = "World_SnowRate" })
+
+	if RunService then
+		coreConnect(RunService.RenderStepped, function()
+			if BlueSix.Unloaded then return end
+			-- Keep custom time locked if map script tries to overwrite ClockTime
+			if BlueSix.Flags.World_TimeEnabled and Lighting then
+				pcall(function()
+					local want = tonumber(BlueSix.Flags.World_Time) or 14
+					if math.abs(Lighting.ClockTime - want) > 0.05 then
+						Lighting.ClockTime = want
+					end
+				end)
+			end
+			-- Snow / weather emitter follows above camera
+			if BlueSix.Flags.World_SnowEnabled then
+				local cam = workspace.CurrentCamera
+				if cam then
+					ensureWeather()
+					pcall(function()
+						local col = (typeof(BlueSix.Flags.World_SnowColor) == "Color3") and BlueSix.Flags.World_SnowColor or Color3.new(1, 1, 1)
+						weatherPart.CFrame = CFrame.new(cam.CFrame.Position + Vector3.new(0, 22, 0))
+						weatherEmitter.Texture = resolveWeatherIcon(BlueSix.Flags.World_SnowStyle or "Snow 1") or ""
+						weatherEmitter.Color = ColorSequence.new(col)
+						weatherEmitter.Rate = tonumber(BlueSix.Flags.World_SnowRate) or 50
+					end)
+				end
+			elseif weatherPart then
+				destroyWeather()
+			end
+		end)
+	end
+
 	CoreCleanup.RestoreWorld = function()
-		applyFullbright(false)
+		destroyWeather()
+		restoreSky()
+		if customAtmo then pcall(function() customAtmo:Destroy() end); customAtmo = nil end
+		if Lighting then
+			pcall(function()
+				for k, v in pairs(origLighting) do Lighting[k] = v end
+				if origAtmo and origAtmo.Parent and origAtmoProps then
+					for k, v in pairs(origAtmoProps) do origAtmo[k] = v end
+				end
+			end)
+		end
 		pcall(function()
 			if workspace.CurrentCamera then workspace.CurrentCamera.FieldOfView = origCamFOV end
 		end)
