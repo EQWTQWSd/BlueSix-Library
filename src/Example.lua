@@ -1211,7 +1211,7 @@ do
 	DynSec:AddSlider({ Name = "Flap amount", Min = 0, Max = 2, Default = 1.0, Increment = 0.05, Flag = "Wing_FlapAmount" })
 	DynSec:AddSlider({ Name = "Opacity", Min = 0.15, Max = 1.0, Default = 0.95, Increment = 0.02, Flag = "Wing_Opacity" })
 	DynSec:AddSlider({ Name = "Neon glow", Min = 1.0, Max = 10.0, Default = 5.0, Increment = 0.1, Flag = "Wing_Brightness" })
-	DynSec:AddSlider({ Name = "Y offset", Min = -1.5, Max = 1.5, Default = 0.2, Increment = 0.05, Flag = "Wing_YOffset" })
+	DynSec:AddSlider({ Name = "Y offset", Min = -1.5, Max = 1.5, Default = 0.35, Increment = 0.05, Flag = "Wing_YOffset" })
 
 	-- Continuous 16-segment cubic Bézier Beam ribbon per wing:
 	-- zero strip seams, zero z-fighting, real dynamic bending & HDR additive Neon!
@@ -1247,6 +1247,7 @@ do
 		b.FaceCamera = false
 		b.TextureMode = Enum.TextureMode.Stretch
 		b.TextureLength = 1
+		b.TextureSpeed = 0 -- CRITICAL: default is 1.0 which scrolls & wraps the wing texture!
 		b.LightInfluence = 0
 		b.LightEmission = lightEmission
 		b.ZOffset = zOff
@@ -1338,7 +1339,7 @@ do
 			local sc = tonumber(BlueSix.Flags.Wing_Scale) or 1.05
 			local op = math.clamp(tonumber(BlueSix.Flags.Wing_Opacity) or 0.95, 0.15, 1)
 			local bright = math.clamp(tonumber(BlueSix.Flags.Wing_Brightness) or 5.0, 1, 10)
-			local yOff = tonumber(BlueSix.Flags.Wing_YOffset) or 0.2
+			local yOff = tonumber(BlueSix.Flags.Wing_YOffset) or 0.35
 			flapPhase += dt * flapSpeed * mult
 
 			local img = resolveWingImage(BlueSix.Flags.Wing_Style or "Angel") or ""
@@ -1373,7 +1374,7 @@ do
 					local side = wd.Side
 					local dirRoot = (rightV * (side * cosR) + backV * sinR).Unit
 					local dirTip = (rightV * (side * cosT) + backV * sinT).Unit
-					local tipPos = anchor + dirTip * span + upV * tipLift
+					local tipPos = anchor + dirTip * span + upV * (0.35 * sc + tipLift)
 
 					-- WorldAxis (X) controls Bézier tangent; WorldSecondaryAxis (Y) stays straight UP (+upV)
 					local z0 = dirRoot:Cross(upV)

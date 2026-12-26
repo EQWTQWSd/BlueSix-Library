@@ -288,11 +288,11 @@ def build_wings():
                     # Lift midtones slightly so Neon glow stays vivid and crisp
                     v = int(min(255, max(0, (lum * scale) ** 0.72 * (255 ** 0.28))))
                     px_o[x, y] = (v, v, v, al)
-        # Rotate 90° clockwise for Roblox Beam UV:
-        # Original LEFT (wing root/shoulder) -> TOP (Attachment0 on back)
+        # Rotate 90° clockwise + flip horizontally for Roblox Beam UV:
+        # Original LEFT (wing root/shoulder) -> TOP (Attachment0 on spine)
         # Original RIGHT (wing tip)          -> BOTTOM (Attachment1 flapping tip)
-        # Original TOP (upper feather edge)  -> RIGHT (+SecondaryAxis = UP)
-        out = out.transpose(Image.ROTATE_270)
+        # Original TOP (upper feathers)      -> LEFT (sweeps UP & OUTWARD in Roblox Beam)
+        out = out.transpose(Image.ROTATE_270).transpose(Image.FLIP_LEFT_RIGHT)
         out.save(os.path.join(VFX_DIR, name + ".png"), optimize=True)
         count += 1
     print(f"  wings   : {count} normalized -> assets/vfx")
