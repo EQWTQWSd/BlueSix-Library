@@ -33,8 +33,9 @@ local Tabs = {
 	Vision   = Window:AddTab({ Name = "Vision",      Icon = "vision",     Description = "ESP & visual settings" }),
 	Movement = Window:AddTab({ Name = "Movement",    Icon = "movement",   Description = "Character movement" }),
 	Music    = Window:AddTab({ Name = "Music",       Icon = "music",      Description = "Play your own soundtrack" }),
-	Players  = Window:AddTab({ Name = "Players",     Icon = "playerlist", Description = "Everyone in this server" }),
-	Logs     = Window:AddTab({ Name = "Logs",        Icon = "logs",       Description = "Script activity", Columns = 1 }),
+	Players  = Window:AddTab({ Name = "Players",        Icon = "playerlist", Description = "Everyone in this server" }),
+	Fashion  = Window:AddTab({ Name = "Custom Fashion", Icon = "fashion",    Description = "Dynamic body cosmetics" }),
+	Logs     = Window:AddTab({ Name = "Logs",           Icon = "logs",       Description = "Script activity", Columns = 1 }),
 	Server   = Window:AddTab({ Name = "Server Logs", Icon = "serverlogs", Description = "Joins, leaves and chat", Columns = 1 }),
 	Settings = Window:AddTab({ Name = "Settings",    Icon = "settings",   Description = "Customize BlueSix" }),
 }
@@ -1194,6 +1195,254 @@ do
 end
 
 ---------------------------------------------------------------------------
+-- Custom Fashion (Dynamic 4-strip curved Wings ported from BlueSix-Client NeonWings.java)
+---------------------------------------------------------------------------
+do
+	local WingsSec = Tabs.Fashion:AddSection({ Name = "Wings", Side = "Left" })
+	WingsSec:AddToggle({ Name = "Enabled", Description = "Dynamic animated wings on your back", Default = false, Flag = "Wing_Enabled", Callback = function(v)
+		logActivity("Wings -> " .. (v and "ON" or "OFF"), v and "success" or "info")
+	end })
+	WingsSec:AddDropdown({ Name = "Style", Options = { "Angel", "Dragon", "Bat" }, Default = "Angel", Flag = "Wing_Style" })
+	WingsSec:AddToggle({ Name = "Theme color", Description = "Sync wing tint with UI accent", Default = true, Flag = "Wing_UseTheme" })
+	WingsSec:AddColorPicker({ Name = "Wing color", Default = Color3.fromRGB(139, 92, 246), Flag = "Wing_Color" })
+	WingsSec:AddToggle({ Name = "First person", Description = "Keep visible when zoomed in", Default = false, Flag = "Wing_FirstPerson" })
+
+	local DynSec = Tabs.Fashion:AddSection({ Name = "Dynamics", Side = "Right" })
+	DynSec:AddSlider({ Name = "Scale", Min = 0.5, Max = 2.2, Default = 1.05, Increment = 0.05, Flag = "Wing_Scale" })
+	DynSec:AddSlider({ Name = "Flap speed", Min = 0, Max = 6, Default = 1.8, Increment = 0.1, Flag = "Wing_FlapSpeed" })
+	DynSec:AddSlider({ Name = "Flap amount", Min = 0, Max = 2, Default = 1.0, Increment = 0.05, Flag = "Wing_FlapAmount" })
+	DynSec:AddSlider({ Name = "Opacity", Min = 0.15, Max = 1.0, Default = 0.88, Increment = 0.02, Flag = "Wing_Opacity" })
+	DynSec:AddSlider({ Name = "Y offset", Min = -1.5, Max = 1.5, Default = 0.25, Increment = 0.05, Flag = "Wing_YOffset" })
+
+	-- Ported geometry constants (scaled cleanly from Minecraft blocks -> Roblox studs)
+	local STRIPS = 4
+	local TEX_SIZE = 256
+	local STRIP_PX = TEX_SIZE / STRIPS
+	local SHOULDER_SEP = 0.18
+	local WING_SPAN = 3.8
+	local WING_HEIGHT = 3.45
+
+	local wingFolder
+	local wingStrips = {} -- [1..8] = { Part, FrontDark, FrontGlow, BackDark, BackGlow, Side, Index }
+	local flapPhase = 0
+	local lastFrameTime = os.clock()
+
+	local function resolveWingImage(style)
+		if style == "Dragon" then return BlueSix:GetIcon("wing_dragon") end
+		if style == "Bat" then return BlueSix:GetIcon("wing_bat") end
+		return BlueSix:GetIcon("wing_angel")
+	end
+
+	local function destroyWings()
+		if wingFolder then
+			pcall(function() wingFolder:Destroy() end)
+			wingFolder = nil
+		end
+		table.clear(wingStrips)
+	end
+	CoreCleanup.DestroyWings = destroyWings
+
+	local function makeStripGui(part, face, side, stripIdx)
+		local sg = Instance.new("SurfaceGui")
+		sg.Face = face
+		sg.LightInfluence = 0
+		sg.AlwaysOnTop = false
+		sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+		sg.PixelsPerStud = 64
+		sg.Parent = part
+
+		-- Cross-product verified mirroring:
+		-- On Back face (+Z toward viewer behind player), right wing (side=+1) unflipped; left wing (side=-1) flipped.
+		-- On Front face (-Z toward viewer in front), left wing unflipped; right wing flipped.
+		local flip = (face == Enum.NormalId.Back and side == -1) or (face == Enum.NormalId.Front and side == 1)
+		local rectOff = Vector2.new(flip and ((stripIdx + 1) * STRIP_PX) or (stripIdx * STRIP_PX), 0)
+		local rectSize = Vector2.new(flip and -STRIP_PX or STRIP_PX, TEX_SIZE)
+
+		local dark = Instance.new("ImageLabel")
+		dark.Name = "Dark"
+		dark.BackgroundTransparency = 1
+		dark.Size = UDim2.fromScale(1, 1)
+		dark.ImageRectOffset = rectOff
+		dark.ImageRectSize = rectSize
+		dark.ZIndex = 1
+		dark.Parent = sg
+
+		local glow = Instance.new("ImageLabel")
+		glow.Name = "Glow"
+		glow.BackgroundTransparency = 1
+		glow.Size = UDim2.fromScale(1, 1)
+		glow.ImageRectOffset = rectOff
+		glow.ImageRectSize = rectSize
+		glow.ZIndex = 2
+		glow.Parent = sg
+		return dark, glow
+	end
+
+	local function ensureWings()
+		local cam = workspace.CurrentCamera
+		local parentTarget = cam or workspace
+		if wingFolder and wingFolder.Parent == parentTarget and #wingStrips == STRIPS * 2 then
+			return
+		end
+		destroyWings()
+		wingFolder = Instance.new("Folder")
+		wingFolder.Name = "BlueSixWings"
+		wingFolder.Parent = parentTarget
+		for _, side in ipairs({ -1, 1 }) do
+			for i = 0, STRIPS - 1 do
+				local p = Instance.new("Part")
+				p.Name = ("Wing_%s_%d"):format(side == -1 and "L" or "R", i)
+				p.Anchored = true
+				p.CanCollide = false
+				p.CanQuery = false
+				p.CanTouch = false
+				p.CastShadow = false
+				p.Massless = true
+				p.Transparency = 1
+				p.Size = Vector3.new(1, 1, 0.02)
+				p.Parent = wingFolder
+				local fDark, fGlow = makeStripGui(p, Enum.NormalId.Front, side, i)
+				local bDark, bGlow = makeStripGui(p, Enum.NormalId.Back, side, i)
+				table.insert(wingStrips, {
+					Part = p, Side = side, Index = i,
+					FrontDark = fDark, FrontGlow = fGlow,
+					BackDark = bDark, BackGlow = bGlow,
+				})
+			end
+		end
+	end
+
+	local function wingPoint(ax, ay, az, rightV, upV, backV, side, out, lift, aft, foldRad, phase, flapAmt, sc)
+		local spanU = math.min(1, math.abs(out) / WING_SPAN)
+		local angle = foldRad + math.sin(phase - spanU * 0.90) * 0.17 * flapAmt * spanU
+		local cosA, sinA = math.cos(angle), math.sin(angle)
+		local oS, aS = out * sc, aft * sc
+		local rotOut = SHOULDER_SEP + oS * cosA - aS * sinA
+		local rotAft = oS * sinA + aS * cosA
+		local rotLift = lift * sc + math.sin(phase - spanU * 0.45) * 0.14 * flapAmt * sc * spanU
+		return Vector3.new(
+			ax + rightV.X * (side * rotOut) + upV.X * rotLift + backV.X * rotAft,
+			ay + rightV.Y * (side * rotOut) + upV.Y * rotLift + backV.Y * rotAft,
+			az + rightV.Z * (side * rotOut) + upV.Z * rotLift + backV.Z * rotAft
+		)
+	end
+
+	if RunService then
+		coreConnect(RunService.RenderStepped, function()
+			if BlueSix.Unloaded then return end
+			local now = os.clock()
+			local dt = math.min(0.08, math.max(0, now - lastFrameTime))
+			lastFrameTime = now
+
+			if not (isMasterOn() and BlueSix.Flags.Wing_Enabled == true) then
+				if wingFolder then destroyWings() end
+				return
+			end
+
+			local char, hum, root = getCharParts(LocalPlayer)
+			local cam = workspace.CurrentCamera
+			if not (char and hum and root and cam) then
+				if wingFolder then destroyWings() end
+				return
+			end
+
+			-- Hide in first-person unless toggled ON
+			local head
+			pcall(function() head = char:FindFirstChild("Head") end)
+			if not BlueSix.Flags.Wing_FirstPerson and head then
+				local okFP, distCam = pcall(function() return (cam.CFrame.Position - head.Position).Magnitude end)
+				if okFP and distCam < 2.2 then
+					if wingFolder then destroyWings() end
+					return
+				end
+			end
+
+			-- Attach directly to UpperTorso (R15) / Torso (R6) / root fallback
+			local torso
+			pcall(function()
+				torso = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or root
+			end)
+			if not torso then return end
+
+			ensureWings()
+
+			-- Dynamic flap speed multiplier matching BlueSix-Client NeonWings
+			local mult = 1.0
+			pcall(function()
+				local vel = root.AssemblyLinearVelocity
+				local horizSpd = math.sqrt(vel.X * vel.X + vel.Z * vel.Z)
+				if BlueSix.Flags.Fly then
+					mult = 2.1
+				elseif hum.FloorMaterial == Enum.Material.Air then
+					mult = 1.75
+				elseif horizSpd > 18 then
+					mult = 1.40
+				end
+			end)
+			local flapSpeed = tonumber(BlueSix.Flags.Wing_FlapSpeed) or 1.8
+			local flapAmt = tonumber(BlueSix.Flags.Wing_FlapAmount) or 1.0
+			local sc = tonumber(BlueSix.Flags.Wing_Scale) or 1.05
+			local op = math.clamp(tonumber(BlueSix.Flags.Wing_Opacity) or 0.88, 0.15, 1)
+			local yOff = tonumber(BlueSix.Flags.Wing_YOffset) or 0.25
+			flapPhase += dt * flapSpeed * mult
+
+			local foldRad = 0.36 + math.sin(flapPhase) * 0.24 * flapAmt
+			local img = resolveWingImage(BlueSix.Flags.Wing_Style or "Angel") or ""
+			local col = BlueSix.Flags.Wing_UseTheme ~= false and BlueSix.Theme.Accent
+				or ((typeof(BlueSix.Flags.Wing_Color) == "Color3") and BlueSix.Flags.Wing_Color or Color3.fromRGB(139, 92, 246))
+			local darkCol = Color3.new(col.R * 0.32, col.G * 0.32, col.B * 0.32)
+
+			pcall(function()
+				local cf = torso.CFrame
+				local rightV = cf.RightVector
+				local upV = cf.UpVector
+				local backV = -cf.LookVector
+				local backDist = (torso.Size and torso.Size.Z or 1) * 0.5 + 0.14
+				local anchor = cf.Position + backV * backDist + upV * yOff
+				local ax, ay, az = anchor.X, anchor.Y, anchor.Z
+				local stripW = (WING_SPAN / STRIPS) * sc * 1.04 -- tiny overlap removes subpixel seams
+				local h = WING_HEIGHT * sc
+
+				for _, st in ipairs(wingStrips) do
+					local i, side = st.Index, st.Side
+					local u0 = i / STRIPS
+					local u1 = (i + 1) / STRIPS
+					local out0, out1 = u0 * WING_SPAN, u1 * WING_SPAN
+					local aft0, aft1 = u0 * u0 * 0.58, u1 * u1 * 0.58
+
+					local p0 = wingPoint(ax, ay, az, rightV, upV, backV, side, out0, 0, aft0, foldRad, flapPhase, flapAmt, sc)
+					local p1 = wingPoint(ax, ay, az, rightV, upV, backV, side, out1, 0, aft1, foldRad, flapPhase, flapAmt, sc)
+					local mid = (p0 + p1) * 0.5
+					local chord = p1 - p0
+					local spanDir = chord.Magnitude > 0.001 and chord.Unit or rightV
+					local sRight = (side == 1) and spanDir or -spanDir
+					local sBack = sRight:Cross(upV)
+					sBack = sBack.Magnitude > 0.001 and sBack.Unit or backV
+
+					st.Part.Size = Vector3.new(math.max(stripW, chord.Magnitude * 1.04), h, 0.02)
+					st.Part.CFrame = CFrame.fromMatrix(mid, sRight, upV, sBack)
+
+					st.FrontDark.Image = img
+					st.BackDark.Image = img
+					st.FrontGlow.Image = img
+					st.BackGlow.Image = img
+
+					st.FrontDark.ImageColor3 = darkCol
+					st.BackDark.ImageColor3 = darkCol
+					st.FrontDark.ImageTransparency = 1 - op * 0.55
+					st.BackDark.ImageTransparency = 1 - op * 0.55
+
+					st.FrontGlow.ImageColor3 = col
+					st.BackGlow.ImageColor3 = col
+					st.FrontGlow.ImageTransparency = 1 - op
+					st.BackGlow.ImageTransparency = 1 - op
+				end
+			end)
+		end)
+	end
+end
+
+---------------------------------------------------------------------------
 -- Logs / Server logs
 ---------------------------------------------------------------------------
 do
@@ -1667,6 +1916,7 @@ do
 		if CoreCleanup.StopSpectate then pcall(CoreCleanup.StopSpectate) end
 		if CoreCleanup.ClearESP then pcall(CoreCleanup.ClearESP) end
 		if CoreCleanup.ClearTargetHL then pcall(CoreCleanup.ClearTargetHL) end
+		if CoreCleanup.DestroyWings then pcall(CoreCleanup.DestroyWings) end
 		if CoreCleanup.FovGui then pcall(function() CoreCleanup.FovGui:Destroy() end) end
 		if CoreCleanup.EspGui then pcall(function() CoreCleanup.EspGui:Destroy() end) end
 		if CoreCleanup.MusicSound then pcall(function() CoreCleanup.MusicSound:Destroy() end) end

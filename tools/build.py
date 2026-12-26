@@ -92,6 +92,9 @@ ICONS = {
     "settings": f"""
         <path d="{gear_path()}"/>
         <circle cx="12" cy="12" r="3.1"/>""",
+    "fashion": """
+        <path d="M12 3l1.9 5.3L19 10.2l-5.1 1.9L12 17.5l-1.9-5.4L5 10.2l5.1-1.9z"/>
+        <path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>""",
 }
 
 
@@ -234,6 +237,45 @@ def _chime(notes, dur, gain=0.35, attack=0.004, decay=5.0):
     return out
 
 
+VFX_SRC = os.path.join(ROOT, "VFX PACK - BlueSix", "06_Wings_Feathers")
+VFX_DIR = os.path.join(ASSETS, "vfx")
+
+
+def build_wings():
+    os.makedirs(VFX_DIR, exist_ok=True)
+    names = ("wing_angel", "wing_dragon", "wing_bat")
+    count = 0
+    for name in names:
+        src = os.path.join(VFX_SRC, name + ".png")
+        if not os.path.exists(src):
+            continue
+        im = Image.open(src).convert("RGBA").resize((256, 256), Image.LANCZOS)
+        r, g, b, a = im.split()
+        # Convert to normalized white/silver luminance preserving alpha so ImageColor3 tints cleanly
+        px_r, px_g, px_b, px_a = r.load(), g.load(), b.load(), a.load()
+        out = Image.new("RGBA", im.size, (0, 0, 0, 0))
+        px_o = out.load()
+        # Find peak luminance to normalize cleanly
+        peak = 1
+        for y in range(256):
+            for x in range(256):
+                if px_a[x, y] > 16:
+                    lum = int(0.299 * px_r[x, y] + 0.587 * px_g[x, y] + 0.114 * px_b[x, y])
+                    if lum > peak:
+                        peak = lum
+        scale = 255.0 / max(peak, 64)
+        for y in range(256):
+            for x in range(256):
+                al = px_a[x, y]
+                if al > 0:
+                    lum = 0.299 * px_r[x, y] + 0.587 * px_g[x, y] + 0.114 * px_b[x, y]
+                    v = int(min(255, max(0, (lum * scale) ** 0.85 * (255 ** 0.15))))
+                    px_o[x, y] = (v, v, v, al)
+        out.save(os.path.join(VFX_DIR, name + ".png"), optimize=True)
+        count += 1
+    print(f"  wings   : {count} normalized -> assets/vfx")
+
+
 def build_sfx():
     specs = {
         "hover":      _sweep(0.035, 1650, 1420, gain=0.14, attack=0.002, decay=11.0),
@@ -264,6 +306,10 @@ def collect_assets():
     for fn in sorted(os.listdir(ICON_DIR)):
         if fn.lower().endswith(".png"):
             files[os.path.splitext(fn)[0]] = os.path.join(ICON_DIR, fn)
+    if os.path.isdir(VFX_DIR):
+        for fn in sorted(os.listdir(VFX_DIR)):
+            if fn.lower().endswith(".png"):
+                files[os.path.splitext(fn)[0]] = os.path.join(VFX_DIR, fn)
     data, h = {}, hashlib.sha1()
     for name, path in files.items():
         with open(path, "rb") as f:
@@ -326,6 +372,7 @@ if __name__ == "__main__":
     build_logo()
     build_shadow()
     build_pill_shadow()
+    build_wings()
     build_sfx()
     if "--assets-only" not in sys.argv:
         bundle()
