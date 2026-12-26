@@ -3602,21 +3602,17 @@ do
 	end })
 
 	local HomeAutoRun = Tabs.Home:AddSection({ Name = "Auto Run", Side = "Left" })
-	local homeHopToggle = HomeAutoRun:AddToggle({
+	HomeAutoRun:AddToggle({
 		Name = "Auto run on hop",
 		Description = "Re-execute via queue_on_teleport",
 		Default = true,
+		Flag = "AutoRun_Hop",
 		Callback = function(v)
-			if BlueSix.Options.AutoRun_Hop then
-				BlueSix:SetFlag("AutoRun_Hop", v)
-			elseif CoreCleanup.SyncAutoRunHop then
+			if not BlueSix._LoadingConfig and CoreCleanup.SyncAutoRunHop then
 				CoreCleanup.SyncAutoRunHop(v)
 			end
 		end,
 	})
-	BlueSix:OnFlagChanged("AutoRun_Hop", function(v)
-		if homeHopToggle:Get() ~= (v and true or false) then homeHopToggle:Set(v and true or false, true) end
-	end)
 	HomeAutoRun:AddButton({
 		Name = "Copy AutoExec loader",
 		Callback = function()
@@ -3663,55 +3659,37 @@ do
 		BlueSix:Notify({ Title = "Panic", Content = "All features disabled", Duration = 2.5, Sound = "error" })
 	end })
 
-	local homeToggleKey = Quick:AddKeybind({
+	Quick:AddKeybind({
 		Name = "Toggle UI",
 		Default = BlueSix.ToggleKey,
 		ShowMode = false,
+		Flag = "UI_ToggleKey",
 		Callback = function(k)
-			if BlueSix.Options.UI_ToggleKey then
-				BlueSix:SetFlag("UI_ToggleKey", k)
-			else
-				BlueSix.ToggleKey = k
-			end
+			BlueSix.ToggleKey = k
 		end,
 	})
-	CoreCleanup.SyncHomeToggleKey = function(k)
-		if homeToggleKey:Get() ~= k then homeToggleKey:Set(k, true) end
-	end
 
 	local Preview = Tabs.Home:AddSection({ Name = "Controls preview", Side = "Right" })
-	local homeOpacity = Preview:AddSlider({
+	Preview:AddSlider({
 		Name = "Glass opacity",
 		Min = 0,
 		Max = 100,
 		Default = math.floor((1 - BlueSix.Theme.GlassTransparency) * 100),
 		Suffix = "%",
+		Flag = "UI_Opacity",
 		Callback = function(v)
-			if BlueSix.Options.UI_Opacity then
-				BlueSix:SetFlag("UI_Opacity", v)
-			else
-				BlueSix:SetTheme({ GlassTransparency = 1 - v / 100 })
-			end
+			BlueSix:SetTheme({ GlassTransparency = 1 - v / 100 })
 		end,
 	})
-	BlueSix:OnFlagChanged("UI_Opacity", function(v)
-		if homeOpacity:Get() ~= v then homeOpacity:Set(v, true) end
-	end)
-	local homeBlur = Preview:AddToggle({
+	Preview:AddToggle({
 		Name = "Acrylic blur",
 		Description = "Needs graphics quality 8+",
 		Default = BlueSix.BlurEnabled,
+		Flag = "UI_Blur",
 		Callback = function(v)
-			if BlueSix.Options.UI_Blur then
-				BlueSix:SetFlag("UI_Blur", v)
-			else
-				BlueSix:SetBlur(v)
-			end
+			BlueSix:SetBlur(v)
 		end,
 	})
-	BlueSix:OnFlagChanged("UI_Blur", function(v)
-		if homeBlur:Get() ~= (v and true or false) then homeBlur:Set(v and true or false, true) end
-	end)
 end
 
 -- Aim
@@ -9022,16 +9000,6 @@ do
 	Look:AddColorPicker({ Name = "Accent color", Default = Color3.fromRGB(255, 255, 255), Flag = "UI_Accent", Callback = function(c)
 		BlueSix:SetTheme({ Accent = c, Glow = c })
 	end })
-	Look:AddToggle({ Name = "Acrylic blur", Description = "Needs graphics quality 8+", Default = BlueSix.BlurEnabled, Flag = "UI_Blur", Callback = function(v)
-		BlueSix:SetBlur(v)
-	end })
-	Look:AddSlider({ Name = "Glass opacity", Min = 0, Max = 100, Default = math.floor((1 - BlueSix.Theme.GlassTransparency) * 100), Suffix = "%", Flag = "UI_Opacity", Callback = function(v)
-		BlueSix:SetTheme({ GlassTransparency = 1 - v / 100 })
-	end })
-	Look:AddKeybind({ Name = "Toggle UI", Default = BlueSix.ToggleKey, ShowMode = false, Flag = "UI_ToggleKey", Callback = function(k)
-		BlueSix.ToggleKey = k
-		if CoreCleanup.SyncHomeToggleKey then CoreCleanup.SyncHomeToggleKey(k) end
-	end })
 	Look:AddInput({ Name = "Nickname", Placeholder = "Shown in the status bar", Flag = "Nickname", Callback = function(v)
 		Window:SetStatus(v ~= "" and v or "Ready")
 	end })
@@ -9366,15 +9334,6 @@ do
 
 		local AutoRunSec = Tabs.Settings:AddSection({ Name = "Auto Run", Side = "Right" })
 		AutoRunSec:AddToggle({
-			Name = "Auto run on hop",
-			Description = "Re-execute BlueSix after server hop / teleport",
-			Default = true,
-			Flag = "AutoRun_Hop",
-			Callback = function(v)
-				if not BlueSix._LoadingConfig then syncHopAutoRun(v) end
-			end,
-		})
-		AutoRunSec:AddToggle({
 			Name = "Auto run scripts",
 			Description = "Run .lua files in BlueSix/autorun on startup",
 			Default = true,
@@ -9390,11 +9349,6 @@ do
 					syncHopAutoRun(BlueSix.Flags.AutoRun_Hop ~= false, true)
 				end
 			end,
-		})
-		AutoRunSec:AddButton({
-			Name = "Copy AutoExec loader",
-			Description = "Copies & saves BlueSix_AutoExec.lua for autoexec",
-			Callback = copyAutoExecLoader,
 		})
 		AutoRunSec:AddButton({
 			Name = "Run autorun folder",
