@@ -1420,12 +1420,15 @@ do
 		logActivity("Halo God -> " .. (v and "ON" or "OFF"), v and "success" or "info")
 	end })
 	HaloSec:AddDropdown({ Name = "Style", Options = { "God", "Celestial", "Sigil", "Aura", "Ring" }, Default = "God", Flag = "Halo_Style" })
+	HaloSec:AddDropdown({ Name = "Location", Options = { "Head", "Back" }, Default = "Head", Flag = "Halo_Location" })
 	HaloSec:AddColorPicker({ Name = "Halo color", Default = Color3.fromRGB(255, 220, 110), Flag = "Halo_Color" })
 	HaloSec:AddToggle({ Name = "Double ring", Description = "Counter-rotating inner sacred ring", Default = true, Flag = "Halo_Double" })
 
 	local HaloDyn = Tabs.Fashion:AddSection({ Name = "Halo Dynamics", Side = "Right" })
 	HaloDyn:AddSlider({ Name = "Scale", Min = 0.5, Max = 2.5, Default = 1.0, Increment = 0.05, Flag = "Halo_Scale" })
-	HaloDyn:AddSlider({ Name = "Height", Min = 0.2, Max = 3.0, Default = 1.15, Increment = 0.05, Flag = "Halo_Height" })
+	HaloDyn:AddSlider({ Name = "Offset X", Min = -3.0, Max = 3.0, Default = 0, Increment = 0.05, Flag = "Halo_OffsetX" })
+	HaloDyn:AddSlider({ Name = "Height (Y)", Min = -3.0, Max = 4.0, Default = 1.15, Increment = 0.05, Flag = "Halo_Height" })
+	HaloDyn:AddSlider({ Name = "Offset Z", Min = -3.0, Max = 3.0, Default = 0, Increment = 0.05, Flag = "Halo_OffsetZ" })
 	HaloDyn:AddSlider({ Name = "Spin speed", Min = -4.0, Max = 4.0, Default = 0.9, Increment = 0.1, Flag = "Halo_Spin" })
 	HaloDyn:AddSlider({ Name = "Tilt", Min = -180, Max = 180, Default = 0, Increment = 1, Suffix = "°", Flag = "Halo_Tilt" })
 	HaloDyn:AddSlider({ Name = "Roll", Min = -180, Max = 180, Default = 0, Increment = 1, Suffix = "°", Flag = "Halo_Roll" })
@@ -1535,14 +1538,23 @@ do
 				return
 			end
 
-			local head
-			pcall(function() head = char:FindFirstChild("Head") or root end)
-			if not head then return end
+			local loc = BlueSix.Flags.Halo_Location or "Head"
+			local anchorPart
+			pcall(function()
+				if loc == "Back" then
+					anchorPart = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or root
+				else
+					anchorPart = char:FindFirstChild("Head") or root
+				end
+			end)
+			if not anchorPart then return end
 
 			ensureHalo()
 
 			local sc = tonumber(BlueSix.Flags.Halo_Scale) or 1.0
+			local offX = tonumber(BlueSix.Flags.Halo_OffsetX) or 0
 			local height = tonumber(BlueSix.Flags.Halo_Height) or 1.15
+			local offZ = tonumber(BlueSix.Flags.Halo_OffsetZ) or 0
 			local spinSpd = tonumber(BlueSix.Flags.Halo_Spin) or 0.9
 			local tiltDeg = tonumber(BlueSix.Flags.Halo_Tilt) or 0
 			local rollDeg = tonumber(BlueSix.Flags.Halo_Roll) or 0
@@ -1562,8 +1574,11 @@ do
 			local coreCol = Color3.new(col.R * 0.32 + 0.68, col.G * 0.32 + 0.68, col.B * 0.32 + 0.68)
 
 			pcall(function()
-				local basePos = head.Position + Vector3.new(0, height + bob, 0)
-				local baseRot = CFrame.Angles(math.rad(tiltDeg), math.rad(rotDeg), math.rad(rollDeg))
+				local cf = anchorPart.CFrame
+				local rightV, upV, backV = cf.RightVector, cf.UpVector, -cf.LookVector
+				local basePos = cf.Position + rightV * offX + upV * (height + bob) + backV * offZ
+				local localBasis = (loc == "Back") and (cf - cf.Position) or CFrame.new()
+				local baseRot = localBasis * CFrame.Angles(math.rad(tiltDeg), math.rad(rotDeg), math.rad(rollDeg))
 				local headYaw = CFrame.new(basePos) * baseRot
 
 				-- Layer 1: Outer sacred halo
@@ -1587,8 +1602,7 @@ do
 				if doubleOn then
 					local innerSize = 3.55 * sc
 					inn.Part.Size = Vector3.new(innerSize, 0.02, innerSize)
-					inn.Part.CFrame = CFrame.new(basePos + Vector3.new(0, 0.14 * sc, 0))
-						* baseRot * CFrame.Angles(0, -haloSpin * 1.35, 0)
+					inn.Part.CFrame = headYaw * CFrame.new(0, 0.14 * sc, 0) * CFrame.Angles(0, -haloSpin * 1.35, 0)
 					inn.TopGui.Brightness = bright * 0.9
 					inn.BotGui.Brightness = bright * 0.9
 					inn.TopGlow.Image = innerImg; inn.BotGlow.Image = innerImg
