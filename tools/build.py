@@ -300,6 +300,48 @@ def build_wings():
     print(f"  wings   : {count} normalized -> assets/vfx")
 
 
+RING_SRC = os.path.join(ROOT, "VFX PACK - BlueSix", "01_Rings_Magic")
+
+
+def build_halos():
+    os.makedirs(VFX_DIR, exist_ok=True)
+    mapping = {
+        "halo_ring": "circle_01.png",
+        "halo_aura": "circle_02.png",
+        "halo_god": "magic_02.png",
+        "halo_celestial": "magic_04.png",
+        "halo_sigil": "magic_05.png",
+    }
+    count = 0
+    for out_name, fn in mapping.items():
+        src = os.path.join(RING_SRC, fn)
+        if not os.path.exists(src):
+            continue
+        im = Image.open(src).convert("RGBA").resize((256, 256), Image.LANCZOS)
+        r, g, b, a = im.split()
+        px_r, px_g, px_b, px_a = r.load(), g.load(), b.load(), a.load()
+        out = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
+        px_o = out.load()
+        peak = 1
+        for y in range(256):
+            for x in range(256):
+                if px_a[x, y] > 16:
+                    lum = int(0.299 * px_r[x, y] + 0.587 * px_g[x, y] + 0.114 * px_b[x, y])
+                    if lum > peak:
+                        peak = lum
+        scale = 255.0 / max(peak, 64)
+        for y in range(256):
+            for x in range(256):
+                al = px_a[x, y]
+                if al > 0:
+                    lum = 0.299 * px_r[x, y] + 0.587 * px_g[x, y] + 0.114 * px_b[x, y]
+                    v = int(min(255, max(0, (lum * scale) ** 0.72 * (255 ** 0.28))))
+                    px_o[x, y] = (v, v, v, al)
+        out.save(os.path.join(VFX_DIR, out_name + ".png"), optimize=True)
+        count += 1
+    print(f"  halos   : {count} normalized -> assets/vfx")
+
+
 def build_sfx():
     specs = {
         "hover":      _sweep(0.035, 1650, 1420, gain=0.14, attack=0.002, decay=11.0),
@@ -397,6 +439,7 @@ if __name__ == "__main__":
     build_shadow()
     build_pill_shadow()
     build_wings()
+    build_halos()
     build_sfx()
     if "--assets-only" not in sys.argv:
         bundle()

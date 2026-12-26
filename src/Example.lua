@@ -1413,6 +1413,190 @@ do
 			end)
 		end)
 	end
+
+	-- Halo God (double-sided HDR Neon spinning sacred rings above Head) -----
+	local HaloSec = Tabs.Fashion:AddSection({ Name = "Halo God", Side = "Left" })
+	HaloSec:AddToggle({ Name = "Enabled", Description = "Sacred glowing halo above your head", Default = false, Flag = "Halo_Enabled", Callback = function(v)
+		logActivity("Halo God -> " .. (v and "ON" or "OFF"), v and "success" or "info")
+	end })
+	HaloSec:AddDropdown({ Name = "Style", Options = { "God", "Celestial", "Sigil", "Aura", "Ring" }, Default = "God", Flag = "Halo_Style" })
+	HaloSec:AddColorPicker({ Name = "Halo color", Default = Color3.fromRGB(255, 220, 110), Flag = "Halo_Color" })
+	HaloSec:AddToggle({ Name = "Double ring", Description = "Counter-rotating inner sacred ring", Default = true, Flag = "Halo_Double" })
+
+	local HaloDyn = Tabs.Fashion:AddSection({ Name = "Halo Dynamics", Side = "Right" })
+	HaloDyn:AddSlider({ Name = "Scale", Min = 0.5, Max = 2.5, Default = 1.0, Increment = 0.05, Flag = "Halo_Scale" })
+	HaloDyn:AddSlider({ Name = "Height", Min = 0.2, Max = 3.0, Default = 1.15, Increment = 0.05, Flag = "Halo_Height" })
+	HaloDyn:AddSlider({ Name = "Spin speed", Min = -4.0, Max = 4.0, Default = 0.9, Increment = 0.1, Flag = "Halo_Spin" })
+	HaloDyn:AddSlider({ Name = "Tilt", Min = -35, Max = 35, Default = 0, Increment = 1, Suffix = "°", Flag = "Halo_Tilt" })
+	HaloDyn:AddSlider({ Name = "Neon glow", Min = 1.0, Max = 10.0, Default = 5.5, Increment = 0.1, Flag = "Halo_Brightness" })
+	HaloDyn:AddSlider({ Name = "Opacity", Min = 0.15, Max = 1.0, Default = 0.95, Increment = 0.02, Flag = "Halo_Opacity" })
+
+	local haloFolder
+	local haloLayers = {} -- [1] = Outer, [2] = Inner
+	local haloSpin = 0
+	local haloBobPhase = 0
+	local haloLastTime = os.clock()
+
+	local function resolveHaloImage(style)
+		if style == "Celestial" then return BlueSix:GetIcon("halo_celestial") end
+		if style == "Sigil" then return BlueSix:GetIcon("halo_sigil") end
+		if style == "Aura" then return BlueSix:GetIcon("halo_aura") end
+		if style == "Ring" then return BlueSix:GetIcon("halo_ring") end
+		return BlueSix:GetIcon("halo_god")
+	end
+
+	local function destroyHalo()
+		if haloFolder then
+			pcall(function() haloFolder:Destroy() end)
+			haloFolder = nil
+		end
+		table.clear(haloLayers)
+	end
+	CoreCleanup.DestroyHalo = destroyHalo
+
+	local function makeHaloGui(part, face)
+		local sg = Instance.new("SurfaceGui")
+		sg.Face = face
+		sg.LightInfluence = 0
+		sg.Brightness = 5.5
+		sg.AlwaysOnTop = false
+		sg.ClipsDescendants = true
+		sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+		sg.PixelsPerStud = 64
+		sg.Parent = part
+
+		local function layer(name, scale, z)
+			local img = Instance.new("ImageLabel")
+			img.Name = name
+			img.BackgroundTransparency = 1
+			img.AnchorPoint = Vector2.new(0.5, 0.5)
+			img.Position = UDim2.fromScale(0.5, 0.5)
+			img.Size = UDim2.fromScale(scale, scale)
+			img.ScaleType = Enum.ScaleType.Fit
+			img.ZIndex = z
+			img.Parent = sg
+			return img
+		end
+		local halo = layer("Glow", 1.0, 1)
+		local core = layer("Core", 0.99, 2)
+		return sg, halo, core
+	end
+
+	local function ensureHalo()
+		local cam = workspace.CurrentCamera
+		local parentTarget = cam or workspace
+		if haloFolder and haloFolder.Parent == parentTarget and #haloLayers == 2 then
+			return
+		end
+		destroyHalo()
+		haloFolder = Instance.new("Folder")
+		haloFolder.Name = "BlueSixHalo"
+		haloFolder.Parent = parentTarget
+		for i = 1, 2 do
+			local p = Instance.new("Part")
+			p.Name = (i == 1) and "HaloOuter" or "HaloInner"
+			p.Anchored = true
+			p.CanCollide = false
+			p.CanQuery = false
+			p.CanTouch = false
+			p.CastShadow = false
+			p.Massless = true
+			p.Transparency = 1
+			p.Size = Vector3.new(2.8, 0.02, 2.8)
+			p.Parent = haloFolder
+			local tGui, tGlow, tCore = makeHaloGui(p, Enum.NormalId.Top)
+			local bGui, bGlow, bCore = makeHaloGui(p, Enum.NormalId.Bottom)
+			table.insert(haloLayers, {
+				Part = p,
+				TopGui = tGui, BotGui = bGui,
+				TopGlow = tGlow, BotGlow = bGlow,
+				TopCore = tCore, BotCore = bCore,
+			})
+		end
+	end
+
+	if RunService then
+		coreConnect(RunService.RenderStepped, function()
+			if BlueSix.Unloaded then return end
+			local now = os.clock()
+			local dt = math.min(0.08, math.max(0, now - haloLastTime))
+			haloLastTime = now
+
+			if not (isMasterOn() and BlueSix.Flags.Halo_Enabled == true) then
+				if haloFolder then destroyHalo() end
+				return
+			end
+
+			local char, hum, root = getCharParts(LocalPlayer)
+			if not (char and hum and root) then
+				if haloFolder then destroyHalo() end
+				return
+			end
+
+			local head
+			pcall(function() head = char:FindFirstChild("Head") or root end)
+			if not head then return end
+
+			ensureHalo()
+
+			local sc = tonumber(BlueSix.Flags.Halo_Scale) or 1.0
+			local height = tonumber(BlueSix.Flags.Halo_Height) or 1.15
+			local spinSpd = tonumber(BlueSix.Flags.Halo_Spin) or 0.9
+			local tiltDeg = tonumber(BlueSix.Flags.Halo_Tilt) or 0
+			local bright = math.clamp(tonumber(BlueSix.Flags.Halo_Brightness) or 5.5, 1, 10)
+			local op = math.clamp(tonumber(BlueSix.Flags.Halo_Opacity) or 0.95, 0.15, 1)
+			local doubleOn = BlueSix.Flags.Halo_Double ~= false
+
+			haloSpin += dt * spinSpd
+			haloBobPhase += dt * 1.8
+			local bob = math.sin(haloBobPhase) * 0.10 * sc
+
+			local style = BlueSix.Flags.Halo_Style or "God"
+			local outerImg = resolveHaloImage(style) or ""
+			local innerImg = (style == "God") and (BlueSix:GetIcon("halo_aura") or outerImg) or (BlueSix:GetIcon("halo_ring") or outerImg)
+			local col = (typeof(BlueSix.Flags.Halo_Color) == "Color3") and BlueSix.Flags.Halo_Color or Color3.fromRGB(255, 220, 110)
+			local coreCol = Color3.new(col.R * 0.32 + 0.68, col.G * 0.32 + 0.68, col.B * 0.32 + 0.68)
+
+			pcall(function()
+				local basePos = head.Position + Vector3.new(0, height + bob, 0)
+				local tiltRad = math.rad(tiltDeg)
+				local headYaw = CFrame.new(basePos) * CFrame.Angles(tiltRad, 0, 0)
+
+				-- Layer 1: Outer sacred halo
+				local o = haloLayers[1]
+				local outerSize = 3.0 * sc
+				o.Part.Size = Vector3.new(outerSize, 0.02, outerSize)
+				o.Part.CFrame = headYaw * CFrame.Angles(0, haloSpin, 0)
+				o.TopGui.Brightness = bright
+				o.BotGui.Brightness = bright
+				o.TopGlow.Image = outerImg; o.BotGlow.Image = outerImg
+				o.TopGlow.ImageColor3 = col; o.BotGlow.ImageColor3 = col
+				o.TopGlow.ImageTransparency = 1 - op; o.BotGlow.ImageTransparency = 1 - op
+				o.TopCore.Image = outerImg; o.BotCore.Image = outerImg
+				o.TopCore.ImageColor3 = coreCol; o.BotCore.ImageColor3 = coreCol
+				o.TopCore.ImageTransparency = 1 - op * 0.58; o.BotCore.ImageTransparency = 1 - op * 0.58
+
+				-- Layer 2: Counter-rotating inner ring (subtle god depth)
+				local inn = haloLayers[2]
+				inn.TopGui.Enabled = doubleOn
+				inn.BotGui.Enabled = doubleOn
+				if doubleOn then
+					local innerSize = 3.55 * sc
+					inn.Part.Size = Vector3.new(innerSize, 0.02, innerSize)
+					inn.Part.CFrame = CFrame.new(basePos + Vector3.new(0, 0.14 * sc, 0))
+						* CFrame.Angles(tiltRad, -haloSpin * 1.35, 0)
+					inn.TopGui.Brightness = bright * 0.9
+					inn.BotGui.Brightness = bright * 0.9
+					inn.TopGlow.Image = innerImg; inn.BotGlow.Image = innerImg
+					inn.TopGlow.ImageColor3 = col; inn.BotGlow.ImageColor3 = col
+					inn.TopGlow.ImageTransparency = 1 - op * 0.72; inn.BotGlow.ImageTransparency = 1 - op * 0.72
+					inn.TopCore.Image = innerImg; inn.BotCore.Image = innerImg
+					inn.TopCore.ImageColor3 = coreCol; inn.BotCore.ImageColor3 = coreCol
+					inn.TopCore.ImageTransparency = 1 - op * 0.40; inn.BotCore.ImageTransparency = 1 - op * 0.40
+				end
+			end)
+		end)
+	end
 end
 
 ---------------------------------------------------------------------------
@@ -1893,6 +2077,7 @@ do
 		if CoreCleanup.ClearESP then pcall(CoreCleanup.ClearESP) end
 		if CoreCleanup.ClearTargetHL then pcall(CoreCleanup.ClearTargetHL) end
 		if CoreCleanup.DestroyWings then pcall(CoreCleanup.DestroyWings) end
+		if CoreCleanup.DestroyHalo then pcall(CoreCleanup.DestroyHalo) end
 		if CoreCleanup.FovGui then pcall(function() CoreCleanup.FovGui:Destroy() end) end
 		if CoreCleanup.EspGui then pcall(function() CoreCleanup.EspGui:Destroy() end) end
 		if CoreCleanup.MusicSound then pcall(function() CoreCleanup.MusicSound:Destroy() end) end
