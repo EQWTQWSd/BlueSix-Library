@@ -3621,36 +3621,22 @@ do
 	local heroCard = makeGlassCard(root, "HeroCard", UDim2.new(1, 0, 0, 148), 16, 0.94, 1)
 	heroCard.ClipsDescendants = true
 
-	local bannerClip = Instance.new("CanvasGroup")
-	bannerClip.Name = "Banner"
-	bannerClip.BackgroundColor3 = BlueSix.Theme.Background
-	bannerClip.BackgroundTransparency = 0.25
-	bannerClip.BorderSizePixel = 0
-	bannerClip.Size = UDim2.fromScale(1, 1)
-	bannerClip.GroupTransparency = 0
-	bannerClip.ZIndex = 2
-	bannerClip.Parent = heroCard
-	corner(bannerClip, 16)
-	table.insert(pUI.fadeBgs, bannerClip)
-
-	local blurOffsets = {
-		{ 0, 0, 0.56 },
-		{ -6, -4, 0.72 }, { 6, -4, 0.72 }, { -6, 4, 0.72 }, { 6, 4, 0.72 },
-		{ -12, 0, 0.78 }, { 12, 0, 0.78 }, { 0, -7, 0.78 }, { 0, 7, 0.78 },
-	}
-	for idx, spec in ipairs(blurOffsets) do
-		local img = Instance.new("ImageLabel")
-		img.Name = "BlurPass" .. idx
-		img.AnchorPoint = Vector2.new(0.5, 0.5)
-		img.Position = UDim2.new(0.5, spec[1], 0.5, spec[2])
-		img.Size = UDim2.new(1, 36, 1, 28)
-		img.BackgroundTransparency = 1
-		img.Image = bannerUrl
-		img.ImageTransparency = spec[3]
-		img.ScaleType = Enum.ScaleType.Crop
-		img.ZIndex = 2
-		img.Parent = bannerClip
-	end
+	local heroBannerUrl = placeId > 0
+		and ("rbxthumb://type=GameThumbnail&id=%d&w=256&h=144"):format(placeId)
+		or (gameId > 0 and ("rbxthumb://type=GameIcon&id=%d&w=50&h=50"):format(gameId) or "")
+	local heroBanner = Instance.new("ImageLabel")
+	heroBanner.Name = "Banner"
+	heroBanner.BackgroundColor3 = BlueSix.Theme.Background
+	heroBanner.BackgroundTransparency = 0.22
+	heroBanner.BorderSizePixel = 0
+	heroBanner.Size = UDim2.fromScale(1, 1)
+	heroBanner.Image = heroBannerUrl
+	heroBanner.ImageTransparency = 0.28
+	heroBanner.ScaleType = Enum.ScaleType.Crop
+	heroBanner.ZIndex = 2
+	heroBanner.Parent = heroCard
+	corner(heroBanner, 16)
+	table.insert(pUI.fadeBgs, heroBanner)
 
 	local bannerFade = Instance.new("Frame")
 	bannerFade.Name = "BannerFade"
@@ -3664,9 +3650,9 @@ do
 	local bfGrad = Instance.new("UIGradient")
 	bfGrad.Rotation = 90
 	bfGrad.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.58),
-		NumberSequenceKeypoint.new(0.5, 0.42),
-		NumberSequenceKeypoint.new(1, 0.22),
+		NumberSequenceKeypoint.new(0, 0.52),
+		NumberSequenceKeypoint.new(0.5, 0.36),
+		NumberSequenceKeypoint.new(1, 0.16),
 	})
 	bfGrad.Parent = bannerFade
 	table.insert(pUI.fadeBgs, bannerFade)
@@ -10443,9 +10429,6 @@ do
 	HudSec:AddToggle({ Name = "Wearing 3D HUD", Description = "Show 3D avatar preview & remove worn items", Default = false, Flag = "HUD_Wearing", Callback = function(v)
 		if CoreCleanup.SetWearingHud then CoreCleanup.SetWearingHud(v) end
 	end })
-	HudSec:AddToggle({ Name = "Music HUD", Description = "Detach Music player as a floating HUD", Default = false, Flag = "HUD_Music", Callback = function(v)
-		if CoreCleanup.SetMusicHud then CoreCleanup.SetMusicHud(v) end
-	end })
 	HudSec:AddToggle({ Name = "Web HUD", Description = "Show floating in-game Web reader & bookmarks HUD", Default = false, Flag = "HUD_Web", Callback = function(v)
 		if CoreCleanup.SetWebHud then CoreCleanup.SetWebHud(v) end
 	end })
@@ -10805,6 +10788,8 @@ BlueSix.Core = {
 	Log = logActivity,
 	StopMusic = CoreCleanup.StopMusic,
 	StopSpectate = CoreCleanup.StopSpectate,
+	SetMusicHud = CoreCleanup.SetMusicHud,
+	DockMusicHud = CoreCleanup.DockMusicHud,
 	ServerHop = CoreCleanup.ServerHop,
 	Rejoin = CoreCleanup.Rejoin,
 	RunAutorun = CoreCleanup.RunAutorun,
