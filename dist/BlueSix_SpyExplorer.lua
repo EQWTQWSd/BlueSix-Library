@@ -1522,11 +1522,14 @@ do
 		host.BackgroundTransparency = 1
 		host.Position = spec.pos
 		host.Size = spec.size
+		host.ClipsDescendants = true
 		host.ZIndex = spec.z or 2
 		host.Parent = spec.parent
 
 		local radius = spec.radius or 12
-		local compact = (spec.compact == true)
+		local slotH = (spec.size.Y.Scale == 0 and spec.size.Y.Offset > 0) and spec.size.Y.Offset or 999
+		local layoutMode = spec.compact and "compact" or ((slotH <= 110) and "row" or "tall")
+		local compact = (layoutMode ~= "tall")
 		local baseT = spec.transp or 0.945
 
 		-- Smoked-glass placeholder shown inside Base UI when panel is detached
@@ -1536,17 +1539,34 @@ do
 		ph.BackgroundTransparency = 0.38
 		ph.BorderSizePixel = 0
 		ph.Size = UDim2.fromScale(1, 1)
+		ph.ClipsDescendants = true
 		ph.Visible = false
 		ph.ZIndex = 2
 		ph.Parent = host
 		App.Corner(ph, radius)
 		table.insert(App.ThemeRefs.bgs, ph)
 
-		local phTitle, phHint
-		if compact then
+		local phTitle, phHint, phDockPos, phDockSz
+		if layoutMode == "compact" then
 			App.MakeIconImg(ph, spec.icon or "act_live", UDim2.new(0, 10, 0.5, -7), 14, UI.Theme.SubText, 3, false, 0.15)
-			phTitle = App.MakeLabel(ph, spec.title .. " is outside", 10.5, Enum.Font.GothamMedium, true, UDim2.fromOffset(30, 0), UDim2.new(1, -112, 1, 0), Enum.TextXAlignment.Left, 3)
+			phTitle = App.MakeLabel(ph, spec.title .. " is outside", 10.5, Enum.Font.GothamMedium, true, UDim2.fromOffset(30, 0), UDim2.new(1, -116, 1, 0), Enum.TextXAlignment.Left, 3)
 			phHint = phTitle
+			phDockPos, phDockSz = UDim2.new(1, -78, 0.5, -10), UDim2.fromOffset(70, 20)
+		elseif layoutMode == "row" then
+			local icoWrap = Instance.new("Frame")
+			icoWrap.BackgroundColor3 = UI.Theme.Surface
+			icoWrap.BackgroundTransparency = 0.84
+			icoWrap.BorderSizePixel = 0
+			icoWrap.Position = UDim2.new(0, 14, 0.5, -16)
+			icoWrap.Size = UDim2.fromOffset(32, 32)
+			icoWrap.ZIndex = 3
+			icoWrap.Parent = ph
+			App.Corner(icoWrap, UDim.new(1, 0))
+			table.insert(App.ThemeRefs.surfaces, icoWrap)
+			App.MakeIconImg(icoWrap, spec.icon or "spy_tab", UDim2.fromOffset(8, 8), 16, UI.Theme.Text, 4, true, 0.08)
+			phTitle = App.MakeLabel(ph, spec.title .. " is outside", 11.5, Enum.Font.GothamBold, false, UDim2.new(0, 56, 0.5, -15), UDim2.new(1, -152, 0, 16), Enum.TextXAlignment.Left, 3)
+			phHint = App.MakeLabel(ph, "Drag HUD back here to dock", 9.5, Enum.Font.Gotham, true, UDim2.new(0, 56, 0.5, 2), UDim2.new(1, -152, 0, 14), Enum.TextXAlignment.Left, 3)
+			phDockPos, phDockSz = UDim2.new(1, -86, 0.5, -12), UDim2.fromOffset(72, 24)
 		else
 			local icoWrap = Instance.new("Frame")
 			icoWrap.BackgroundColor3 = UI.Theme.Surface
@@ -1554,19 +1574,18 @@ do
 			icoWrap.BorderSizePixel = 0
 			icoWrap.AnchorPoint = Vector2.new(0.5, 0.5)
 			icoWrap.Position = UDim2.new(0.5, 0, 0.5, -24)
-			icoWrap.Size = UDim2.fromOffset(30, 30)
+			icoWrap.Size = UDim2.fromOffset(32, 32)
 			icoWrap.ZIndex = 3
 			icoWrap.Parent = ph
 			App.Corner(icoWrap, UDim.new(1, 0))
 			table.insert(App.ThemeRefs.surfaces, icoWrap)
-			App.MakeIconImg(icoWrap, spec.icon or "spy_tab", UDim2.fromOffset(7, 7), 16, UI.Theme.Text, 4, true, 0.1)
-			phTitle = App.MakeLabel(ph, spec.title .. " is outside", 11.5, Enum.Font.GothamBold, false, UDim2.new(0, 10, 0.5, -2), UDim2.new(1, -20, 0, 16), Enum.TextXAlignment.Center, 3)
-			phHint = App.MakeLabel(ph, "Drag HUD back here to dock", 9.5, Enum.Font.Gotham, true, UDim2.new(0, 10, 0.5, 13), UDim2.new(1, -20, 0, 13), Enum.TextXAlignment.Center, 3)
+			App.MakeIconImg(icoWrap, spec.icon or "spy_tab", UDim2.fromOffset(8, 8), 16, UI.Theme.Text, 4, true, 0.08)
+			phTitle = App.MakeLabel(ph, spec.title .. " is outside", 11.5, Enum.Font.GothamBold, false, UDim2.new(0, 10, 0.5, -1), UDim2.new(1, -20, 0, 16), Enum.TextXAlignment.Center, 3)
+			phHint = App.MakeLabel(ph, "Drag HUD back here to dock", 9.5, Enum.Font.Gotham, true, UDim2.new(0, 10, 0.5, 14), UDim2.new(1, -20, 0, 14), Enum.TextXAlignment.Center, 3)
+			phDockPos, phDockSz = UDim2.new(0.5, -38, 0.5, 32), UDim2.fromOffset(76, 22)
 		end
 
-		local phDockBtn = App.MakePill(ph, "DockBackBtn", "Dock back",
-			compact and UDim2.new(1, -76, 0.5, -10) or UDim2.new(0.5, -38, 0.5, 30),
-			UDim2.fromOffset(70, 20),
+		local phDockBtn = App.MakePill(ph, "DockBackBtn", "Dock back", phDockPos, phDockSz,
 			function() Dock.Panels[spec.id].Dock() end, 0.84, 4)
 		phDockBtn.TextSize = 9.5
 
@@ -1675,7 +1694,7 @@ do
 			Placeholder = ph,
 			PhTitle = phTitle,
 			PhHint = phHint,
-			Compact = compact,
+			Compact = (layoutMode == "compact"),
 			BaseTransp = baseT,
 			MinSize = spec.minSize or Vector2.new(260, 140),
 			FloatSize = spec.defFloatSize or Vector2.new(460, 280),
