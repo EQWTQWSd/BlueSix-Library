@@ -1980,7 +1980,7 @@ end
 function Library:PlayIntro(o, onDone)
 	if type(o) == "function" then onDone = o; o = {} end
 	o = o or {}
-	local duration = math.max(0.8, tonumber(o.Duration) or 2.1)
+	local duration = math.max(1.2, tonumber(o.Duration) or 3.8)
 	local titleText = o.Title or "BlueSix"
 	local subText = o.Subtitle or "Initializing..."
 	local readyText = o.ReadyText or "Ready"
@@ -2075,27 +2075,27 @@ function Library:PlayIntro(o, onDone)
 	local done = false
 	task.spawn(function()
 		-- 1) Dim & blur screen + dynamic lift & pop-in for logo (no framing box)
-		logoWrap.Position = UDim2.new(0.5, 0, 0.5, -6)
-		Tween(backdrop, TweenInfo.new(0.55, EASE.Quart, DIR.Out), { BackgroundTransparency = 0.38 })
-		if blur then Tween(blur, TweenInfo.new(0.55, EASE.Quart, DIR.Out), { Size = 24 }) end
-		Tween(logoScale, TweenInfo.new(0.65, EASE.Back, DIR.Out), { Scale = 1 })
-		Tween(logoWrap, TweenInfo.new(0.65, EASE.Quint, DIR.Out), { Position = UDim2.new(0.5, 0, 0.5, -26) })
+		logoWrap.Position = UDim2.new(0.5, 0, 0.5, 0)
+		Tween(backdrop, TweenInfo.new(0.90, EASE.Quart, DIR.Out), { BackgroundTransparency = 0.36 })
+		if blur then Tween(blur, TweenInfo.new(0.90, EASE.Quart, DIR.Out), { Size = 24 }) end
+		Tween(logoScale, TweenInfo.new(0.95, EASE.Back, DIR.Out), { Scale = 1 })
+		Tween(logoWrap, TweenInfo.new(0.95, EASE.Quint, DIR.Out), { Position = UDim2.new(0.5, 0, 0.5, -26) })
 		if logo:IsA("ImageLabel") then
-			Tween(logo, TweenInfo.new(0.4, EASE.Quint, DIR.Out), { ImageTransparency = 0 })
+			Tween(logo, TweenInfo.new(0.65, EASE.Quint, DIR.Out), { ImageTransparency = 0 })
 		end
-		Tween(titleLbl, TweenInfo.new(0.48, EASE.Quint, DIR.Out), { TextTransparency = 0, Position = UDim2.new(0.5, 0, 0.5, 68) })
-		Tween(barTrack, TweenInfo.new(0.45, EASE.Quint, DIR.Out), { BackgroundTransparency = 0.85 })
-		Tween(barFill, TweenInfo.new(0.35, EASE.Quint, DIR.Out), { BackgroundTransparency = 0 })
-		Tween(statusLbl, TweenInfo.new(0.45, EASE.Quint, DIR.Out), { TextTransparency = 0 })
-		task.wait(0.32)
+		Tween(titleLbl, TweenInfo.new(0.75, EASE.Quint, DIR.Out), { TextTransparency = 0, Position = UDim2.new(0.5, 0, 0.5, 68) })
+		Tween(barTrack, TweenInfo.new(0.72, EASE.Quint, DIR.Out), { BackgroundTransparency = 0.85 })
+		Tween(barFill, TweenInfo.new(0.60, EASE.Quint, DIR.Out), { BackgroundTransparency = 0 })
+		Tween(statusLbl, TweenInfo.new(0.72, EASE.Quint, DIR.Out), { TextTransparency = 0 })
+		task.wait(0.55)
 		if self.Unloaded then done = true end
 
 		-- 2) Smooth progress bar + dynamic spin-pulse -> pause -> spin-pulse loop
 		local rot = 0
 		local stages = {
 			{ pct = 0.28, dur = duration * 0.26, label = subText },
-			{ pct = 0.64, dur = duration * 0.32, label = "Loading assets..." },
-			{ pct = 0.90, dur = duration * 0.26, label = "Setting up UI..." },
+			{ pct = 0.62, dur = duration * 0.32, label = "Loading assets..." },
+			{ pct = 0.88, dur = duration * 0.26, label = "Setting up UI..." },
 			{ pct = 1.00, dur = duration * 0.16, label = readyText },
 		}
 		local spinRunning = true
@@ -2104,14 +2104,14 @@ function Library:PlayIntro(o, onDone)
 			while spinRunning and not self.Unloaded and spins < 8 do
 				spins += 1
 				rot += 360
-				Tween(logoWrap, TweenInfo.new(0.68, EASE.Quint, DIR.InOut), { Rotation = rot })
-				Tween(logoScale, TweenInfo.new(0.34, EASE.Sine, DIR.Out), { Scale = 1.07 })
-				task.wait(0.34)
+				Tween(logoWrap, TweenInfo.new(0.92, EASE.Quint, DIR.InOut), { Rotation = rot })
+				Tween(logoScale, TweenInfo.new(0.46, EASE.Sine, DIR.Out), { Scale = 1.07 })
+				task.wait(0.46)
 				if not spinRunning or self.Unloaded then break end
-				Tween(logoScale, TweenInfo.new(0.34, EASE.Sine, DIR.InOut), { Scale = 1 })
-				task.wait(0.34)
+				Tween(logoScale, TweenInfo.new(0.46, EASE.Sine, DIR.InOut), { Scale = 1 })
+				task.wait(0.46)
 				if not spinRunning or self.Unloaded then break end
-				task.wait(0.28) -- clean pause before next spin
+				task.wait(0.55) -- unhurried pause before next spin
 			end
 		end)
 		task.spawn(function()
@@ -2119,8 +2119,8 @@ function Library:PlayIntro(o, onDone)
 			while spinRunning and not self.Unloaded and sweeps < 8 do
 				sweeps += 1
 				barSheen.Position = UDim2.fromScale(-0.35, 0)
-				Tween(barSheen, TweenInfo.new(0.85, EASE.Quad, DIR.InOut), { Position = UDim2.fromScale(1.05, 0) })
-				task.wait(0.95)
+				Tween(barSheen, TweenInfo.new(1.15, EASE.Quad, DIR.InOut), { Position = UDim2.fromScale(1.05, 0) })
+				task.wait(1.30)
 			end
 		end)
 
@@ -2139,25 +2139,26 @@ function Library:PlayIntro(o, onDone)
 			return
 		end
 
-		-- 3) Completion SFX & dynamic outro (anticipation pop -> sink away -> clear screen)
+		-- 3) Hold on Ready, play completion SFX & smooth cinematic outro
 		self:PlaySFX(self.Sounds.ready and "ready" or "notify")
-		Tween(logoScale, TweenInfo.new(0.16, EASE.Quint, DIR.Out), { Scale = 1.08 })
-		task.wait(0.16)
+		task.wait(0.45)
+		Tween(logoScale, TweenInfo.new(0.26, EASE.Quint, DIR.Out), { Scale = 1.09 })
+		task.wait(0.26)
 
-		local outInfo = TweenInfo.new(0.48, EASE.Back, DIR.In)
+		local outInfo = TweenInfo.new(0.72, EASE.Back, DIR.In)
 		Tween(logoScale, outInfo, { Scale = 0 })
-		Tween(logoWrap, TweenInfo.new(0.48, EASE.Quint, DIR.In), { Rotation = rot + 120, Position = UDim2.new(0.5, 0, 0.5, -12) })
-		if logo:IsA("ImageLabel") then Tween(logo, TweenInfo.new(0.4, EASE.Quint, DIR.In), { ImageTransparency = 1 }) end
-		Tween(titleLbl, TweenInfo.new(0.3, EASE.Quint, DIR.In), { TextTransparency = 1, Position = UDim2.new(0.5, 0, 0.5, 78) })
-		Tween(barTrack, TweenInfo.new(0.28, EASE.Quint, DIR.In), { BackgroundTransparency = 1 })
-		Tween(barFill, TweenInfo.new(0.28, EASE.Quint, DIR.In), { BackgroundTransparency = 1 })
-		Tween(statusLbl, TweenInfo.new(0.28, EASE.Quint, DIR.In), { TextTransparency = 1 })
-		task.wait(0.24)
+		Tween(logoWrap, TweenInfo.new(0.72, EASE.Quint, DIR.In), { Rotation = rot + 120, Position = UDim2.new(0.5, 0, 0.5, -8) })
+		if logo:IsA("ImageLabel") then Tween(logo, TweenInfo.new(0.60, EASE.Quint, DIR.In), { ImageTransparency = 1 }) end
+		Tween(titleLbl, TweenInfo.new(0.50, EASE.Quint, DIR.In), { TextTransparency = 1, Position = UDim2.new(0.5, 0, 0.5, 80) })
+		Tween(barTrack, TweenInfo.new(0.48, EASE.Quint, DIR.In), { BackgroundTransparency = 1 })
+		Tween(barFill, TweenInfo.new(0.48, EASE.Quint, DIR.In), { BackgroundTransparency = 1 })
+		Tween(statusLbl, TweenInfo.new(0.48, EASE.Quint, DIR.In), { TextTransparency = 1 })
+		task.wait(0.38)
 
-		Tween(backdrop, TweenInfo.new(0.55, EASE.Quart, DIR.Out), { BackgroundTransparency = 1 })
-		if blur then Tween(blur, TweenInfo.new(0.55, EASE.Quart, DIR.Out), { Size = 0 }) end
+		Tween(backdrop, TweenInfo.new(0.95, EASE.Quart, DIR.Out), { BackgroundTransparency = 1 })
+		if blur then Tween(blur, TweenInfo.new(0.95, EASE.Quart, DIR.Out), { Size = 0 }) end
 		if type(onDone) == "function" then SafeCall(onDone) end
-		task.wait(0.56)
+		task.wait(0.98)
 
 		if blur then pcall(function() blur:Destroy() end) end
 		if gui then pcall(function() gui:Destroy() end) end

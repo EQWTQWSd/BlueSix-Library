@@ -20,7 +20,7 @@ local Window = BlueSix:CreateWindow({
 		Title     = "BlueSix",
 		Subtitle  = "Loading BlueSix...",
 		ReadyText = "Ready",
-		Duration  = 2.2,
+		Duration  = 4.2,
 	},
 	-- Size   = Vector2.new(720, 470),
 	-- Theme  = "Midnight",            -- Midnight | BlueSix | Amethyst | Frost
@@ -1683,7 +1683,7 @@ if loadedAutosave then
 end
 
 Window:SelectTab(Tabs.Home)
-task.delay(3.0, function()
+task.delay(6.4, function()
 	if not BlueSix.Unloaded then
 		BlueSix:Notify({ Title = "BlueSix loaded", Content = "Press " .. BlueSix.ToggleKey.Name .. " to hide / show the UI", Duration = 5 })
 	end
