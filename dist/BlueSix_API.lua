@@ -4516,17 +4516,124 @@ do
 
 	local spectating = false
 	local spectateBtn
-	local function stopSpectate()
-		spectating = false
-		if spectateBtn then spectateBtn:SetText("Spectate") end
-		pcall(function()
-			local _, hum = getCharParts(LocalPlayer)
-			if workspace.CurrentCamera and hum then
-				workspace.CurrentCamera.CameraSubject = hum
+	local specSeq = 0
+	local specConn = nil
+	local specSavedType = nil
+	local specSavedFov = nil
+
+	local function cancelSpectateGlide(restoreType)
+		specSeq += 1
+		if specConn then
+			pcall(function() specConn:Disconnect() end)
+			specConn = nil
+		end
+		local cam = workspace.CurrentCamera
+		if cam and restoreType then
+			pcall(function()
+				if specSavedType then cam.CameraType = specSavedType end
+				if specSavedFov then cam.FieldOfView = specSavedFov end
+			end)
+			specSavedType = nil
+			specSavedFov = nil
+		end
+	end
+
+	local function smoothSpectateTo(targetHum, targetChar, instant)
+		local cam = workspace.CurrentCamera
+		if not (cam and targetHum) then return end
+		if instant or not RunService then
+			cancelSpectateGlide(true)
+			pcall(function() cam.CameraSubject = targetHum end)
+			return
+		end
+		local prevType = specSavedType or cam.CameraType
+		local prevFov = specSavedFov or cam.FieldOfView
+		cancelSpectateGlide(false)
+		specSavedType = prevType
+		specSavedFov = prevFov
+		specSeq += 1
+		local mySeq = specSeq
+
+		local startCF = cam.CFrame
+		local startPos = startCF.Position
+		local okRoot, initRoot = pcall(function()
+			return targetChar and (targetChar:FindFirstChild("HumanoidRootPart") or targetChar:FindFirstChild("Head")) or targetHum.Parent and targetHum.Parent:FindFirstChild("HumanoidRootPart")
+		end)
+		if not (okRoot and initRoot) then
+			cancelSpectateGlide(true)
+			pcall(function() cam.CameraSubject = targetHum end)
+			return
+		end
+
+		local dist = (initRoot.Position - startPos).Magnitude
+		local duration = math.clamp(0.45 + dist * 0.0022, 0.48, 0.90)
+		local arcHeight = math.clamp(dist * 0.14, 0.8, 14)
+		local fovBoost = math.clamp(dist * 0.08, 2.5, 9)
+		local lookDir = startCF.LookVector
+		local horizDir = Vector3.new(lookDir.X, 0, lookDir.Z)
+		if horizDir.Magnitude < 0.01 then horizDir = Vector3.new(0, 0, -1) else horizDir = horizDir.Unit end
+		local endOffset = -horizDir * 12 + Vector3.new(0, 3.8, 0)
+
+		pcall(function() cam.CameraType = Enum.CameraType.Scriptable end)
+		local elapsed = 0
+		specConn = RunService.RenderStepped:Connect(function(dt)
+			if specSeq ~= mySeq or BlueSix.Unloaded or not workspace.CurrentCamera then
+				if specConn then pcall(function() specConn:Disconnect() end); specConn = nil end
+				return
+			end
+			elapsed += tonumber(dt) or 0.016
+			local rawT = math.clamp(elapsed / duration, 0, 1)
+			-- Quint ease-in-out for buttery acceleration & deceleration
+			local ease = (rawT < 0.5)
+				and (16 * rawT * rawT * rawT * rawT * rawT)
+				or (1 - ((-2 * rawT + 2) ^ 5) / 2)
+
+			local focusPart = targetChar and (targetChar:FindFirstChild("Head") or targetChar:FindFirstChild("HumanoidRootPart")) or initRoot
+			if not (focusPart and focusPart.Parent) then
+				cancelSpectateGlide(true)
+				pcall(function() workspace.CurrentCamera.CameraSubject = targetHum end)
+				return
+			end
+
+			local focusPos = focusPart.Position + Vector3.new(0, 1.2, 0)
+			local goalPos = focusPart.Position + endOffset
+			local goalCF = CFrame.lookAt(goalPos, focusPos)
+			local arcY = math.sin(rawT * math.pi) * arcHeight
+			local curCF = startCF:Lerp(goalCF, ease) + Vector3.new(0, arcY, 0)
+
+			local curCam = workspace.CurrentCamera
+			pcall(function()
+				curCam.CFrame = curCF
+				curCam.FieldOfView = prevFov + math.sin(rawT * math.pi) * fovBoost
+			end)
+
+			if rawT >= 1 then
+				if specConn then pcall(function() specConn:Disconnect() end); specConn = nil end
+				pcall(function()
+					curCam.FieldOfView = prevFov
+					curCam.CameraSubject = targetHum
+					curCam.CameraType = prevType
+					curCam.CFrame = goalCF
+				end)
+				specSavedType = nil
+				specSavedFov = nil
 			end
 		end)
 	end
-	CoreCleanup.StopSpectate = stopSpectate
+
+	local function stopSpectate(instant)
+		spectating = false
+		if spectateBtn then spectateBtn:SetText("Spectate") end
+		pcall(function()
+			local char, hum = getCharParts(LocalPlayer)
+			if workspace.CurrentCamera and hum then
+				smoothSpectateTo(hum, char, instant)
+			else
+				cancelSpectateGlide(true)
+			end
+		end)
+	end
+	CoreCleanup.StopSpectate = function() stopSpectate(true) end
 	CoreCleanup.ClearTargetHL = function()
 		if targetHL then pcall(function() targetHL:Destroy() end); targetHL = nil end
 	end
@@ -4537,13 +4644,13 @@ do
 		if spectating then
 			local plr = getSelectedPlayer()
 			if plr then
-				local _, hum = getCharParts(plr)
+				local char, hum = getCharParts(plr)
 				if hum and workspace.CurrentCamera then
-					pcall(function() workspace.CurrentCamera.CameraSubject = hum end)
+					smoothSpectateTo(hum, char, false)
 					return
 				end
 			end
-			stopSpectate()
+			stopSpectate(false)
 		end
 	end })
 	List:AddButton({ Name = "Refresh list", Callback = function()
@@ -4554,7 +4661,7 @@ do
 	local Actions = Tabs.Players:AddSection({ Name = "Actions", Side = "Right" })
 	spectateBtn = Actions:AddButton({ Name = "Spectate", Callback = function()
 		if spectating then
-			stopSpectate()
+			stopSpectate(false)
 			logActivity("Stopped spectating", "info")
 			return
 		end
@@ -4563,14 +4670,14 @@ do
 			BlueSix:Notify({ Title = "Spectate", Content = "Select a player first", Duration = 2.5 })
 			return
 		end
-		local _, hum = getCharParts(plr)
+		local char, hum = getCharParts(plr)
 		if not (hum and workspace.CurrentCamera) then
 			BlueSix:Notify({ Title = "Spectate", Content = plr.Name .. " has no active character", Duration = 2.5 })
 			return
 		end
 		spectating = true
 		spectateBtn:SetText("Stop spectating")
-		pcall(function() workspace.CurrentCamera.CameraSubject = hum end)
+		smoothSpectateTo(hum, char, false)
 		logActivity("Spectating " .. plr.Name, "info")
 	end })
 	Actions:AddButton({ Name = "Teleport to", Callback = function()
