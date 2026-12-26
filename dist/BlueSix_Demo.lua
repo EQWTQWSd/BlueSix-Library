@@ -4787,12 +4787,11 @@ do
 		local okStart = pcall(function()
 			startCF = cam.CFrame
 			startPos = startCF.Position
-			startFocus = cam.Focus and cam.Focus.Position or (startPos + startCF.LookVector * 10)
+			startFocus = cam.Focus and cam.Focus.Position or (startPos + startCF.LookVector * 12)
+			-- Preserve exact user zoom distance & look angle so Custom camera handoff never snaps
 			orbitOff = startPos - startFocus
-			if orbitOff.Magnitude < 4 then
-				orbitOff = (-startCF.LookVector * 10) + Vector3.new(0, 2.5, 0)
-			elseif orbitOff.Magnitude > 22 then
-				orbitOff = orbitOff.Unit * 22
+			if orbitOff.Magnitude < 0.5 then
+				orbitOff = -startCF.LookVector * 0.5
 			end
 		end)
 		if not (okStart and startPos and startFocus and orbitOff) then
@@ -4801,7 +4800,17 @@ do
 			return true
 		end
 
-		local lastFocus = targetRoot.Position + Vector3.new(0, 1.5, 0)
+		local function getTargetFocus(hum, root)
+			local off = Vector3.new(0, 1.5, 0)
+			if hum then
+				pcall(function()
+					if typeof(hum.CameraOffset) == "Vector3" then off += hum.CameraOffset end
+				end)
+			end
+			return root.Position + off
+		end
+
+		local lastFocus = getTargetFocus(targetHum, targetRoot)
 		local dist = (lastFocus - startFocus).Magnitude
 		local dur = math.clamp(0.45 + math.log10(math.max(dist, 1)) * 0.22, 0.50, 1.15)
 		local arcH = math.clamp(dist * 0.09, 0.6, 16)
@@ -4820,8 +4829,8 @@ do
 				local ease = (t < 0.5) and (16 * t * t * t * t * t) or (1 - ((-2 * t + 2) ^ 5) / 2)
 
 				local _, lHum, lRoot = getCharParts(targetPlr)
-				if lRoot then lastFocus = lRoot.Position + Vector3.new(0, 1.5, 0) end
 				if lHum then targetHum = lHum end
+				if lRoot then lastFocus = getTargetFocus(targetHum, lRoot) end
 
 				pcall(function()
 					local curFocus = startFocus:Lerp(lastFocus, ease)
@@ -4833,11 +4842,14 @@ do
 				end)
 
 				if t >= 1 then
+					local finalType = savedCamType or Enum.CameraType.Custom
 					cancelSpectateGlide(false)
 					pcall(function()
+						curCam.CFrame = CFrame.lookAt(lastFocus + orbitOff, lastFocus)
+						curCam.Focus = CFrame.new(lastFocus)
 						curCam.FieldOfView = baseFov
 						curCam.CameraSubject = targetHum
-						curCam.CameraType = savedCamType or Enum.CameraType.Custom
+						curCam.CameraType = finalType
 					end)
 					savedCamType = nil
 					savedCamFov = nil
