@@ -5904,20 +5904,22 @@ do
 		main.Parent = gui
 		local mScale = Instance.new("UIScale"); mScale.Scale = 1; mScale.Parent = main
 
-		-- BlueSix 9-slice soft outer shadow (matches Base UI proportions)
+		-- BlueSix 9-slice soft outer shadow (exact match to Base UI Shadow: Pad=96, spread=44)
 		local shadowImg = nil
 		pcall(function()
 			local img = BlueSix:GetIcon("shadow")
 			if img and img ~= "" then
+				local spread = 44
 				shadowImg = Instance.new("ImageLabel")
 				shadowImg.Name = "Shadow"
 				shadowImg.AnchorPoint = Vector2.new(0.5, 0.5)
 				shadowImg.Position = UDim2.fromScale(0.5, 0.5)
-				shadowImg.Size = UDim2.new(1, 72, 1, 72)
+				shadowImg.Size = UDim2.new(1, spread * 2, 1, spread * 2)
 				shadowImg.BackgroundTransparency = 1
 				shadowImg.Image = img
 				shadowImg.ScaleType = Enum.ScaleType.Slice
 				shadowImg.SliceCenter = Rect.new(140, 140, 372, 372)
+				shadowImg.SliceScale = spread / 96
 				shadowImg.ImageColor3 = BlueSix.Theme.Shadow or Color3.new(0, 0, 0)
 				shadowImg.ImageTransparency = BlueSix.Theme.ShadowTransparency or 0.30
 				shadowImg.ZIndex = 0
