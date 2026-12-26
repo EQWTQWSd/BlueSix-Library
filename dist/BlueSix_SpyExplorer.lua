@@ -1257,10 +1257,10 @@ do
 				TotalCount = 0,
 			}
 			S.EntryMap[key] = entry
-			table.insert(S.Entries, 1, entry)
+			table.insert(S.Entries, entry)
 		end
 		S.SelectedKey = key
-		S.SelectedCallIdx = 1
+		S.SelectedCallIdx = math.max(1, #entry.Calls)
 		if S.OnUpdated then S.OnUpdated(true) end
 		return entry
 	end
@@ -1366,6 +1366,7 @@ do
 	function S.Drain()
 		if #S.Queue == 0 then return false end
 		local processed = 0
+		local dirtyKeys, needFull, selectedDirty = {}, false, false
 		while #S.Queue > 0 and processed < 40 do
 			processed += 1
 			local pkt = table.remove(S.Queue, 1)
@@ -1373,8 +1374,13 @@ do
 			local entry = S.EntryMap[key]
 			if not entry then
 				if #S.Entries >= S.MaxEntries then
-					local oldest = table.remove(S.Entries)
+					local evictIdx = 1
+					for i, e in ipairs(S.Entries) do
+						if e.Key ~= S.SelectedKey then evictIdx = i; break end
+					end
+					local oldest = table.remove(S.Entries, evictIdx)
 					if oldest then S.EntryMap[oldest.Key] = nil end
+					needFull = true
 				end
 				entry = {
 					Key = key,
@@ -1388,21 +1394,27 @@ do
 					TotalCount = 0,
 				}
 				S.EntryMap[key] = entry
-				table.insert(S.Entries, 1, entry)
-			else
-				for i, e in ipairs(S.Entries) do
-					if e == entry then
-						if i > 1 then table.remove(S.Entries, i); table.insert(S.Entries, 1, entry) end
-						break
-					end
-				end
+				table.insert(S.Entries, entry)
 			end
 			entry.TotalCount += 1
-			table.insert(entry.Calls, 1, pkt)
-			while #entry.Calls > S.MaxCalls do table.remove(entry.Calls) end
-			if not S.SelectedKey then S.SelectedKey = key; S.SelectedCallIdx = 1 end
+			table.insert(entry.Calls, pkt)
+			while #entry.Calls > S.MaxCalls do
+				table.remove(entry.Calls, 1)
+				if S.SelectedKey == key and S.SelectedCallIdx and S.SelectedCallIdx > 1 then
+					S.SelectedCallIdx -= 1
+				end
+			end
+			dirtyKeys[key] = true
+			if not S.SelectedKey then
+				S.SelectedKey = key
+				S.SelectedCallIdx = #entry.Calls
+				selectedDirty = true
+			elseif S.SelectedKey == key then
+				selectedDirty = true
+			end
 		end
-		if S.OnUpdated then S.OnUpdated(false) end
+		if S.OnDrain then S.OnDrain(dirtyKeys, selectedDirty, needFull)
+		elseif S.OnUpdated then S.OnUpdated(needFull) end
 		return true
 	end
 
@@ -1433,7 +1445,10 @@ do
 	local sUI = {
 		tab = "Script",
 		rows = {},
+		rowMap = {},
+		rowOrder = 0,
 		callBtns = {},
+		lastDetailCall = nil,
 		argRows = {},
 		expandedTables = {},
 		filterBtns = {},
@@ -1890,20 +1905,29 @@ do
 		end
 	end
 
-	function sUI.renderCalls()
+	function sUI.renderCalls(preserveDetail)
 		for _, b in ipairs(sUI.callBtns) do pcall(function() b:Destroy() end) end
 		table.clear(sUI.callBtns)
 		local entry = S.SelectedKey and S.EntryMap[S.SelectedKey] or nil
-		if not entry then sUI.renderDetail(); return end
-		if not entry.Calls[S.SelectedCallIdx or 1] then S.SelectedCallIdx = 1 end
-		for idx, call in ipairs(entry.Calls) do
-			if idx > 30 then break end
+		if not entry then
+			sUI.lastDetailCall = nil
+			sUI.renderDetail()
+			return
+		end
+		if not entry.Calls[S.SelectedCallIdx or 1] then S.SelectedCallIdx = math.max(1, #entry.Calls) end
+		local startIdx = math.max(1, #entry.Calls - 59)
+		for idx = startIdx, #entry.Calls do
+			local call = entry.Calls[idx]
 			local shortCaller = tostring(call.CallingScriptName or "Unknown"):match("([^%.]+)$") or "Unknown"
 			local retTag = (call.ReturnCount and call.ReturnCount > 0) and ("  -> ret(" .. call.ReturnCount .. ")") or ""
 			local lbl = ("#%d  [%s]  %s  •  %s%s"):format(idx, call.Clock or "--:--", call.ArgPreview or "()", shortCaller, retTag)
 			local b = App.MakePill(sUI.callScroll, "Call_" .. idx, lbl, nil, UDim2.new(1, 0, 0, 20), function()
 				S.SelectedCallIdx = idx
-				for j, cb in ipairs(sUI.callBtns) do App.SetPillActive(cb, j == idx, 0.925, 0.78) end
+				for _, cbRec in ipairs(sUI.callBtns) do
+					local cIdx = tonumber(cbRec.Name:match("Call_(%d+)"))
+					App.SetPillActive(cbRec, cIdx == idx, 0.925, 0.78)
+				end
+				sUI.lastDetailCall = entry.Calls[idx]
 				sUI.renderDetail()
 			end, 0.925, 5)
 			b.TextXAlignment = Enum.TextXAlignment.Left
@@ -1913,93 +1937,152 @@ do
 			b.LayoutOrder = idx
 			App.Pad(b, 0, 0, 8, 8)
 			App.SetPillActive(b, idx == (S.SelectedCallIdx or 1), 0.925, 0.78)
-			sUI.callBtns[idx] = b
+			sUI.callBtns[#sUI.callBtns + 1] = b
 		end
-		sUI.renderDetail()
+		local activeCall = entry.Calls[S.SelectedCallIdx or 1]
+		if not preserveDetail or activeCall ~= sUI.lastDetailCall then
+			sUI.lastDetailCall = activeCall
+			sUI.renderDetail()
+		end
+	end
+
+	local function entryMatchesFilter(entry)
+		local fk = S.FilterKind
+		local okKind = (fk == "All") or (fk == "In" and entry.Direction == "In") or (entry.Class == fk)
+		if not okKind then return false end
+		local q = string.lower(S.SearchQuery or "")
+		if q == "" then return true end
+		local latestCall = entry.Calls[#entry.Calls]
+		local latestPrev = latestCall and latestCall.ArgPreview or ""
+		return string.find(string.lower(entry.Name), q, 1, true) ~= nil
+			or string.find(string.lower(entry.Method), q, 1, true) ~= nil
+			or string.find(string.lower(latestPrev), q, 1, true) ~= nil
+	end
+
+	local function getEntryRowSub(entry)
+		local isBlk = S.IsBlocked(entry.Remote, entry.Uid, entry.Name)
+		local isMut = S.IsMuted(entry.Remote, entry.Uid, entry.Name)
+		local latestCall = entry.Calls[#entry.Calls]
+		local latestPrev = latestCall and latestCall.ArgPreview or ""
+		local dirTag = (entry.Direction == "In") and "[IN] " or "[OUT] "
+		local subText = isBlk and (dirTag .. "BLOCKED") or (isMut and (dirTag .. "MUTED") or (dirTag .. (latestPrev ~= "" and latestPrev or entry.Method)))
+		return subText, isBlk, isMut
+	end
+
+	local function updateRowStats()
+		local totalCalls = 0
+		for _, e in ipairs(S.Entries) do totalCalls += (e.TotalCount or 0) end
+		sUI.statsLbl.Text = ("Remotes (%d)  •  Calls (%d)"):format(#S.Entries, totalCalls)
+		sUI.resetRulesBtn.Visible = S.HasAnyRule()
+	end
+
+	local function createEntryRow(entry)
+		sUI.rowOrder += 1
+		local row = Instance.new("TextButton")
+		row.Name = "Entry_" .. entry.Name
+		row.AutoButtonColor = false
+		row.Text = ""
+		row.BackgroundColor3 = UI.Theme.Surface
+		row.BorderSizePixel = 0
+		row.Size = UDim2.new(1, 0, 0, 38)
+		row.LayoutOrder = sUI.rowOrder
+		row.ZIndex = 4
+		row.Parent = sUI.remoteScroll
+		App.Corner(row, 8)
+		App.WireHover(row, 0.925, 0.84)
+		App.SetPillActive(row, entry.Key == S.SelectedKey, 0.925, 0.78)
+		table.insert(App.ThemeRefs.surfaces, row)
+
+		local icoName, icoCol = App.ResolveClassIcon(entry.Class, entry.Remote)
+		local tag = Instance.new("Frame")
+		tag.BackgroundColor3 = icoCol
+		tag.BackgroundTransparency = 0.82
+		tag.BorderSizePixel = 0
+		tag.Position = UDim2.fromOffset(6, 7)
+		tag.Size = UDim2.fromOffset(24, 24)
+		tag.ZIndex = 5
+		tag.Parent = row
+		App.Corner(tag, 7)
+		App.MakeIconImg(tag, icoName, UDim2.fromOffset(4, 4), 16, icoCol, 6, false, 0)
+
+		local subText, isBlk, isMut = getEntryRowSub(entry)
+		App.MakeLabel(row, entry.Name, 11.5, Enum.Font.GothamBold, false, UDim2.fromOffset(36, 4), UDim2.new(1, -74, 0, 16), Enum.TextXAlignment.Left, 5)
+		local subLbl = App.MakeLabel(row, subText, 9, Enum.Font.RobotoMono, true, UDim2.fromOffset(36, 20), UDim2.new(1, -74, 0, 13), Enum.TextXAlignment.Left, 5)
+		local cntLbl = App.MakeLabel(row, "×" .. tostring(entry.TotalCount), 9.5, Enum.Font.RobotoMono, true, UDim2.new(1, -38, 0, 10), UDim2.fromOffset(32, 18), Enum.TextXAlignment.Right, 5)
+
+		local dot = Instance.new("Frame")
+		dot.BackgroundColor3 = isBlk and Color3.fromRGB(248, 113, 113) or Color3.fromRGB(251, 191, 36)
+		dot.Size = UDim2.fromOffset(6, 6)
+		dot.Position = UDim2.new(1, -10, 0, 5)
+		dot.BorderSizePixel = 0
+		dot.ZIndex = 6
+		dot.Visible = isBlk or isMut
+		dot.Parent = row
+		App.Corner(dot, UDim.new(1, 0))
+
+		row.Activated:Connect(function()
+			pcall(function() UI:PlaySFX("click", 1.05, 0.75) end)
+			S.SelectedKey = entry.Key
+			S.SelectedCallIdx = math.max(1, #entry.Calls)
+			for k, rec in pairs(sUI.rowMap) do
+				App.SetPillActive(rec.Row, k == S.SelectedKey, 0.925, 0.78)
+			end
+			sUI.renderCalls(false)
+		end)
+
+		local rec = { Row = row, Sub = subLbl, Cnt = cntLbl, Dot = dot }
+		sUI.rows[#sUI.rows + 1] = row
+		sUI.rowMap[entry.Key] = rec
+		return rec
+	end
+
+	local function updateEntryRow(rec, entry)
+		local subText, isBlk, isMut = getEntryRowSub(entry)
+		rec.Sub.Text = subText
+		rec.Cnt.Text = "×" .. tostring(entry.TotalCount)
+		rec.Dot.Visible = isBlk or isMut
+		if isBlk or isMut then
+			rec.Dot.BackgroundColor3 = isBlk and Color3.fromRGB(248, 113, 113) or Color3.fromRGB(251, 191, 36)
+		end
 	end
 
 	function sUI.renderList()
 		for _, r in ipairs(sUI.rows) do pcall(function() r:Destroy() end) end
 		table.clear(sUI.rows)
-		local totalCalls = 0
-		for _, e in ipairs(S.Entries) do totalCalls += (e.TotalCount or 0) end
-		sUI.statsLbl.Text = ("Remotes (%d)  •  Calls (%d)"):format(#S.Entries, totalCalls)
-		sUI.resetRulesBtn.Visible = S.HasAnyRule()
-
-		local q = string.lower(S.SearchQuery or "")
-		local order = 0
+		table.clear(sUI.rowMap)
+		sUI.rowOrder = 0
+		updateRowStats()
 		for _, entry in ipairs(S.Entries) do
-			local fk = S.FilterKind
-			local okKind = (fk == "All") or (fk == "In" and entry.Direction == "In") or (entry.Class == fk)
-			local latestPrev = entry.Calls[1] and entry.Calls[1].ArgPreview or ""
-			local okSearch = (q == "")
-				or string.find(string.lower(entry.Name), q, 1, true) ~= nil
-				or string.find(string.lower(entry.Method), q, 1, true) ~= nil
-				or string.find(string.lower(latestPrev), q, 1, true) ~= nil
-			if okKind and okSearch then
-				order += 1
-				local row = Instance.new("TextButton")
-				row.Name = "Entry_" .. entry.Name
-				row.AutoButtonColor = false
-				row.Text = ""
-				row.BackgroundColor3 = UI.Theme.Surface
-				row.BorderSizePixel = 0
-				row.Size = UDim2.new(1, 0, 0, 38)
-				row.LayoutOrder = order
-				row.ZIndex = 4
-				row.Parent = sUI.remoteScroll
-				App.Corner(row, 8)
-				App.WireHover(row, 0.925, 0.84)
-				App.SetPillActive(row, entry.Key == S.SelectedKey, 0.925, 0.78)
-				table.insert(App.ThemeRefs.surfaces, row)
-
-				local icoName, icoCol = App.ResolveClassIcon(entry.Class, entry.Remote)
-				local tag = Instance.new("Frame")
-				tag.BackgroundColor3 = icoCol
-				tag.BackgroundTransparency = 0.82
-				tag.BorderSizePixel = 0
-				tag.Position = UDim2.fromOffset(6, 7)
-				tag.Size = UDim2.fromOffset(24, 24)
-				tag.ZIndex = 5
-				tag.Parent = row
-				App.Corner(tag, 7)
-				App.MakeIconImg(tag, icoName, UDim2.fromOffset(4, 4), 16, icoCol, 6, false, 0)
-
-				local isBlk = S.IsBlocked(entry.Remote, entry.Uid, entry.Name)
-				local isMut = S.IsMuted(entry.Remote, entry.Uid, entry.Name)
-				App.MakeLabel(row, entry.Name, 11.5, Enum.Font.GothamBold, false, UDim2.fromOffset(36, 4), UDim2.new(1, -74, 0, 16), Enum.TextXAlignment.Left, 5)
-				local dirTag = (entry.Direction == "In") and "[IN] " or "[OUT] "
-				local subText = isBlk and (dirTag .. "BLOCKED") or (isMut and (dirTag .. "MUTED") or (dirTag .. (latestPrev ~= "" and latestPrev or entry.Method)))
-				App.MakeLabel(row, subText, 9, Enum.Font.RobotoMono, true, UDim2.fromOffset(36, 20), UDim2.new(1, -74, 0, 13), Enum.TextXAlignment.Left, 5)
-				App.MakeLabel(row, "×" .. tostring(entry.TotalCount), 9.5, Enum.Font.RobotoMono, true, UDim2.new(1, -38, 0, 10), UDim2.fromOffset(32, 18), Enum.TextXAlignment.Right, 5)
-
-				if isBlk or isMut then
-					local dot = Instance.new("Frame")
-					dot.BackgroundColor3 = isBlk and Color3.fromRGB(248, 113, 113) or Color3.fromRGB(251, 191, 36)
-					dot.Size = UDim2.fromOffset(6, 6)
-					dot.Position = UDim2.new(1, -10, 0, 5)
-					dot.BorderSizePixel = 0
-					dot.ZIndex = 6
-					dot.Parent = row
-					App.Corner(dot, UDim.new(1, 0))
-				end
-
-				row.Activated:Connect(function()
-					pcall(function() UI:PlaySFX("click", 1.05, 0.75) end)
-					S.SelectedKey = entry.Key
-					S.SelectedCallIdx = 1
-					sUI.renderList()
-					sUI.renderCalls()
-				end)
-				sUI.rows[#sUI.rows + 1] = row
-			end
+			if entryMatchesFilter(entry) then createEntryRow(entry) end
 		end
 	end
 
-	function sUI.renderAll() sUI.renderList(); sUI.renderCalls() end
+	function sUI.applyDrain(dirtyKeys, selectedDirty, needFull)
+		if needFull then
+			sUI.renderList()
+			if selectedDirty then sUI.renderCalls(true) end
+			return
+		end
+		updateRowStats()
+		for key in pairs(dirtyKeys) do
+			local entry = S.EntryMap[key]
+			if entry then
+				local rec = sUI.rowMap[key]
+				if rec then
+					updateEntryRow(rec, entry)
+				elseif entryMatchesFilter(entry) then
+					createEntryRow(entry)
+				end
+			end
+		end
+		if selectedDirty then sUI.renderCalls(true) end
+	end
+
+	function sUI.renderAll() sUI.renderList(); sUI.renderCalls(false) end
+	S.OnDrain = sUI.applyDrain
 	S.OnUpdated = function(full)
 		sUI.renderList()
-		if full or S.SelectedKey then sUI.renderCalls() end
+		if full or S.SelectedKey then sUI.renderCalls(not full) end
 	end
 	S.RefreshStatus = sUI.refreshStatus
 	App.SpyUI = sUI
