@@ -5607,9 +5607,9 @@ do
 end
 
 ---------------------------------------------------------------------------
--- Music
+-- Music (Roblox Audio + YouTube Search & URL Support)
 ---------------------------------------------------------------------------
-do
+do (function()
 	local musicSound = Instance.new("Sound")
 	musicSound.Name = "BlueSixMusic"
 	musicSound.Volume = 2
@@ -5617,22 +5617,577 @@ do
 	musicSound.Looped = true
 	if SoundService then pcall(function() musicSound.Parent = SoundService end) end
 	CoreCleanup.MusicSound = musicSound
+
 	local MarketplaceService = getServiceSafe("MarketplaceService")
-	CoreCleanup.MusicState = { Id = "", Title = "No track playing", Artist = "Paste Sound ID or use Music HUD" }
+	local HttpServiceM = getServiceSafe("HttpService")
+	local TweenServiceM = getServiceSafe("TweenService")
+
+	local ytReqFn = (typeof(request) == "function" and request)
+		or (typeof(http_request) == "function" and http_request)
+		or (typeof(syn) == "table" and typeof(syn.request) == "function" and syn.request)
+		or (typeof(http) == "table" and typeof(http.request) == "function" and http.request)
+	local ytGetAsset = (typeof(getcustomasset) == "function" and getcustomasset)
+		or (typeof(getsynasset) == "function" and getsynasset)
+	local ytHasFs = typeof(readfile) == "function"
+		and typeof(writefile) == "function"
+		and typeof(isfile) == "function"
+		and typeof(isfolder) == "function"
+		and typeof(makefolder) == "function"
+	local ytDelFile = typeof(delfile) == "function" and delfile or nil
+	local ytGenv = (typeof(getgenv) == "function" and getgenv()) or _G
+
+	local YT_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+	local YT_CACHE_DIR = BlueSix.Folder .. "/yt_cache"
+	local YT_IPC_DIR = BlueSix.Folder .. "/yt_bridge"
+	local YT_CFG_PATH = BlueSix.Folder .. "/yt_config.json"
+	local YT_DEFAULT_CLOUD_URL = ""
+	local YT_DEFAULT_API_KEY = ""
+	local YT_LOCAL_URL = "http://127.0.0.1:17420"
+
+	local function ensureYtDirs()
+		if not ytHasFs then return false end
+		pcall(function()
+			if not isfolder(BlueSix.Folder) then makefolder(BlueSix.Folder) end
+			if not isfolder(YT_CACHE_DIR) then makefolder(YT_CACHE_DIR) end
+			if not isfolder(YT_IPC_DIR) then makefolder(YT_IPC_DIR) end
+		end)
+		return true
+	end
+	ensureYtDirs()
+
+	local function ytUrlEncode(s)
+		return (tostring(s or ""):gsub("([^%w%-_%.~])", function(c)
+			return string.format("%%%02X", string.byte(c))
+		end))
+	end
+
+	local function normalizeBridgeUrl(u)
+		if type(u) ~= "string" then return nil end
+		local s = u:match("^%s*(.-)%s*$")
+		if s == "" or s:sub(1, 10) == "__BLUESIX_" then return nil end
+		s = s:gsub("/+$", "")
+		return (s ~= "") and s or nil
+	end
+
+	local function readYtConfig()
+		if not (ytHasFs and HttpServiceM) then return nil end
+		local ok, cfg = pcall(function()
+			if isfile(YT_CFG_PATH) then
+				return HttpServiceM:JSONDecode(readfile(YT_CFG_PATH))
+			end
+			return nil
+		end)
+		return (ok and type(cfg) == "table") and cfg or nil
+	end
+
+	local function getBridgeApiKey()
+		if type(ytGenv) == "table" and type(ytGenv.BlueSix_YT_ApiKey) == "string" and ytGenv.BlueSix_YT_ApiKey ~= "" then
+			return ytGenv.BlueSix_YT_ApiKey
+		end
+		local cfg = readYtConfig()
+		if cfg and type(cfg.apiKey) == "string" and cfg.apiKey ~= "" then
+			return cfg.apiKey
+		end
+		if type(YT_DEFAULT_API_KEY) == "string" and YT_DEFAULT_API_KEY ~= "" and YT_DEFAULT_API_KEY:sub(1, 10) ~= "__BLUESIX_" then
+			return YT_DEFAULT_API_KEY
+		end
+		return ""
+	end
+
+	local function ytBridgeHeaders(acceptJson)
+		local h = {}
+		if acceptJson then
+			h["Accept"] = "application/json"
+		end
+		local key = getBridgeApiKey()
+		if key ~= "" then
+			h["X-API-Key"] = key
+		end
+		return h
+	end
+
+	local ytActiveBaseUrl = nil
+	local ytBridgeMode = "none" -- "http" | "ipc" | "none"
+	local ytBridgeKind = "none" -- "local" | "cloud" | "ipc" | "none"
+	local ytLastCheck = 0
+	local ipcSeq = 0
+
+	local function getBridgeCandidates()
+		local list, seen = {}, {}
+		local function add(u)
+			local norm = normalizeBridgeUrl(u)
+			if norm and not seen[norm] then
+				seen[norm] = true
+				table.insert(list, norm)
+			end
+		end
+		local overrideUrl = (type(ytGenv) == "table") and normalizeBridgeUrl(ytGenv.BlueSix_YT_Bridge) or nil
+		local cfg = readYtConfig()
+		local cfgUrl = cfg and normalizeBridgeUrl(cfg.bridgeUrl) or nil
+		local cloudUrl = normalizeBridgeUrl(YT_DEFAULT_CLOUD_URL)
+
+		local ipcAliveNow = false
+		if ytHasFs then
+			local alivePath = YT_IPC_DIR .. "/bridge_alive.json"
+			if isfile(alivePath) then
+				local ok, raw = pcall(readfile, alivePath)
+				if ok and HttpServiceM then
+					local okD, d = pcall(function() return HttpServiceM:JSONDecode(raw) end)
+					if okD and type(d) == "table" and d.ok and math.abs(os.time() - (tonumber(d.ts) or 0)) <= 15 then
+						ipcAliveNow = true
+					end
+				end
+			end
+		end
+
+		add(overrideUrl)
+		add(cfgUrl)
+		if ipcAliveNow then
+			add(YT_LOCAL_URL)
+			add(cloudUrl)
+		else
+			add(cloudUrl)
+			add(YT_LOCAL_URL)
+		end
+		return list
+	end
+
+	local function getBridgeBaseUrl()
+		if ytActiveBaseUrl then return ytActiveBaseUrl end
+		local cands = getBridgeCandidates()
+		return cands[1] or YT_LOCAL_URL
+	end
+
+	local function ytHttp(opts)
+		if ytReqFn then
+			local ok, res = pcall(function() return ytReqFn(opts) end)
+			if ok and type(res) == "table" then
+				local code = tonumber(res.StatusCode or res.status_code or 0) or 0
+				local body = res.Body or res.body
+				if code >= 200 and code < 300 and type(body) == "string" then
+					return body, code, nil
+				end
+				return body, code, "HTTP " .. tostring(code)
+			end
+			return nil, 0, tostring(res)
+		end
+		if (opts.Method or "GET") == "GET" then
+			local ok, body = pcall(function() return game:HttpGet(opts.Url) end)
+			if ok and type(body) == "string" then
+				return body, 200, nil
+			end
+			return nil, 0, tostring(body)
+		end
+		return nil, 0, "Executor lacks request()"
+	end
+
+	local function ytJsonDecode(str)
+		if not HttpServiceM or type(str) ~= "string" or str == "" then return nil end
+		local ok, d = pcall(function() return HttpServiceM:JSONDecode(str) end)
+		return ok and d or nil
+	end
+
+	local function ytJsonEncode(tbl)
+		if not HttpServiceM then return nil end
+		local ok, s = pcall(function() return HttpServiceM:JSONEncode(tbl) end)
+		return ok and s or nil
+	end
+
+	local function isValidYtId(id)
+		return type(id) == "string" and #id == 11 and id:match("^[%w%-_]+$") ~= nil
+	end
+
+	local function parseYouTubeUrl(raw)
+		local s = tostring(raw or ""):match("^%s*(.-)%s*$")
+		if s == "" then return nil end
+		local explicit = s:match("^yt:([%w%-_]+)$")
+		if isValidYtId(explicit) then return explicit end
+		local lower = s:lower()
+		if not (lower:find("youtube%.com", 1, false) or lower:find("youtu%.be/", 1, false)) then
+			return nil
+		end
+		local patterns = {
+			"[%?&]v=([%w%-_]+)",
+			"youtu%.be/([%w%-_]+)",
+			"youtube%.com/shorts/([%w%-_]+)",
+			"youtube%.com/embed/([%w%-_]+)",
+			"youtube%.com/live/([%w%-_]+)",
+		}
+		for _, pat in ipairs(patterns) do
+			local m = s:match(pat)
+			if m and #m >= 11 then
+				local cand = m:sub(1, 11)
+				if isValidYtId(cand) then return cand end
+			end
+		end
+		return nil
+	end
+
+	local function parseYouTubeIdOrUrl(raw)
+		local s = tostring(raw or ""):match("^%s*(.-)%s*$")
+		if isValidYtId(s) then return s end
+		return parseYouTubeUrl(s)
+	end
+
+	local function parseRobloxSoundId(raw)
+		local s = tostring(raw or ""):match("^%s*(.-)%s*$")
+		if s == "" then return nil end
+		local pure = s:match("^(%d+)$")
+		if pure and #pure >= 4 then return pure end
+		local rbx = s:match("rbxassetid://(%d+)")
+			or s:match("roblox%.com/library/(%d+)")
+			or s:match("roblox%.com/catalog/(%d+)")
+			or s:match("create%.roblox%.com/store/asset/(%d+)")
+		if rbx and #rbx >= 4 then return rbx end
+		return nil
+	end
+
+	local function isIpcAlive()
+		if not ytHasFs then return false end
+		local alivePath = YT_IPC_DIR .. "/bridge_alive.json"
+		if not isfile(alivePath) then return false end
+		local ok, raw = pcall(readfile, alivePath)
+		if not ok then return false end
+		local d = ytJsonDecode(raw)
+		if type(d) ~= "table" or not d.ok then return false end
+		local ts = tonumber(d.ts) or 0
+		return math.abs(os.time() - ts) <= 15
+	end
+
+	local function checkYTBridge(force)
+		local now = os.clock()
+		if not force and (now - ytLastCheck) < 4 and ytBridgeMode ~= "none" then
+			return ytBridgeMode ~= "none", ytBridgeKind
+		end
+		ytLastCheck = now
+		local hdrs = ytBridgeHeaders(true)
+		for _, base in ipairs(getBridgeCandidates()) do
+			local body, code = ytHttp({
+				Url = base .. "/health",
+				Method = "GET",
+				Headers = hdrs,
+			})
+			if code == 200 and type(body) == "string" then
+				local d = ytJsonDecode(body)
+				if type(d) == "table" and d.ok then
+					ytBridgeMode = "http"
+					ytActiveBaseUrl = base
+					if d.mode == "cloud" or not base:find("127%.0%.0%.1", 1, false) then
+						ytBridgeKind = "cloud"
+					else
+						ytBridgeKind = "local"
+					end
+					return true, ytBridgeKind, d
+				end
+			end
+		end
+		if isIpcAlive() then
+			ytBridgeMode = "ipc"
+			ytActiveBaseUrl = nil
+			ytBridgeKind = "ipc"
+			return true, "ipc"
+		end
+		ytBridgeMode = "none"
+		ytActiveBaseUrl = nil
+		ytBridgeKind = "none"
+		return false, "none"
+	end
+
+	local function ipcCall(payload, timeoutSec)
+		if not ytHasFs then return nil, "Filesystem unavailable" end
+		ensureYtDirs()
+		ipcSeq += 1
+		local uid = string.format("%d_%d_%d", os.time(), math.floor(os.clock() * 1000) % 100000, ipcSeq)
+		local reqPath = YT_IPC_DIR .. "/req_" .. uid .. ".json"
+		local resPath = YT_IPC_DIR .. "/res_" .. uid .. ".json"
+		local encoded = ytJsonEncode(payload)
+		if not encoded then return nil, "JSON encode failed" end
+		local okW = pcall(writefile, reqPath, encoded)
+		if not okW then return nil, "Failed to write IPC request" end
+		local deadline = os.clock() + (timeoutSec or 60)
+		while os.clock() < deadline and not BlueSix.Unloaded do
+			if isfile(resPath) then
+				task.wait(0.05)
+				local okR, raw = pcall(readfile, resPath)
+				if ytDelFile then pcall(ytDelFile, resPath) end
+				if okR and type(raw) == "string" and #raw > 0 then
+					local d = ytJsonDecode(raw)
+					if type(d) == "table" then
+						return d, nil
+					end
+				end
+				return nil, "Invalid IPC response"
+			end
+			task.wait(0.15)
+		end
+		if ytDelFile then pcall(ytDelFile, reqPath) end
+		return nil, "Bridge request timed out"
+	end
+
+	local function bridgeHttpGet(base, endpoint, queryStr)
+		local url = base .. endpoint .. (queryStr and ("?" .. queryStr) or "")
+		local body, code, err = ytHttp({
+			Url = url,
+			Method = "GET",
+			Headers = ytBridgeHeaders(true),
+		})
+		if type(body) == "string" and #body > 0 then
+			local d = ytJsonDecode(body)
+			if type(d) == "table" then
+				if d.ok then return d, nil, true end
+				return nil, tostring(d.error or err or ("HTTP " .. tostring(code))), true
+			end
+		end
+		return nil, tostring(err or "Bridge HTTP error"), false
+	end
+
+	local function bridgeRequest(endpoint, queryStr, ipcPayload, timeoutSec)
+		local okB = checkYTBridge(false)
+		if not okB then
+			okB = checkYTBridge(true)
+		end
+		if not okB then
+			return nil, "YT Bridge offline"
+		end
+		if ytBridgeMode == "http" and ytActiveBaseUrl then
+			local res, err, gotJson = bridgeHttpGet(ytActiveBaseUrl, endpoint, queryStr)
+			if res or gotJson then
+				return res, err
+			end
+			-- Active HTTP bridge stopped responding: re-check once and failover (local <-> cloud <-> IPC)
+			local prevBase = ytActiveBaseUrl
+			local okRetry = checkYTBridge(true)
+			if okRetry then
+				if ytBridgeMode == "http" and ytActiveBaseUrl and ytActiveBaseUrl ~= prevBase then
+					local r2, e2 = bridgeHttpGet(ytActiveBaseUrl, endpoint, queryStr)
+					return r2, e2
+				elseif ytBridgeMode == "ipc" and ipcPayload then
+					return ipcCall(ipcPayload, timeoutSec)
+				end
+			end
+			return nil, err
+		elseif ytBridgeMode == "ipc" and ipcPayload then
+			return ipcCall(ipcPayload, timeoutSec)
+		end
+		return nil, "YT Bridge offline"
+	end
+
+	local thumbAssetCache = {}
+	local thumbInFlight = {}
+	local function getYTThumbAsset(videoId, onReady)
+		if not isValidYtId(videoId) or not ytHasFs or not ytGetAsset then return nil end
+		if thumbAssetCache[videoId] then
+			if onReady then task.defer(onReady, thumbAssetCache[videoId]) end
+			return thumbAssetCache[videoId]
+		end
+		ensureYtDirs()
+		local rel = YT_CACHE_DIR .. "/" .. videoId .. ".jpg"
+		if isfile(rel) then
+			local okA, asset = pcall(ytGetAsset, rel)
+			if okA and type(asset) == "string" and asset ~= "" then
+				thumbAssetCache[videoId] = asset
+				if onReady then task.defer(onReady, asset) end
+				return asset
+			end
+		end
+		if onReady then
+			thumbInFlight[videoId] = thumbInFlight[videoId] or {}
+			table.insert(thumbInFlight[videoId], onReady)
+			if #thumbInFlight[videoId] > 1 then return nil end
+			task.spawn(function()
+				local raw, code = ytHttp({
+					Url = "https://i.ytimg.com/vi/" .. videoId .. "/mqdefault.jpg",
+					Method = "GET",
+					Headers = { ["User-Agent"] = YT_UA },
+				})
+				local asset = nil
+				if code == 200 and type(raw) == "string" and #raw > 512 then
+					pcall(writefile, rel, raw)
+					local okA, id = pcall(ytGetAsset, rel)
+					if okA and type(id) == "string" and id ~= "" then
+						asset = id
+						thumbAssetCache[videoId] = id
+					end
+				end
+				local cbs = thumbInFlight[videoId]
+				thumbInFlight[videoId] = nil
+				if asset and cbs then
+					for _, cb in ipairs(cbs) do pcall(cb, asset) end
+				end
+			end)
+		end
+		return nil
+	end
+
+	local function fetchYTOEmbed(videoId)
+		local url = "https://www.youtube.com/oembed?url=" .. ytUrlEncode("https://www.youtube.com/watch?v=" .. videoId) .. "&format=json"
+		local body, code = ytHttp({
+			Url = url,
+			Method = "GET",
+			Headers = { ["User-Agent"] = YT_UA, ["Accept"] = "application/json" },
+		})
+		if code == 200 and type(body) == "string" then
+			local d = ytJsonDecode(body)
+			if type(d) == "table" and type(d.title) == "string" then
+				return d.title, tostring(d.author_name or "YouTube")
+			end
+		end
+		return nil, nil
+	end
+
+	local function collectRunsText(obj)
+		if type(obj) ~= "table" then return "" end
+		if type(obj.simpleText) == "string" then return obj.simpleText end
+		if type(obj.runs) == "table" then
+			local out = {}
+			for _, r in ipairs(obj.runs) do
+				if type(r) == "table" and type(r.text) == "string" then
+					table.insert(out, r.text)
+				end
+			end
+			return table.concat(out)
+		end
+		return ""
+	end
+
+	local function searchYouTubeDirect(query, limit)
+		local bodyStr = ytJsonEncode({
+			context = {
+				client = {
+					clientName = "WEB",
+					clientVersion = "2.20240529.01.00",
+					hl = "en",
+					gl = "US",
+				},
+			},
+			query = query,
+		})
+		if not bodyStr then return nil, "JSON encode failed" end
+		local raw, code, err = ytHttp({
+			Url = "https://www.youtube.com/youtubei/v1/search",
+			Method = "POST",
+			Headers = {
+				["Content-Type"] = "application/json; charset=utf-8",
+				["User-Agent"] = YT_UA,
+				["Accept-Language"] = "en-US,en;q=0.9,th;q=0.8",
+			},
+			Body = bodyStr,
+		})
+		if code ~= 200 or type(raw) ~= "string" then
+			return nil, tostring(err or ("HTTP " .. tostring(code)))
+		end
+		local data = ytJsonDecode(raw)
+		if type(data) ~= "table" then return nil, "Invalid YouTube response" end
+		local okNav, sections = pcall(function()
+			return data.contents.twoColumnSearchResultsRenderer.primaryContents.sectionListRenderer.contents
+		end)
+		if not okNav or type(sections) ~= "table" then
+			return nil, "Unexpected YouTube search layout"
+		end
+		local results, seen = {}, {}
+		local maxN = math.clamp(tonumber(limit) or 10, 1, 15)
+		for _, sec in ipairs(sections) do
+			local items = type(sec) == "table" and sec.itemSectionRenderer and sec.itemSectionRenderer.contents
+			if type(items) == "table" then
+				for _, it in ipairs(items) do
+					local vr = type(it) == "table" and it.videoRenderer
+					if type(vr) == "table" then
+						local vid = vr.videoId
+						local dur = collectRunsText(vr.lengthText)
+						if isValidYtId(vid) and not seen[vid] and dur ~= "" then
+							seen[vid] = true
+							local title = collectRunsText(vr.title)
+							local artist = collectRunsText(vr.ownerText)
+							if artist == "" then artist = collectRunsText(vr.longBylineText) end
+							table.insert(results, {
+								id = vid,
+								source = "youtube",
+								title = (title ~= "" and title) or ("YouTube (" .. vid .. ")"),
+								artist = (artist ~= "" and artist) or "YouTube",
+								duration = dur,
+							})
+							if #results >= maxN then return results, nil end
+						end
+					end
+				end
+			end
+		end
+		return results, nil
+	end
+
+	CoreCleanup.SearchYouTube = function(query, limit)
+		local q = tostring(query or ""):match("^%s*(.-)%s*$")
+		if q == "" then return {}, "Empty query" end
+		local lim = math.clamp(tonumber(limit) or 10, 1, 15)
+		local res, err = searchYouTubeDirect(q, lim)
+		if type(res) == "table" and #res > 0 then
+			return res, nil
+		end
+		local bRes, bErr = bridgeRequest(
+			"/search",
+			"q=" .. ytUrlEncode(q) .. "&limit=" .. tostring(lim),
+			{ action = "search", query = q, limit = lim },
+			20
+		)
+		if type(bRes) == "table" and type(bRes.results) == "table" then
+			local out = {}
+			for _, it in ipairs(bRes.results) do
+				if type(it) == "table" and isValidYtId(it.id) then
+					table.insert(out, {
+						id = it.id,
+						source = "youtube",
+						title = tostring(it.title or ("YouTube (" .. it.id .. ")")),
+						artist = tostring(it.artist or "YouTube"),
+						duration = tostring(it.duration or ""),
+					})
+				end
+			end
+			return out, nil
+		end
+		return {}, tostring(err or bErr or "Search failed")
+	end
+
+	CoreCleanup.ParseYouTubeUrl = parseYouTubeUrl
+	CoreCleanup.ParseYouTubeId = parseYouTubeIdOrUrl
+	CoreCleanup.ParseRobloxSoundId = parseRobloxSoundId
+	CoreCleanup.CheckYTBridge = checkYTBridge
+	CoreCleanup.GetYTThumb = getYTThumbAsset
+	CoreCleanup.IsYTCached = function(videoId)
+		return isValidYtId(videoId) and ytHasFs and isfile(YT_CACHE_DIR .. "/" .. videoId .. ".mp3")
+	end
+
+	CoreCleanup.MusicState = {
+		Id = "",
+		Source = "roblox",
+		Title = "No track playing",
+		Artist = "Search YouTube, paste URL, or Sound ID",
+		Duration = "",
+		Loading = false,
+	}
+
+	local musicPlayToken = 0
+
 	CoreCleanup.StopMusic = function()
+		musicPlayToken += 1
+		CoreCleanup.MusicState.Loading = false
 		pcall(function() musicSound:Stop() end)
 		if CoreCleanup.OnMusicChanged then pcall(CoreCleanup.OnMusicChanged, CoreCleanup.MusicState) end
 	end
+
 	CoreCleanup.PlayMusicId = function(rawId, customTitle, customArtist)
-		local raw = tostring(rawId or ""):gsub("%D", "")
+		local raw = parseRobloxSoundId(rawId) or tostring(rawId or ""):gsub("%D", "")
 		if raw == "" then
 			BlueSix:Notify({ Title = "Music", Content = "Enter a valid Sound ID first", Duration = 2.5, Sound = "error" })
 			return false
 		end
+		musicPlayToken += 1
 		CoreCleanup.MusicState = {
 			Id = raw,
+			Source = "roblox",
 			Title = customTitle or ("Audio #" .. raw),
 			Artist = customArtist or "Loading track info...",
+			Duration = "",
+			Loading = false,
 		}
 		pcall(function()
 			musicSound:Stop()
@@ -5648,7 +6203,7 @@ do
 				local numId = tonumber(raw)
 				if not numId then return end
 				local okI, info = pcall(function() return MarketplaceService:GetProductInfo(numId) end)
-				if okI and type(info) == "table" and CoreCleanup.MusicState.Id == raw then
+				if okI and type(info) == "table" and CoreCleanup.MusicState.Source == "roblox" and CoreCleanup.MusicState.Id == raw then
 					CoreCleanup.MusicState.Title = tostring(info.Name or CoreCleanup.MusicState.Title)
 					CoreCleanup.MusicState.Artist = tostring(info.Creator and info.Creator.Name or "Roblox Audio")
 					if CoreCleanup.OnMusicChanged then pcall(CoreCleanup.OnMusicChanged, CoreCleanup.MusicState) end
@@ -5660,12 +6215,194 @@ do
 		return true
 	end
 
-	-- Dock host inside Music tab (Music HUD starts docked here)
-	local TweenServiceM = getServiceSafe("TweenService")
+	local function playLocalMp3File(relPath, vid, title, artist, duration, token)
+		if token ~= musicPlayToken or BlueSix.Unloaded then return false end
+		if not ytGetAsset then
+			BlueSix:Notify({ Title = "YouTube Music", Content = "Executor does not support getcustomasset()", Duration = 4, Sound = "error" })
+			return false
+		end
+		local okA, customAsset = pcall(ytGetAsset, relPath)
+		if not okA or type(customAsset) ~= "string" or customAsset == "" then
+			BlueSix:Notify({ Title = "YouTube Music", Content = "Failed to load cached audio asset", Duration = 3.5, Sound = "error" })
+			return false
+		end
+		CoreCleanup.MusicState = {
+			Id = vid,
+			Source = "youtube",
+			Title = title or ("YouTube (" .. vid .. ")"),
+			Artist = artist or "YouTube",
+			Duration = duration or "",
+			Loading = false,
+		}
+		pcall(function()
+			musicSound:Stop()
+			musicSound.SoundId = customAsset
+			musicSound.TimePosition = 0
+			musicSound.Volume = tonumber(BlueSix.Flags.Music_Volume) or 2
+			musicSound.PlaybackSpeed = tonumber(BlueSix.Flags.Music_Pitch) or 1
+			musicSound.Looped = BlueSix.Flags.Music_Loop ~= false
+			musicSound:Play()
+		end)
+		if CoreCleanup.OnMusicChanged then pcall(CoreCleanup.OnMusicChanged, CoreCleanup.MusicState) end
+		logActivity("YouTube playing: " .. tostring(CoreCleanup.MusicState.Title) .. " (" .. vid .. ")", "success")
+		BlueSix:Notify({ Title = "YouTube Music", Content = "Playing: " .. tostring(CoreCleanup.MusicState.Title), Duration = 2.8 })
+		return true
+	end
+
+	CoreCleanup.PlayYouTube = function(videoIdOrUrl, customTitle, customArtist, customDuration)
+		local vid = parseYouTubeIdOrUrl(videoIdOrUrl)
+		if not vid then
+			-- If caller passed a song title instead of a URL/ID, search YouTube and play top match
+			local q = tostring(videoIdOrUrl or ""):match("^%s*(.-)%s*$")
+			if q == "" then
+				BlueSix:Notify({ Title = "YouTube Music", Content = "Enter a YouTube URL or video title", Duration = 3, Sound = "error" })
+				return false
+			end
+			task.spawn(function()
+				local results = CoreCleanup.SearchYouTube(q, 1)
+				if type(results) == "table" and results[1] and results[1].id then
+					local top = results[1]
+					CoreCleanup.PlayYouTube(top.id, top.title, top.artist, top.duration)
+				else
+					BlueSix:Notify({ Title = "YouTube Music", Content = "No YouTube video found for: " .. q:sub(1, 40), Duration = 3, Sound = "error" })
+				end
+			end)
+			return true
+		end
+		if not (ytHasFs and ytGetAsset) then
+			BlueSix:Notify({ Title = "YouTube Music", Content = "Requires writefile & getcustomasset support", Duration = 4, Sound = "error" })
+			return false
+		end
+
+		ensureYtDirs()
+		musicPlayToken += 1
+		local myToken = musicPlayToken
+		local relMp3 = YT_CACHE_DIR .. "/" .. vid .. ".mp3"
+
+		-- Kick off thumbnail fetch right away
+		getYTThumbAsset(vid, function()
+			if CoreCleanup.MusicState.Source == "youtube" and CoreCleanup.MusicState.Id == vid and CoreCleanup.OnMusicChanged then
+				pcall(CoreCleanup.OnMusicChanged, CoreCleanup.MusicState)
+			end
+		end)
+
+		-- Instant playback if MP3 already cached locally
+		if isfile(relMp3) then
+			local initTitle = customTitle or ("YouTube (" .. vid .. ")")
+			local initArtist = customArtist or "YouTube"
+			playLocalMp3File(relMp3, vid, initTitle, initArtist, customDuration, myToken)
+			if not customTitle or customTitle == ("YouTube (" .. vid .. ")") then
+				task.spawn(function()
+					local t, a = fetchYTOEmbed(vid)
+					if t and myToken == musicPlayToken and CoreCleanup.MusicState.Id == vid then
+						CoreCleanup.MusicState.Title = t
+						CoreCleanup.MusicState.Artist = a or CoreCleanup.MusicState.Artist
+						if CoreCleanup.OnMusicChanged then pcall(CoreCleanup.OnMusicChanged, CoreCleanup.MusicState) end
+					end
+				end)
+			end
+			return true
+		end
+
+		-- Not cached yet: show loading state and fetch via local YouTube Audio Bridge
+		CoreCleanup.MusicState = {
+			Id = vid,
+			Source = "youtube",
+			Title = customTitle or ("YouTube (" .. vid .. ")"),
+			Artist = "Preparing YouTube audio...",
+			Duration = customDuration or "",
+			Loading = true,
+		}
+		pcall(function() musicSound:Stop() end)
+		if CoreCleanup.OnMusicChanged then pcall(CoreCleanup.OnMusicChanged, CoreCleanup.MusicState) end
+		BlueSix:Notify({ Title = "YouTube Music", Content = "Loading audio: " .. tostring(CoreCleanup.MusicState.Title), Duration = 2.5 })
+
+		task.spawn(function()
+			-- Resolve oEmbed title quickly if user pasted a raw URL
+			if not customTitle or customTitle == ("YouTube (" .. vid .. ")") then
+				local t, a = fetchYTOEmbed(vid)
+				if t and myToken == musicPlayToken then
+					customTitle = t
+					customArtist = customArtist or a
+					CoreCleanup.MusicState.Title = t
+					if CoreCleanup.OnMusicChanged then pcall(CoreCleanup.OnMusicChanged, CoreCleanup.MusicState) end
+				end
+			end
+
+			local res, err = bridgeRequest(
+				"/audio",
+				"id=" .. ytUrlEncode(vid),
+				{ action = "audio", id = vid },
+				75
+			)
+			if myToken ~= musicPlayToken or BlueSix.Unloaded then return end
+
+			if type(res) ~= "table" or not res.ok then
+				CoreCleanup.MusicState.Loading = false
+				local errMsg = tostring(err or (res and res.error) or "Bridge offline")
+				if errMsg:find("offline", 1, true) then
+					CoreCleanup.MusicState.Artist = "Set CLOUD_BRIDGE_URL or run Start_YT_Bridge.bat"
+					BlueSix:Notify({
+						Title = "YouTube Bridge Offline",
+						Content = "Set CLOUD_BRIDGE_URL or run Start_YT_Bridge.bat first!",
+						Duration = 5,
+						Sound = "error",
+					})
+				else
+					CoreCleanup.MusicState.Artist = "YouTube error: " .. errMsg:sub(1, 48)
+					BlueSix:Notify({ Title = "YouTube Music", Content = errMsg:sub(1, 90), Duration = 4, Sound = "error" })
+				end
+				if CoreCleanup.OnMusicChanged then pcall(CoreCleanup.OnMusicChanged, CoreCleanup.MusicState) end
+				logActivity("YouTube error (" .. vid .. "): " .. errMsg, "error")
+				return
+			end
+
+			local finalTitle = (res.title and res.title ~= "" and res.title) or customTitle or ("YouTube (" .. vid .. ")")
+			local finalArtist = (res.artist and res.artist ~= "" and res.artist) or customArtist or "YouTube"
+			local finalDur = (res.duration and res.duration ~= "" and res.duration) or customDuration or ""
+			local targetRel = (type(res.relPath) == "string" and res.relPath ~= "" and res.relPath) or relMp3
+
+			-- If bridge runs on a different workspace path / cloud, download MP3 bytes over HTTP
+			if not isfile(targetRel) then
+				if ytBridgeMode == "http" and ytActiveBaseUrl then
+					local rawMp3, code = ytHttp({
+						Url = ytActiveBaseUrl .. "/audio?id=" .. ytUrlEncode(vid) .. "&raw=1",
+						Method = "GET",
+						Headers = ytBridgeHeaders(false),
+					})
+					if myToken ~= musicPlayToken or BlueSix.Unloaded then return end
+					if code == 200 and type(rawMp3) == "string" and #rawMp3 > 4096 then
+						pcall(writefile, relMp3, rawMp3)
+						targetRel = relMp3
+					end
+				end
+			end
+
+			if not isfile(targetRel) then
+				CoreCleanup.MusicState.Loading = false
+				CoreCleanup.MusicState.Artist = "Cached MP3 not found in Workspace"
+				BlueSix:Notify({ Title = "YouTube Music", Content = "Could not locate MP3 in executor Workspace", Duration = 4, Sound = "error" })
+				if CoreCleanup.OnMusicChanged then pcall(CoreCleanup.OnMusicChanged, CoreCleanup.MusicState) end
+				return
+			end
+
+			playLocalMp3File(targetRel, vid, finalTitle, finalArtist, finalDur, myToken)
+		end)
+		return true
+	end
+
+	pcall(function()
+		musicSound.Ended:Connect(function()
+			if not musicSound.Looped and not CoreCleanup.MusicState.Loading and CoreCleanup.OnMusicEnded then
+				pcall(CoreCleanup.OnMusicEnded)
+			end
+		end)
+	end)
+
 	local musicDockHost = Instance.new("Frame")
 	musicDockHost.Name = "MusicDockHost"
 	musicDockHost.BackgroundTransparency = 1
-	musicDockHost.Size = UDim2.new(1, 0, 0, 414)
+	musicDockHost.Size = UDim2.new(1, 0, 0, 438)
 	musicDockHost.LayoutOrder = 1
 	musicDockHost.ZIndex = 2
 	musicDockHost.Parent = Tabs.Music.Left
@@ -5808,7 +6545,7 @@ do
 			dockBackBtn.TextColor3 = BlueSix.Theme.Text
 		end)
 	end)
-end
+end)() end
 
 ---------------------------------------------------------------------------
 -- Players
@@ -8959,14 +9696,21 @@ do
 	end
 
 	-- =====================================================================
-	-- Music HUD (adapted from BlueSix-Client SpotifyHudWidget + LRCLIB)
+	-- Music HUD (Roblox Audio + YouTube Search & URL Support)
 	-- =====================================================================
 	local MusicHudRef = {}
 	local WebHudRef = {}
-	do
+	do (function()
 	local PLAYLIST_PATH = BlueSix.Folder .. "/playlist.json"
 	local playlist = {}
 	local playlistIdx = 0
+	local ytResults = {}
+	local ytSearching = false
+	local ytLastQuery = ""
+	local ytSearchSeq = 0
+	local HUD_OPEN_H = 438
+	local HUD_COLLAPSED_H = 250
+
 	local function loadPlaylist()
 		if not hasFs then return playlist end
 		pcall(function()
@@ -8987,6 +9731,11 @@ do
 				end
 			end
 		end)
+		for _, tr in ipairs(playlist) do
+			if type(tr) == "table" and not tr.source then
+				tr.source = "roblox"
+			end
+		end
 		if CoreCleanup.MusicSound then
 			pcall(function()
 				CoreCleanup.MusicSound.Volume = tonumber(BlueSix.Flags.Music_Volume) or 2
@@ -9025,7 +9774,7 @@ do
 		playIco = BlueSix:GetIcon("m_play") or "",
 		pauseIco = BlueSix:GetIcon("m_pause") or "",
 	}
-	local musicHudGui, musicHudMain, setMusicHudOpen, musicHudOuter = makeFloatingHUD("BlueSixMusicHUD", "Music Player", 344, 414, UDim2.new(0.20, 0, 0.70, 0), function()
+	local musicHudGui, musicHudMain, setMusicHudOpen, musicHudOuter = makeFloatingHUD("BlueSixMusicHUD", "Music Player", 344, HUD_OPEN_H, UDim2.new(0.20, 0, 0.70, 0), function()
 		if mUI.dockMusic then mUI.dockMusic() end
 		if BlueSix.Options.HUD_Music then BlueSix.Options.HUD_Music:Set(false, true) end
 	end, { CustomDrag = true })
@@ -9048,7 +9797,6 @@ do
 		mUI.dragHint.Parent = mUI.head
 	end
 
-	-- Cover art + glow border
 	local coverWrap = Instance.new("Frame")
 	coverWrap.BackgroundColor3 = BlueSix.Theme.Surface
 	coverWrap.BackgroundTransparency = 0.88
@@ -9066,7 +9814,6 @@ do
 	coverImg.Parent = coverWrap
 	local ciCorner = Instance.new("UICorner"); ciCorner.CornerRadius = UDim.new(0, 12); ciCorner.Parent = coverImg
 
-	-- Title + Artist with marquee scroll clip
 	local infoClip = Instance.new("Frame")
 	infoClip.BackgroundTransparency = 1
 	infoClip.ClipsDescendants = true
@@ -9078,7 +9825,7 @@ do
 	local mTitle = Instance.new("TextLabel")
 	mTitle.BackgroundTransparency = 1
 	mTitle.Position = UDim2.fromOffset(0, 0)
-	mTitle.Size = UDim2.new(0, 320, 0, 22)
+	mTitle.Size = UDim2.new(0, 800, 0, 22)
 	mTitle.Font = Enum.Font.GothamBold
 	mTitle.TextSize = 13
 	mTitle.TextXAlignment = Enum.TextXAlignment.Left
@@ -9090,16 +9837,16 @@ do
 	local mArtist = Instance.new("TextLabel")
 	mArtist.BackgroundTransparency = 1
 	mArtist.Position = UDim2.fromOffset(0, 22)
-	mArtist.Size = UDim2.new(0, 320, 0, 18)
+	mArtist.Size = UDim2.new(1, 0, 0, 18)
 	mArtist.Font = Enum.Font.Gotham
 	mArtist.TextSize = 11
 	mArtist.TextXAlignment = Enum.TextXAlignment.Left
+	mArtist.TextTruncate = Enum.TextTruncate.AtEnd
 	mArtist.TextColor3 = BlueSix.Theme.SubText
-	mArtist.Text = "Paste Sound ID or Add to queue"
+	mArtist.Text = "Search YouTube, paste URL, or Sound ID"
 	mArtist.ZIndex = 4
 	mArtist.Parent = infoClip
 
-	-- 8 live Audio Spectrum Visualizer Bars
 	local vizWrap = Instance.new("Frame")
 	vizWrap.BackgroundTransparency = 1
 	vizWrap.Position = UDim2.new(1, -72, 0, 56)
@@ -9120,7 +9867,6 @@ do
 		vizBars[i] = bar
 	end
 
-	-- Interactive scrubbable timeline bar
 	local scrubBtn = Instance.new("TextButton")
 	scrubBtn.AutoButtonColor = false
 	scrubBtn.Text = ""
@@ -9177,10 +9923,11 @@ do
 	timeR.ZIndex = 3
 	timeR.Parent = musicHudMain
 
-	-- Transport buttons (icon-only): Prev | Play/Pause | Stop | Next | Loop | List
 	local listOpen = true
-	local listFilter = "All"
-	local refreshPlaylist -- forward-declared
+	local listFilter = "All" -- "All" | "Fav" | "YT"
+	local refreshPlaylist
+	local updateFilterButtons
+
 	local function makeIconButton(parent, name, iconName, pos, size, onClick, iconSz, tint)
 		local btn = makePillButton(parent, "", pos, size, onClick)
 		btn.Name = name
@@ -9206,12 +9953,36 @@ do
 		end
 	end
 
+	local function findPlaylistIndex(source, id)
+		local s = source or "roblox"
+		local idStr = tostring(id or "")
+		for i, tr in ipairs(playlist) do
+			if (tr.source or "roblox") == s and tostring(tr.id) == idStr then
+				return i
+			end
+		end
+		return nil
+	end
+
 	local function playAtIndex(idx)
 		if #playlist == 0 then return end
 		playlistIdx = ((idx - 1) % #playlist) + 1
 		local tr = playlist[playlistIdx]
-		if tr and tr.id and CoreCleanup.PlayMusicId then
-			CoreCleanup.PlayMusicId(tr.id, tr.title, tr.artist)
+		if not tr or not tr.id then return end
+		if tr.source == "youtube" then
+			if CoreCleanup.PlayYouTube then
+				CoreCleanup.PlayYouTube(tr.id, tr.title, tr.artist, tr.duration)
+			end
+		else
+			if CoreCleanup.PlayMusicId then
+				CoreCleanup.PlayMusicId(tr.id, tr.title, tr.artist)
+			end
+		end
+	end
+
+	CoreCleanup.OnMusicEnded = function()
+		if #playlist > 1 then
+			playAtIndex(playlistIdx + 1)
 		end
 	end
 
@@ -9254,7 +10025,6 @@ do
 	end, 15)
 	setPillActive(mUI.loopBtn, BlueSix.Flags.Music_Loop ~= false)
 
-	-- Mixer row: Volume (0..10) & Pitch (0.50..2.00) draggable sliders
 	local function makeHudSlider(title, pos, size, minV, maxV, step, defaultV, fmt, onChange)
 		local box = Instance.new("Frame")
 		box.BackgroundColor3 = BlueSix.Theme.Surface
@@ -9360,10 +10130,8 @@ do
 		if persist then savePlaylist() end
 	end)
 
-	-- Add track row
-	local mInput = makeSearchBox(musicHudMain, "Paste Sound ID to add...", UDim2.fromOffset(12, 216), UDim2.new(1, -82, 0, 24))
+	local mInput = makeSearchBox(musicHudMain, "YouTube URL, search title, or Sound ID...", UDim2.fromOffset(12, 214), UDim2.new(1, -82, 0, 26))
 
-	-- Playlist page panel (All / Favorites filter + scrollable tracks with Play / Favorite / Delete)
 	local listPanel = Instance.new("Frame")
 	listPanel.BackgroundTransparency = 1
 	listPanel.Position = UDim2.fromOffset(12, 248)
@@ -9372,26 +10140,79 @@ do
 	listPanel.ZIndex = 3
 	listPanel.Parent = musicHudMain
 
-	mUI.allFilterBtn = makePillButton(listPanel, "All", UDim2.fromOffset(0, 0), UDim2.fromOffset(52, 22), function()
+	updateFilterButtons = function()
+		setPillActive(mUI.allFilterBtn, listFilter == "All")
+		setPillActive(mUI.favFilterBtn, listFilter == "Fav")
+		setPillActive(mUI.ytFilterBtn, listFilter == "YT")
+	end
+
+	mUI.allFilterBtn = makePillButton(listPanel, "All", UDim2.fromOffset(0, 0), UDim2.fromOffset(40, 22), function()
 		listFilter = "All"
-		setPillActive(mUI.allFilterBtn, true)
-		setPillActive(mUI.favFilterBtn, false)
+		updateFilterButtons()
 		refreshPlaylist()
 	end)
-	mUI.favFilterBtn = makePillButton(listPanel, "★ Fav", UDim2.fromOffset(57, 0), UDim2.fromOffset(62, 22), function()
+	mUI.favFilterBtn = makePillButton(listPanel, "★ Fav", UDim2.fromOffset(44, 0), UDim2.fromOffset(52, 22), function()
 		listFilter = "Fav"
-		setPillActive(mUI.allFilterBtn, false)
-		setPillActive(mUI.favFilterBtn, true)
+		updateFilterButtons()
 		refreshPlaylist()
 	end)
-	setPillActive(mUI.allFilterBtn, true)
-	setPillActive(mUI.favFilterBtn, false)
+	mUI.ytFilterBtn = makePillButton(listPanel, "YT", UDim2.fromOffset(100, 0), UDim2.fromOffset(38, 22), function()
+		listFilter = "YT"
+		updateFilterButtons()
+		refreshPlaylist()
+	end)
+
+	mUI.bridgeOnline = false
+	mUI.bridgeMode = "none"
+	local function applyBridgeStatusVisual(online, mode)
+		mUI.bridgeOnline = online and true or false
+		mUI.bridgeMode = mode or (mUI.bridgeOnline and mUI.bridgeMode or "none")
+		pcall(function()
+			if mUI.bridgeOnline then
+				mUI.bridgeBtn.Text = (mUI.bridgeMode == "cloud") and "● YT Cloud" or "● YT OK"
+				mUI.bridgeBtn.TextColor3 = Color3.fromRGB(74, 222, 128)
+			else
+				mUI.bridgeBtn.Text = "○ YT Off"
+				mUI.bridgeBtn.TextColor3 = Color3.fromRGB(251, 191, 36)
+			end
+		end)
+	end
+
+	mUI.bridgeBtn = makePillButton(listPanel, "○ YT", UDim2.fromOffset(142, 0), UDim2.fromOffset(78, 22), function()
+		mUI.bridgeBtn.Text = "... YT"
+		task.spawn(function()
+			local ok, mode = false, "none"
+			if CoreCleanup.CheckYTBridge then
+				ok, mode = CoreCleanup.CheckYTBridge(true)
+			end
+			applyBridgeStatusVisual(ok, mode)
+			if ok then
+				BlueSix:Notify({ Title = "YouTube Bridge", Content = "Connected (" .. tostring(mode):upper() .. ")", Duration = 2.5 })
+			else
+				BlueSix:Notify({ Title = "YouTube Bridge Offline", Content = "Set CLOUD_BRIDGE_URL or run Start_YT_Bridge.bat", Duration = 4.5, Sound = "error" })
+			end
+		end)
+	end)
+	mUI.bridgeBtn.TextSize = 10
+
+	local function refreshBridgeIndicator(force)
+		task.spawn(function()
+			if BlueSix.Unloaded then return end
+			local ok, mode = false, "none"
+			if CoreCleanup.CheckYTBridge then
+				ok, mode = CoreCleanup.CheckYTBridge(force == true)
+			end
+			applyBridgeStatusVisual(ok, mode)
+		end)
+	end
+	refreshBridgeIndicator(true)
+	updateFilterButtons()
 
 	mUI.listCountLbl = Instance.new("TextLabel")
 	mUI.listCountLbl.BackgroundTransparency = 1
 	mUI.listCountLbl.AnchorPoint = Vector2.new(1, 0)
 	mUI.listCountLbl.Position = UDim2.new(1, 0, 0, 0)
-	mUI.listCountLbl.Size = UDim2.fromOffset(90, 22)
+	mUI.listCountLbl.Size = UDim2.fromOffset(92, 22)
 	mUI.listCountLbl.Font = Enum.Font.GothamMedium
 	mUI.listCountLbl.TextSize = 10
 	mUI.listCountLbl.TextXAlignment = Enum.TextXAlignment.Right
@@ -9424,43 +10245,126 @@ do
 	psp.PaddingLeft = UDim.new(0, 5); psp.PaddingRight = UDim.new(0, 7)
 	psp.Parent = playlistScroll
 
+	local function addTrackToPlaylist(track, shouldPlay)
+		local src = track.source or "roblox"
+		local idStr = tostring(track.id or "")
+		if idStr == "" then return end
+		local existingIdx = findPlaylistIndex(src, idStr)
+		if existingIdx then
+			local existing = playlist[existingIdx]
+			if track.title and track.title ~= "" and (existing.title == nil or existing.title:match("^YouTube %(") or existing.title:match("^Audio #%d+$")) then
+				existing.title = track.title
+			end
+			if track.artist and track.artist ~= "" and (existing.artist == nil or existing.artist == "YouTube" or existing.artist == "Roblox Audio") then
+				existing.artist = track.artist
+			end
+			if track.duration and track.duration ~= "" then
+				existing.duration = track.duration
+			end
+			savePlaylist()
+			if shouldPlay then
+				playlistIdx = existingIdx
+				playAtIndex(existingIdx)
+			end
+		else
+			table.insert(playlist, {
+				source = src,
+				id = idStr,
+				title = track.title or (src == "youtube" and ("YouTube (" .. idStr .. ")") or ("Audio #" .. idStr)),
+				artist = track.artist or (src == "youtube" and "YouTube" or "Roblox Audio"),
+				duration = track.duration or "",
+				fav = false,
+			})
+			savePlaylist()
+			if shouldPlay then
+				playlistIdx = #playlist
+				playAtIndex(playlistIdx)
+			end
+		end
+		refreshPlaylist()
+	end
+
+	local function setRowThumb(imgLabel, source, idStr)
+		local fallback = BlueSix:GetIcon("music") or ""
+		if source == "youtube" then
+			local cached = CoreCleanup.GetYTThumb and CoreCleanup.GetYTThumb(idStr, function(asset)
+				if imgLabel and imgLabel.Parent then
+					pcall(function() imgLabel.Image = asset end)
+				end
+			end)
+			imgLabel.Image = cached or fallback
+		else
+			local rNum = tonumber(idStr)
+			imgLabel.Image = rNum and ("rbxthumb://type=Asset&id=%d&w=150&h=150"):format(rNum) or fallback
+		end
+	end
+
 	refreshPlaylist = function()
 		for _, ch in ipairs(playlistScroll:GetChildren()) do
 			if ch:IsA("Frame") or ch:IsA("TextLabel") then ch:Destroy() end
 		end
 		local curId = CoreCleanup.MusicState and tostring(CoreCleanup.MusicState.Id or "") or ""
-		local shown = 0
-		for realIdx, tr in ipairs(playlist) do
-			if listFilter == "All" or tr.fav == true then
-				shown += 1
-				local isPlayingCur = (curId ~= "" and tostring(tr.id) == curId)
+		local curSrc = CoreCleanup.MusicState and tostring(CoreCleanup.MusicState.Source or "roblox") or "roblox"
+
+		if listFilter == "YT" then
+			if ytSearching then
+				mUI.listCountLbl.Text = "Searching..."
+				local lbl = Instance.new("TextLabel")
+				lbl.BackgroundTransparency = 1
+				lbl.Size = UDim2.new(1, 0, 0, 48)
+				lbl.Font = Enum.Font.Gotham
+				lbl.TextSize = 11
+				lbl.TextColor3 = BlueSix.Theme.SubText
+				lbl.Text = "Searching YouTube for \"" .. tostring(ytLastQuery) .. "\"..."
+				lbl.ZIndex = 4
+				lbl.Parent = playlistScroll
+				return
+			end
+			local count = #ytResults
+			mUI.listCountLbl.Text = (count == 1) and "1 video" or ("%d videos"):format(count)
+			if count == 0 then
+				local empty = Instance.new("TextLabel")
+				empty.BackgroundTransparency = 1
+				empty.Size = UDim2.new(1, 0, 0, 56)
+				empty.Font = Enum.Font.Gotham
+				empty.TextSize = 11
+				empty.TextWrapped = true
+				empty.TextColor3 = BlueSix.Theme.SubText
+				empty.Text = (ytLastQuery ~= "") and ("No YouTube results for \"" .. ytLastQuery .. "\"") or "Type a song title above & press Enter to search YouTube"
+				empty.ZIndex = 4
+				empty.Parent = playlistScroll
+				return
+			end
+			for idx, item in ipairs(ytResults) do
+				local isPlayingCur = (curSrc == "youtube" and curId ~= "" and tostring(item.id) == curId)
+				local inQueue = findPlaylistIndex("youtube", item.id) ~= nil
 				local row = Instance.new("Frame")
 				row.BackgroundColor3 = BlueSix.Theme.Surface
 				row.BackgroundTransparency = isPlayingCur and 0.80 or 0.925
-				row.Size = UDim2.new(1, 0, 0, 42)
-				row.LayoutOrder = shown
+				row.Size = UDim2.new(1, 0, 0, 44)
+				row.LayoutOrder = idx
 				row.ZIndex = 4
 				row.Parent = playlistScroll
 				local rc = Instance.new("UICorner"); rc.CornerRadius = UDim.new(0, 9); rc.Parent = row
 
-				-- Clickable left play hit-area (thumbnail + title + artist)
 				local playHit = Instance.new("TextButton")
 				playHit.AutoButtonColor = false
 				playHit.BackgroundTransparency = 1
 				playHit.Text = ""
-				playHit.Size = UDim2.new(1, -74, 1, 0)
+				playHit.Size = UDim2.new(1, -38, 1, 0)
 				playHit.ZIndex = 5
 				playHit.Parent = row
+
 				local rImg = Instance.new("ImageLabel")
 				rImg.BackgroundTransparency = 1
-				rImg.Position = UDim2.fromOffset(5, 5)
+				rImg.Position = UDim2.fromOffset(5, 6)
 				rImg.Size = UDim2.fromOffset(32, 32)
 				rImg.ScaleType = Enum.ScaleType.Crop
-				local rNum = tonumber(tr.id)
-				rImg.Image = rNum and ("rbxthumb://type=Asset&id=%d&w=150&h=150"):format(rNum) or (BlueSix:GetIcon("music") or "")
 				rImg.ZIndex = 6
 				rImg.Parent = playHit
 				local rIc = Instance.new("UICorner"); rIc.CornerRadius = UDim.new(0, 7); rIc.Parent = rImg
+				setRowThumb(rImg, "youtube", item.id)
+
 				local rTitle = Instance.new("TextLabel")
 				rTitle.BackgroundTransparency = 1
 				rTitle.Position = UDim2.fromOffset(42, 5)
@@ -9470,9 +10374,91 @@ do
 				rTitle.TextXAlignment = Enum.TextXAlignment.Left
 				rTitle.TextTruncate = Enum.TextTruncate.AtEnd
 				rTitle.TextColor3 = isPlayingCur and BlueSix.Theme.Accent or BlueSix.Theme.Text
-				rTitle.Text = tostring(tr.title or ("Audio #" .. tostring(tr.id)))
+				rTitle.Text = tostring(item.title or item.id)
 				rTitle.ZIndex = 6
 				rTitle.Parent = playHit
+
+				local rSub = Instance.new("TextLabel")
+				rSub.BackgroundTransparency = 1
+				rSub.Position = UDim2.fromOffset(42, 23)
+				rSub.Size = UDim2.new(1, -46, 0, 14)
+				rSub.Font = Enum.Font.Gotham
+				rSub.TextSize = 9.5
+				rSub.TextXAlignment = Enum.TextXAlignment.Left
+				rSub.TextTruncate = Enum.TextTruncate.AtEnd
+				rSub.TextColor3 = BlueSix.Theme.SubText
+				local durPart = (item.duration and item.duration ~= "") and ("  •  " .. tostring(item.duration)) or ""
+				rSub.Text = tostring(item.artist or "YouTube") .. durPart
+				rSub.ZIndex = 6
+				rSub.Parent = playHit
+
+				playHit.Activated:Connect(function()
+					BlueSix:PlaySFX("click", 1.05, 0.75)
+					addTrackToPlaylist(item, true)
+				end)
+
+				local qBtn = makePillButton(row, inQueue and "✓" or "+", UDim2.new(1, -33, 0.5, -12), UDim2.fromOffset(26, 24), function()
+					if findPlaylistIndex("youtube", item.id) then
+						BlueSix:Notify({ Title = "Playlist", Content = "Already in playlist", Duration = 2 })
+					else
+						addTrackToPlaylist(item, false)
+						BlueSix:Notify({ Title = "Playlist", Content = "Added: " .. tostring(item.title):sub(1, 42), Duration = 2.2 })
+					end
+				end)
+				if inQueue then
+					qBtn.TextColor3 = Color3.fromRGB(74, 222, 128)
+					setPillActive(qBtn, true)
+				end
+			end
+			return
+		end
+
+		local shown = 0
+		for realIdx, tr in ipairs(playlist) do
+			if listFilter == "All" or tr.fav == true then
+				shown += 1
+				local trSrc = tr.source or "roblox"
+				local isPlayingCur = (curId ~= "" and tostring(tr.id) == curId and curSrc == trSrc)
+				local row = Instance.new("Frame")
+				row.BackgroundColor3 = BlueSix.Theme.Surface
+				row.BackgroundTransparency = isPlayingCur and 0.80 or 0.925
+				row.Size = UDim2.new(1, 0, 0, 42)
+				row.LayoutOrder = shown
+				row.ZIndex = 4
+				row.Parent = playlistScroll
+				local rc = Instance.new("UICorner"); rc.CornerRadius = UDim.new(0, 9); rc.Parent = row
+
+				local playHit = Instance.new("TextButton")
+				playHit.AutoButtonColor = false
+				playHit.BackgroundTransparency = 1
+				playHit.Text = ""
+				playHit.Size = UDim2.new(1, -74, 1, 0)
+				playHit.ZIndex = 5
+				playHit.Parent = row
+
+				local rImg = Instance.new("ImageLabel")
+				rImg.BackgroundTransparency = 1
+				rImg.Position = UDim2.fromOffset(5, 5)
+				rImg.Size = UDim2.fromOffset(32, 32)
+				rImg.ScaleType = Enum.ScaleType.Crop
+				rImg.ZIndex = 6
+				rImg.Parent = playHit
+				local rIc = Instance.new("UICorner"); rIc.CornerRadius = UDim.new(0, 7); rIc.Parent = rImg
+				setRowThumb(rImg, trSrc, tostring(tr.id))
+
+				local rTitle = Instance.new("TextLabel")
+				rTitle.BackgroundTransparency = 1
+				rTitle.Position = UDim2.fromOffset(42, 5)
+				rTitle.Size = UDim2.new(1, -46, 0, 16)
+				rTitle.Font = Enum.Font.GothamMedium
+				rTitle.TextSize = 11
+				rTitle.TextXAlignment = Enum.TextXAlignment.Left
+				rTitle.TextTruncate = Enum.TextTruncate.AtEnd
+				rTitle.TextColor3 = isPlayingCur and BlueSix.Theme.Accent or BlueSix.Theme.Text
+				rTitle.Text = tostring(tr.title or (trSrc == "youtube" and ("YouTube (" .. tostring(tr.id) .. ")") or ("Audio #" .. tostring(tr.id))))
+				rTitle.ZIndex = 6
+				rTitle.Parent = playHit
+
 				local rSub = Instance.new("TextLabel")
 				rSub.BackgroundTransparency = 1
 				rSub.Position = UDim2.fromOffset(42, 22)
@@ -9482,15 +10468,20 @@ do
 				rSub.TextXAlignment = Enum.TextXAlignment.Left
 				rSub.TextTruncate = Enum.TextTruncate.AtEnd
 				rSub.TextColor3 = BlueSix.Theme.SubText
-				rSub.Text = ("%s  •  #%s"):format(tostring(tr.artist or "Roblox Audio"), tostring(tr.id))
+				if trSrc == "youtube" then
+					local durPart = (tr.duration and tr.duration ~= "") and ("  •  " .. tostring(tr.duration)) or ""
+					rSub.Text = ("YT  •  %s%s"):format(tostring(tr.artist or "YouTube"), durPart)
+				else
+					rSub.Text = ("%s  •  #%s"):format(tostring(tr.artist or "Roblox Audio"), tostring(tr.id))
+				end
 				rSub.ZIndex = 6
 				rSub.Parent = playHit
+
 				playHit.Activated:Connect(function()
 					BlueSix:PlaySFX("click", 1.05, 0.75)
 					playAtIndex(realIdx)
 				end)
 
-				-- Favorite ★ toggle button
 				local favBtn = makePillButton(row, tr.fav and "★" or "☆", UDim2.new(1, -68, 0.5, -12), UDim2.fromOffset(26, 24), function()
 					tr.fav = not tr.fav
 					savePlaylist()
@@ -9501,7 +10492,6 @@ do
 					setPillActive(favBtn, true)
 				end
 
-				-- Delete icon button
 				local delBtn = makeIconButton(row, "Del", "m_trash", UDim2.new(1, -36, 0.5, -12), UDim2.fromOffset(28, 24), function()
 					table.remove(playlist, realIdx)
 					if playlistIdx > #playlist then playlistIdx = #playlist end
@@ -9521,9 +10511,26 @@ do
 			empty.Font = Enum.Font.Gotham
 			empty.TextSize = 11
 			empty.TextColor3 = BlueSix.Theme.SubText
-			empty.Text = (listFilter == "Fav") and "No favorite songs yet" or "No songs added yet"
+			empty.Text = (listFilter == "Fav") and "No favorite songs yet" or "No songs added yet — search YouTube or paste a URL"
+			empty.TextWrapped = true
 			empty.ZIndex = 4
 			empty.Parent = playlistScroll
+		end
+	end
+
+	local function ensureListOpen()
+		if not listOpen then
+			listOpen = true
+			listPanel.Visible = true
+			setPillActive(mUI.listBtn, true)
+			if mUI.docked then
+				uiTween(musicHudOuter, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.new(1, 0, 0, HUD_OPEN_H) })
+				if CoreCleanup.MusicDockHost then
+					uiTween(CoreCleanup.MusicDockHost, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.new(1, 0, 0, HUD_OPEN_H) })
+				end
+			else
+				uiTween(musicHudOuter, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(344, HUD_OPEN_H) })
+			end
 		end
 	end
 
@@ -9531,7 +10538,7 @@ do
 		listOpen = not listOpen
 		listPanel.Visible = listOpen
 		setPillActive(mUI.listBtn, listOpen)
-		local targetH = listOpen and 414 or 250
+		local targetH = listOpen and HUD_OPEN_H or HUD_COLLAPSED_H
 		if mUI.docked then
 			uiTween(musicHudOuter, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.new(1, 0, 0, targetH) })
 			if CoreCleanup.MusicDockHost then
@@ -9543,56 +10550,118 @@ do
 	end, 15)
 	setPillActive(mUI.listBtn, listOpen)
 
-	local function addOrPlayTrack(rawText)
-		local txt = tostring(rawText or "")
-		local id = txt:match("(%d+)")
-		if not (id and #id >= 4) then return end
-		local existingIdx = nil
-		for i, tr in ipairs(playlist) do
-			if tostring(tr.id) == id then existingIdx = i; break end
+	local function handleSmartInput(rawText)
+		local txt = tostring(rawText or ""):match("^%s*(.-)%s*$")
+		if txt == "" then return end
+
+		-- 1. Check for YouTube URL (or yt:<id>)
+		local ytId = CoreCleanup.ParseYouTubeUrl and CoreCleanup.ParseYouTubeUrl(txt)
+		if ytId then
+			mInput.Text = ""
+			addTrackToPlaylist({
+				source = "youtube",
+				id = ytId,
+				title = "YouTube (" .. ytId .. ")",
+				artist = "YouTube",
+				duration = "",
+			}, true)
+			return
 		end
-		if existingIdx then
-			playlistIdx = existingIdx
-			playAtIndex(existingIdx)
-		else
-			table.insert(playlist, { id = id, title = "Audio #" .. id, artist = "Roblox Audio", fav = false })
-			playlistIdx = #playlist
-			savePlaylist()
-			if CoreCleanup.PlayMusicId then CoreCleanup.PlayMusicId(id) end
+
+		-- 2. Check for pure Roblox Sound ID / rbxassetid URL
+		local rbxId = CoreCleanup.ParseRobloxSoundId and CoreCleanup.ParseRobloxSoundId(txt)
+		if rbxId then
+			mInput.Text = ""
+			addTrackToPlaylist({
+				source = "roblox",
+				id = rbxId,
+				title = "Audio #" .. rbxId,
+				artist = "Roblox Audio",
+			}, true)
+			return
 		end
+
+		-- 3. Otherwise treat as YouTube search query
+		ytSearchSeq += 1
+		local mySeq = ytSearchSeq
+		ytLastQuery = txt
+		ytSearching = true
+		ytResults = {}
+		listFilter = "YT"
+		ensureListOpen()
+		updateFilterButtons()
 		refreshPlaylist()
-		mInput.Text = ""
+
+		task.spawn(function()
+			local res, err = {}, "Unavailable"
+			if CoreCleanup.SearchYouTube then
+				res, err = CoreCleanup.SearchYouTube(txt, 10)
+			end
+			if mySeq ~= ytSearchSeq or BlueSix.Unloaded then return end
+			ytSearching = false
+			ytResults = type(res) == "table" and res or {}
+			if #ytResults == 0 and err then
+				BlueSix:Notify({ Title = "YouTube Search", Content = tostring(err):sub(1, 80), Duration = 3.5, Sound = "error" })
+			end
+			refreshPlaylist()
+		end)
 	end
 
-	makeIconButton(musicHudMain, "Add", "m_plus", UDim2.new(1, -64, 0, 216), UDim2.fromOffset(52, 24), function()
-		addOrPlayTrack(mInput.Text)
-	end, 15)
+	makePillButton(musicHudMain, "Go", UDim2.new(1, -64, 0, 214), UDim2.fromOffset(52, 26), function()
+		handleSmartInput(mInput.Text)
+	end)
 	mInput.FocusLost:Connect(function(enter)
-		if enter then addOrPlayTrack(mInput.Text) end
+		if enter then handleSmartInput(mInput.Text) end
 	end)
 
 	CoreCleanup.OnMusicChanged = function(st)
 		if not st then return end
 		local idStr = tostring(st.Id or "")
+		local src = tostring(st.Source or "roblox")
 		mTitle.Text = tostring(st.Title or "No track playing")
 		mArtist.Text = tostring(st.Artist or "")
-		local numId = tonumber(idStr)
-		coverImg.Image = numId and ("rbxthumb://type=Asset&id=%d&w=150&h=150"):format(numId) or (BlueSix:GetIcon("music") or "")
+		if src == "youtube" and idStr ~= "" then
+			local cached = CoreCleanup.GetYTThumb and CoreCleanup.GetYTThumb(idStr, function(asset)
+				if CoreCleanup.MusicState and CoreCleanup.MusicState.Source == "youtube" and tostring(CoreCleanup.MusicState.Id) == idStr then
+					pcall(function() coverImg.Image = asset end)
+				end
+			end)
+			coverImg.Image = cached or (BlueSix:GetIcon("music") or "")
+		else
+			local numId = tonumber(idStr)
+			coverImg.Image = numId and ("rbxthumb://type=Asset&id=%d&w=150&h=150"):format(numId) or (BlueSix:GetIcon("music") or "")
+		end
 		if CoreCleanup.MusicSound then
 			local playing = false
 			pcall(function() playing = CoreCleanup.MusicSound.IsPlaying end)
 			setPlayIcon(playing)
 		end
-		if idStr ~= "" and st.Title and not st.Title:match("^Audio #%d+$") then
+		if idStr ~= "" and st.Title and not st.Title:match("^Audio #%d+$") and not st.Title:match("^YouTube %(") then
 			local dirty = false
 			for _, tr in ipairs(playlist) do
-				if tostring(tr.id) == idStr and (tr.title ~= st.Title or tr.artist ~= st.Artist) then
-					tr.title = tostring(st.Title)
-					tr.artist = tostring(st.Artist or tr.artist)
-					dirty = true
+				if (tr.source or "roblox") == src and tostring(tr.id) == idStr then
+					if tr.title ~= st.Title then
+						tr.title = tostring(st.Title)
+						dirty = true
+					end
+					if not st.Loading and st.Artist and st.Artist ~= ""
+						and not st.Artist:find("Preparing", 1, true)
+						and not st.Artist:find("Run Start_YT_Bridge", 1, true)
+						and not st.Artist:find("YouTube error", 1, true)
+						and tr.artist ~= st.Artist then
+						tr.artist = tostring(st.Artist)
+						dirty = true
+					end
+					if st.Duration and st.Duration ~= "" and tr.duration ~= st.Duration then
+						tr.duration = tostring(st.Duration)
+						dirty = true
+					end
 				end
 			end
 			if dirty then savePlaylist() end
+		end
+		if src == "youtube" and not st.Loading then
+			refreshBridgeIndicator(false)
 		end
 		refreshPlaylist()
 	end
@@ -9620,6 +10689,7 @@ do
 			end
 			if mUI.dragHint then mUI.dragHint.TextColor3 = BlueSix.Theme.SubText end
 			for _, bar in ipairs(vizBars) do bar.BackgroundColor3 = BlueSix.Theme.Accent end
+			applyBridgeStatusVisual(mUI.bridgeOnline, mUI.bridgeMode)
 		end)
 	end)
 
@@ -9638,7 +10708,7 @@ do
 
 	mUI.dockMusic = function()
 		mUI.docked = true
-		local h = listOpen and 414 or 250
+		local h = listOpen and HUD_OPEN_H or HUD_COLLAPSED_H
 		musicHudGui.Enabled = false
 		if CoreCleanup.MusicDockHost then
 			CoreCleanup.MusicDockHost.Size = UDim2.new(1, 0, 0, h)
@@ -9661,7 +10731,7 @@ do
 
 	mUI.detachMusic = function(animated, screenPos)
 		mUI.docked = false
-		local h = listOpen and 414 or 250
+		local h = listOpen and HUD_OPEN_H or HUD_COLLAPSED_H
 		musicHudOuter.Parent = musicHudGui
 		musicHudOuter.AnchorPoint = Vector2.new(0.5, 0.5)
 		if mUI.shadow then mUI.shadow.Visible = true end
@@ -9755,7 +10825,7 @@ do
 	MusicHudRef.Artist = mArtist
 	MusicHudRef.InfoClip = infoClip
 	MusicHudRef.FmtClock = fmtClock
-	end
+	end)() end
 
 	-- =====================================================================
 	-- Web HUD (adapted from BlueSix-Client WebBrowserWidget + WebBookmarks)
@@ -11054,6 +12124,10 @@ BlueSix.Core = {
 	IsMasterOn = isMasterOn,
 	Log = logActivity,
 	StopMusic = CoreCleanup.StopMusic,
+	PlayMusicId = CoreCleanup.PlayMusicId,
+	PlayYouTube = CoreCleanup.PlayYouTube,
+	SearchYouTube = CoreCleanup.SearchYouTube,
+	CheckYTBridge = CoreCleanup.CheckYTBridge,
 	StopSpectate = CoreCleanup.StopSpectate,
 	SetMusicHud = CoreCleanup.SetMusicHud,
 	DockMusicHud = CoreCleanup.DockMusicHud,
