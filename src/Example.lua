@@ -7709,21 +7709,25 @@ do
 			end)
 			if ok and type(res) == "table" then
 				local code = tonumber(res.StatusCode or res.status_code or 0) or 0
-				return res.Body or res.body, code
+				return res.Body or res.body, code, ""
 			end
-			return nil, 0
+			return nil, 0, tostring(res)
 		end
 		local ok, body = pcall(function() return game:HttpGet(url) end)
-		return (ok and type(body) == "string") and body or nil, ok and 200 or 0
+		return (ok and type(body) == "string") and body or nil, ok and 200 or 0, (not ok and tostring(body) or "")
 	end
 
 	local function webHttpJson(pathAndQuery)
-		local body, code = webHttpRaw(pathAndQuery)
-		if code == 200 and type(body) == "string" and #body > 0 then
+		local body, code, errStr = webHttpRaw(pathAndQuery)
+		if type(body) == "string" and #body > 0 then
 			local ok, d = pcall(function() return HttpService:JSONDecode(body) end)
 			if ok and type(d) == "table" then return d end
 		end
-		return nil
+		return {
+			ok = false,
+			_netErr = true,
+			error = (code and code > 0) and ("HTTP " .. tostring(code)) or tostring((errStr and errStr ~= "") and errStr or "Connection failed"),
+		}
 	end
 
 	local function checkWebViewBridge()
@@ -8122,7 +8126,26 @@ do
 	end
 
 	applyWebState = function(st)
-		if type(st) ~= "table" or not st.ok or st.active == false then return end
+		if type(st) ~= "table" then return end
+		if not st.ok then
+			if st.error and st.error ~= "" then
+				webLoadingLbl.Visible = false
+				webStatusLbl.Text = "WebView error: " .. tostring(st.error)
+			end
+			return
+		end
+		if type(st.error) == "string" and st.error ~= "" then
+			webLoadingLbl.Visible = false
+			webStatusLbl.Text = "WebView error: " .. st.error
+			return
+		end
+		if st.starting == true then
+			webLoadingLbl.Visible = (webLastSeq == 0)
+			webLoadingLbl.Text = "Starting Edge WebView..."
+			webStatusLbl.Text = "○ Starting Edge WebView..."
+			return
+		end
+		if st.active == false then return end
 		local seq = tonumber(st.seq) or 0
 		if seq > 0 and seq ~= webLastSeq then
 			local asset = loadFrameAsset(st.relPath, seq)
@@ -8151,15 +8174,20 @@ do
 		if webPollActive then return end
 		webPollActive = true
 		task.spawn(function()
+			local netFails = 0
 			while webGui.Enabled and webViewMode and not BlueSix.Unloaded do
 				local st = webHttpJson(webLiveMode and "/web/state?live=1" or "/web/state")
-				if st then
+				if st and not st._netErr then
+					netFails = 0
 					applyWebState(st)
 				else
-					webStatusLbl.Text = "WebView bridge offline — switching to Text mode"
-					webViewMode = false
-					applyWebModeUI()
-					break
+					netFails += 1
+					if netFails >= 3 then
+						webStatusLbl.Text = "WebView error: " .. tostring(st and st.error or "bridge offline") .. " — switching to Text mode"
+						webViewMode = false
+						applyWebModeUI()
+						break
+					end
 				end
 				local fast = webLiveMode or os.clock() < webBoostUntil
 				task.wait(fast and 0.28 or 1.2)
@@ -8271,7 +8299,7 @@ do
 					startWebPoll()
 				else
 					webLoadingLbl.Visible = false
-					webStatusLbl.Text = "WebView error: " .. tostring(st and st.error or "Bridge offline")
+					webStatusLbl.Text = "WebView error: " .. tostring(st and st.error or "Connection failed")
 				end
 			end)
 			return

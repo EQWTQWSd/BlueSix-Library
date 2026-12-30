@@ -35,7 +35,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.3.2"
+VERSION = "1.3.3"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 17420
 MAX_DURATION_SEC = int(os.environ.get("MAX_DURATION_SEC", "1800"))  # 30 minutes safety cap
@@ -984,9 +984,26 @@ class WebViewEngine:
         self._capture_inflight = False
         self._owner_sid = ""
         self._last_good_url = ""
+        self._starting = False
+        self._last_error = ""
+        self._nav_seq = 0
         self._stop_idle = threading.Event()
         if self.available:
             threading.Thread(target=self._idle_watcher, daemon=True).start()
+
+    def _wlog(self, msg: str) -> None:
+        log(msg)
+        if not self.web_cache_dir:
+            return
+        try:
+            self.web_cache_dir.mkdir(parents=True, exist_ok=True)
+            lp = self.web_cache_dir / "webview.log"
+            if lp.is_file() and lp.stat().st_size > 65536:
+                lp.write_text("", encoding="utf-8")
+            with lp.open("a", encoding="utf-8") as f:
+                f.write(f"[{time.strftime('%H:%M:%S')}] {msg}\n")
+        except Exception:
+            pass
 
     def _idle_watcher(self) -> None:
         while not self._stop_idle.is_set():
@@ -1323,6 +1340,8 @@ class WebViewEngine:
                 "ok": True,
                 "available": self.available,
                 "active": running,
+                "starting": self._starting,
+                "error": self._last_error,
                 "seq": seq,
                 "relPath": self._rel_frame(seq),
                 "url": self._url,
@@ -1352,166 +1371,231 @@ class WebViewEngine:
                 return None
         return None
 
+    def _is_running(self) -> bool:
+        with self._state_lock:
+            return self._proc is not None and self._proc.poll() is None and self._ws is not None and not self._ws._closed
+
     def navigate(self, url: str, w: int | None = None, h: int | None = None, sid: str = "") -> dict:
         u = (url or "").strip()
         scheme = urllib.parse.urlparse(u).scheme.lower()
         if scheme not in ("http", "https"):
             return {"ok": False, "error": "Only http:// and https:// URLs are supported"}
+        if not self.available:
+            return {"ok": False, "error": "WebView browser unavailable"}
         with self._state_lock:
+            self._nav_seq += 1
+            my_nav = self._nav_seq
             self._last_good_url = u
+            self._url = u
+            self._loading = True
+            self._starting = True
+            self._last_error = ""
+            self._last_touch = time.time()
             if sid:
                 self._owner_sid = sid
-            was_running = self._proc is not None and self._proc.poll() is None and self._ws is not None and not self._ws._closed
-        if not self._ensure_started(w, h, initial_url=u):
-            return {"ok": False, "error": "WebView browser unavailable"}
-        if sid:
-            with self._state_lock:
-                self._owner_sid = sid
-        if was_running:
-            if w and h and (abs(int(w) - self._w) >= 8 or abs(int(h) - self._h) >= 8):
-                self.resize(w, h)
-            with self._state_lock:
-                self._url = u
-                self._loading = True
-            self._cdp_call("Page.navigate", {"url": u}, timeout=10.0)
-        deadline = time.time() + 2.5
-        while time.time() < deadline:
-            with self._state_lock:
-                done = not self._loading
-                seq_now = self._seq
-            if done and seq_now > 0:
-                break
-            time.sleep(0.08)
-        self._capture_fallback()
-        self._schedule_capture(0.6)
-        self._refresh_meta_bg()
+        self._wlog(f"/web/nav url={u} size={w}x{h} sid={sid or '-'}")
+
+        def _bg_nav() -> None:
+            try:
+                was_running = self._is_running()
+                if not self._ensure_started(w, h, initial_url=u):
+                    with self._state_lock:
+                        if my_nav == self._nav_seq:
+                            self._last_error = "Failed to start Edge/Chrome headless"
+                            self._starting = False
+                            self._loading = False
+                    self._wlog(f"nav failed: browser start failed for {u}")
+                    return
+                with self._state_lock:
+                    if my_nav != self._nav_seq:
+                        return
+                    if sid:
+                        self._owner_sid = sid
+                    self._starting = False
+                if was_running:
+                    if w and h and (abs(int(w) - self._w) >= 8 or abs(int(h) - self._h) >= 8):
+                        self.resize(w, h)
+                    with self._state_lock:
+                        self._url = u
+                        self._loading = True
+                    self._cdp_call("Page.navigate", {"url": u}, timeout=10.0)
+                deadline = time.time() + 3.0
+                while time.time() < deadline:
+                    with self._state_lock:
+                        if my_nav != self._nav_seq:
+                            return
+                        done = not self._loading
+                        seq_now = self._seq
+                    if done and seq_now > 0:
+                        break
+                    time.sleep(0.08)
+                with self._state_lock:
+                    if my_nav != self._nav_seq:
+                        return
+                self._capture_fallback()
+                self._schedule_capture(0.6)
+                self._refresh_meta_bg()
+            except Exception as exc:
+                with self._state_lock:
+                    if my_nav == self._nav_seq:
+                        self._last_error = str(exc)[:180]
+                        self._starting = False
+                        self._loading = False
+                self._wlog(f"nav exception for {u}: {exc}")
+
+        threading.Thread(target=_bg_nav, daemon=True).start()
+        return self.get_state()
+
+    def _run_or_start_bg(self, fn) -> dict:
+        if self._is_running():
+            return fn()
+        with self._state_lock:
+            self._starting = True
+            self._last_error = ""
+            self._last_touch = time.time()
+
+        def _job() -> None:
+            try:
+                ok = self._ensure_started()
+                with self._state_lock:
+                    self._starting = False
+                    if not ok:
+                        self._last_error = "Failed to start Edge/Chrome headless"
+                        return
+                fn()
+            except Exception as exc:
+                with self._state_lock:
+                    self._starting = False
+                    self._last_error = str(exc)[:180]
+
+        threading.Thread(target=_job, daemon=True).start()
         return self.get_state()
 
     def go_back(self) -> dict:
-        if not self._ensure_started():
-            return {"ok": False, "error": "WebView browser unavailable"}
-        hist = self._cdp_call("Page.getNavigationHistory", {}, timeout=3.0)
-        if hist and isinstance(hist.get("result"), dict):
-            r = hist["result"]
-            idx = int(r.get("currentIndex") or 0)
-            entries = r.get("entries") or []
-            if idx > 0:
-                self._cdp_call("Page.navigateToHistoryEntry", {"entryId": entries[idx - 1]["id"]}, timeout=5.0)
-                time.sleep(0.45)
-                self._capture_fallback()
-                self._schedule_capture(0.6)
-                self._refresh_meta_bg()
-        return self.get_state()
+        def _do() -> dict:
+            hist = self._cdp_call("Page.getNavigationHistory", {}, timeout=3.0)
+            if hist and isinstance(hist.get("result"), dict):
+                r = hist["result"]
+                idx = int(r.get("currentIndex") or 0)
+                entries = r.get("entries") or []
+                if idx > 0:
+                    self._cdp_call("Page.navigateToHistoryEntry", {"entryId": entries[idx - 1]["id"]}, timeout=5.0)
+                    time.sleep(0.45)
+                    self._capture_fallback()
+                    self._schedule_capture(0.6)
+                    self._refresh_meta_bg()
+            return self.get_state()
+        return self._run_or_start_bg(_do)
 
     def go_forward(self) -> dict:
-        if not self._ensure_started():
-            return {"ok": False, "error": "WebView browser unavailable"}
-        hist = self._cdp_call("Page.getNavigationHistory", {}, timeout=3.0)
-        if hist and isinstance(hist.get("result"), dict):
-            r = hist["result"]
-            idx = int(r.get("currentIndex") or 0)
-            entries = r.get("entries") or []
-            if idx + 1 < len(entries):
-                self._cdp_call("Page.navigateToHistoryEntry", {"entryId": entries[idx + 1]["id"]}, timeout=5.0)
-                time.sleep(0.45)
-                self._capture_fallback()
-                self._schedule_capture(0.6)
-                self._refresh_meta_bg()
-        return self.get_state()
+        def _do() -> dict:
+            hist = self._cdp_call("Page.getNavigationHistory", {}, timeout=3.0)
+            if hist and isinstance(hist.get("result"), dict):
+                r = hist["result"]
+                idx = int(r.get("currentIndex") or 0)
+                entries = r.get("entries") or []
+                if idx + 1 < len(entries):
+                    self._cdp_call("Page.navigateToHistoryEntry", {"entryId": entries[idx + 1]["id"]}, timeout=5.0)
+                    time.sleep(0.45)
+                    self._capture_fallback()
+                    self._schedule_capture(0.6)
+                    self._refresh_meta_bg()
+            return self.get_state()
+        return self._run_or_start_bg(_do)
 
     def reload(self) -> dict:
-        if not self._ensure_started():
-            return {"ok": False, "error": "WebView browser unavailable"}
-        with self._state_lock:
-            self._loading = True
-        self._cdp_call("Page.reload", {}, timeout=6.0)
-        time.sleep(0.45)
-        self._capture_fallback()
-        self._schedule_capture(0.6)
-        return self.get_state()
+        def _do() -> dict:
+            with self._state_lock:
+                self._loading = True
+            self._cdp_call("Page.reload", {}, timeout=6.0)
+            time.sleep(0.45)
+            self._capture_fallback()
+            self._schedule_capture(0.6)
+            return self.get_state()
+        return self._run_or_start_bg(_do)
 
     def click(self, nx: float, ny: float, btn: str = "left") -> dict:
-        if not self._ensure_started():
-            return {"ok": False, "error": "WebView browser unavailable"}
-        x = int(max(0.0, min(1.0, float(nx))) * self._w)
-        y = int(max(0.0, min(1.0, float(ny))) * self._h)
-        button = "right" if btn == "right" else "left"
-        before_seq = self._seq
-        self._cdp_call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
-        self._cdp_call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": x, "y": y, "button": button, "clickCount": 1})
-        self._cdp_call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": x, "y": y, "button": button, "clickCount": 1})
-        time.sleep(0.15)
-        if self._seq == before_seq:
-            self._capture_fallback()
-        return self.get_state()
+        def _do() -> dict:
+            x = int(max(0.0, min(1.0, float(nx))) * self._w)
+            y = int(max(0.0, min(1.0, float(ny))) * self._h)
+            button = "right" if btn == "right" else "left"
+            before_seq = self._seq
+            self._cdp_call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+            self._cdp_call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": x, "y": y, "button": button, "clickCount": 1})
+            self._cdp_call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": x, "y": y, "button": button, "clickCount": 1})
+            time.sleep(0.15)
+            if self._seq == before_seq:
+                self._capture_fallback()
+            return self.get_state()
+        return self._run_or_start_bg(_do)
 
     def scroll(self, nx: float, ny: float, dy: float) -> dict:
-        if not self._ensure_started():
-            return {"ok": False, "error": "WebView browser unavailable"}
-        x = int(max(0.0, min(1.0, float(nx))) * self._w)
-        y = int(max(0.0, min(1.0, float(ny))) * self._h)
-        before_seq = self._seq
-        self._cdp_call("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": float(dy)})
-        time.sleep(0.12)
-        if self._seq == before_seq:
-            self._capture_fallback()
-        return self.get_state()
+        def _do() -> dict:
+            x = int(max(0.0, min(1.0, float(nx))) * self._w)
+            y = int(max(0.0, min(1.0, float(ny))) * self._h)
+            before_seq = self._seq
+            self._cdp_call("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": float(dy)})
+            time.sleep(0.12)
+            if self._seq == before_seq:
+                self._capture_fallback()
+            return self.get_state()
+        return self._run_or_start_bg(_do)
 
     def type_text(self, text: str, press_enter: bool = False) -> dict:
-        if not self._ensure_started():
-            return {"ok": False, "error": "WebView browser unavailable"}
-        before_seq = self._seq
-        if text:
-            self._cdp_call("Input.insertText", {"text": text})
-        if press_enter:
-            self._cdp_call(
-                "Input.dispatchKeyEvent",
-                {"type": "rawKeyDown", "windowsVirtualKeyCode": 13, "key": "Enter", "code": "Enter", "text": "\r"},
-            )
-            self._cdp_call(
-                "Input.dispatchKeyEvent",
-                {"type": "keyUp", "windowsVirtualKeyCode": 13, "key": "Enter", "code": "Enter"},
-            )
-        time.sleep(0.15)
-        if self._seq == before_seq:
-            self._capture_fallback()
-        return self.get_state()
+        def _do() -> dict:
+            before_seq = self._seq
+            if text:
+                self._cdp_call("Input.insertText", {"text": text})
+            if press_enter:
+                self._cdp_call(
+                    "Input.dispatchKeyEvent",
+                    {"type": "rawKeyDown", "windowsVirtualKeyCode": 13, "key": "Enter", "code": "Enter", "text": "\r"},
+                )
+                self._cdp_call(
+                    "Input.dispatchKeyEvent",
+                    {"type": "keyUp", "windowsVirtualKeyCode": 13, "key": "Enter", "code": "Enter"},
+                )
+            time.sleep(0.15)
+            if self._seq == before_seq:
+                self._capture_fallback()
+            return self.get_state()
+        return self._run_or_start_bg(_do)
 
     def press_key(self, key_name: str) -> dict:
-        if not self._ensure_started():
-            return {"ok": False, "error": "WebView browser unavailable"}
         vk, txt = _WIN_VKEYS.get(key_name, (0, ""))
         if not vk:
             return {"ok": False, "error": f"Unsupported key: {key_name}"}
-        before_seq = self._seq
-        down_p = {"type": "rawKeyDown", "windowsVirtualKeyCode": vk, "key": key_name, "code": key_name}
-        if txt:
-            down_p["text"] = txt
-        self._cdp_call("Input.dispatchKeyEvent", down_p)
-        self._cdp_call("Input.dispatchKeyEvent", {"type": "keyUp", "windowsVirtualKeyCode": vk, "key": key_name, "code": key_name})
-        time.sleep(0.12)
-        if self._seq == before_seq:
-            self._capture_fallback()
-        return self.get_state()
+        def _do() -> dict:
+            before_seq = self._seq
+            down_p = {"type": "rawKeyDown", "windowsVirtualKeyCode": vk, "key": key_name, "code": key_name}
+            if txt:
+                down_p["text"] = txt
+            self._cdp_call("Input.dispatchKeyEvent", down_p)
+            self._cdp_call("Input.dispatchKeyEvent", {"type": "keyUp", "windowsVirtualKeyCode": vk, "key": key_name, "code": key_name})
+            time.sleep(0.12)
+            if self._seq == before_seq:
+                self._capture_fallback()
+            return self.get_state()
+        return self._run_or_start_bg(_do)
 
     def resize(self, w: int, h: int) -> dict:
-        if not self._ensure_started():
-            return {"ok": False, "error": "WebView browser unavailable"}
-        nw = max(400, min(int(w), 1280))
-        nh = max(240, min(int(h), 800))
-        self._w, self._h = nw, nh
-        self._cdp_call("Page.stopScreencast", {}, timeout=3.0)
-        self._cdp_call(
-            "Emulation.setDeviceMetricsOverride",
-            {"width": nw, "height": nh, "deviceScaleFactor": 1, "mobile": False},
-        )
-        self._cdp_call(
-            "Page.startScreencast",
-            {"format": "jpeg", "quality": 78, "maxWidth": nw, "maxHeight": nh, "everyNthFrame": 1},
-        )
-        time.sleep(0.12)
-        self._capture_fallback()
-        return self.get_state()
+        def _do() -> dict:
+            nw = max(400, min(int(w), 1280))
+            nh = max(240, min(int(h), 800))
+            self._w, self._h = nw, nh
+            self._cdp_call("Page.stopScreencast", {}, timeout=3.0)
+            self._cdp_call(
+                "Emulation.setDeviceMetricsOverride",
+                {"width": nw, "height": nh, "deviceScaleFactor": 1, "mobile": False},
+            )
+            self._cdp_call(
+                "Page.startScreencast",
+                {"format": "jpeg", "quality": 78, "maxWidth": nw, "maxHeight": nh, "everyNthFrame": 1},
+            )
+            time.sleep(0.12)
+            self._capture_fallback()
+            return self.get_state()
+        return self._run_or_start_bg(_do)
 
     def _close_locked(self) -> None:
         ws = self._ws
@@ -1542,11 +1626,15 @@ class WebViewEngine:
             self._can_back = False
             self._can_fwd = False
             self._owner_sid = ""
+            self._starting = False
+            self._last_error = ""
 
     def close(self, sid: str = "") -> dict:
         with self._lifecycle_lock:
             if sid and self._owner_sid and sid != self._owner_sid:
+                self._wlog(f"/web/close ignored stale sid={sid} owner={self._owner_sid}")
                 return {"ok": True, "closed": False, "reason": "stale session"}
+            self._wlog(f"/web/close closing sid={sid or '-'}")
             if self._ws is not None and not self._ws._closed:
                 try:
                     self._cdp_send_nowait("Page.stopScreencast", {})
