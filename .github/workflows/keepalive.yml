@@ -1,0 +1,16 @@
+name: Keep Render Bridge Awake
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Ping Render /health
+        run: curl -fsSI --retry 2 --retry-delay 5 --max-time 60 https://bluesix-yt-bridge.onrender.com/health
