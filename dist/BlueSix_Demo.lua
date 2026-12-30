@@ -11163,7 +11163,7 @@ do
 	end
 
 	local webSizePresets = {
-		{ label = "S", w = 460, h = 356 },
+		{ label = "S", w = 460, h = 376 },
 		{ label = "M", w = 620, h = 456 },
 		{ label = "L", w = 780, h = 548 },
 		{ label = "XL", w = 940, h = 640 },
@@ -11184,9 +11184,9 @@ do
 
 	local function getViewportTargetSize()
 		local p = webSizePresets[webSizeIdx] or webSizePresets[2]
-		local vw = math.clamp(math.floor((p.w - 20) * 1.25), 520, 1100)
-		local vh = math.clamp(math.floor((p.h - 168) * 1.25), 320, 720)
-		return vw, vh
+		local cw, ch = math.max(p.w - 20, 100), math.max(p.h - 168, 80)
+		local scale = math.min(1.25, 1120 / cw, 720 / ch)
+		return math.floor(cw * scale + 0.5), math.floor(ch * scale + 0.5)
 	end
 
 	local webGui, webMain, setWebOpen, webOuter = makeFloatingHUD("BlueSixWebHUD", "Web Browser", 620, 456, UDim2.new(0.50, 0, 0.48, 0), function()
@@ -11589,6 +11589,23 @@ do
 		end)
 	end
 
+	-- Align GetMouseLocation() with webViewHit even when parented under CoreGui/RobloxGui (guiAbsPos = 0, -58)
+	local function getWebNormPos()
+		local mp = getMouseScreenPos()
+		local gAp = webGui.AbsolutePosition
+		local ap = webViewHit.AbsolutePosition - gAp
+		if not webGui.IgnoreGuiInset then
+			local inset = getGuiInsetVec()
+			ap = ap + inset
+		end
+		local as = webViewHit.AbsoluteSize
+		if as.X <= 0 or as.Y <= 0 then return nil, nil, false end
+		local inside = mp.X >= ap.X and mp.X <= ap.X + as.X and mp.Y >= ap.Y and mp.Y <= ap.Y + as.Y
+		local nx = math.clamp((mp.X - ap.X) / as.X, 0, 1)
+		local ny = math.clamp((mp.Y - ap.Y) / as.Y, 0, 1)
+		return nx, ny, inside
+	end
+
 	-- Pointer clicks (left & right) directly on the live webpage
 	webViewHit.InputBegan:Connect(function(inp)
 		if not webViewMode then return end
@@ -11596,11 +11613,8 @@ do
 		if inp.UserInputType == Enum.UserInputType.MouseButton1 then btn = "left"
 		elseif inp.UserInputType == Enum.UserInputType.MouseButton2 then btn = "right" end
 		if not btn then return end
-		local mp = getMouseScreenPos()
-		local ap, as = webViewHit.AbsolutePosition, webViewHit.AbsoluteSize
-		if as.X <= 0 or as.Y <= 0 then return end
-		local nx = math.clamp((mp.X - ap.X) / as.X, 0, 1)
-		local ny = math.clamp((mp.Y - ap.Y) / as.Y, 0, 1)
+		local nx, ny = getWebNormPos()
+		if not nx then return end
 		clickDot.Position = UDim2.fromScale(nx, ny)
 		clickDot.Size = UDim2.fromOffset(8, 8)
 		clickDot.BackgroundTransparency = 0.25
@@ -11616,12 +11630,8 @@ do
 		coreConnect(UserInputService.InputChanged, function(inp)
 			if inp.UserInputType ~= Enum.UserInputType.MouseWheel then return end
 			if not (webGui.Enabled and webViewMode) then return end
-			local mp = getMouseScreenPos()
-			local ap, as = webViewHit.AbsolutePosition, webViewHit.AbsoluteSize
-			if as.X <= 0 or as.Y <= 0 then return end
-			if mp.X < ap.X or mp.X > ap.X + as.X or mp.Y < ap.Y or mp.Y > ap.Y + as.Y then return end
-			local nx = math.clamp((mp.X - ap.X) / as.X, 0, 1)
-			local ny = math.clamp((mp.Y - ap.Y) / as.Y, 0, 1)
+			local nx, ny, inside = getWebNormPos()
+			if not nx or not inside then return end
 			webScrollAccum += (-inp.Position.Z) * 180
 			webBoostUntil = os.clock() + 2.5
 			if not webScrollFlushScheduled then
