@@ -31,7 +31,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.2.1"
+VERSION = "1.2.2"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 17420
 MAX_DURATION_SEC = int(os.environ.get("MAX_DURATION_SEC", "1800"))  # 30 minutes safety cap
@@ -306,9 +306,9 @@ class BridgeEngine:
             job["updated"] = now
             return dict(job)
 
-    def _ytdlp_extra_args(self) -> list[str]:
+    def _ytdlp_extra_args(self, use_cookies: bool = True) -> list[str]:
         extra: list[str] = []
-        if self.cookies_file:
+        if use_cookies and self.cookies_file:
             extra.extend(["--cookies", self.cookies_file])
         if self.extractor_args:
             extra.extend(["--extractor-args", self.extractor_args])
@@ -527,8 +527,8 @@ class BridgeEngine:
             t_meta = threading.Thread(target=_fetch_meta, daemon=True)
             t_meta.start()
 
-            def _build_dl_cmd(extra_override: list[str] | None = None) -> list[str]:
-                extra = self._ytdlp_extra_args()
+            def _build_dl_cmd(extra_override: list[str] | None = None, use_cookies: bool = True) -> list[str]:
+                extra = self._ytdlp_extra_args(use_cookies=use_cookies)
                 if extra_override:
                     # Remove default --extractor-args when retrying with fallback client
                     if "--extractor-args" in extra_override and "--extractor-args" in extra:
@@ -566,28 +566,34 @@ class BridgeEngine:
                 ]
 
             if self.extractor_args:
-                attempts: list[tuple[list[str] | None, int, str]] = [
-                    (None, 65, "downloading"),
+                attempts: list[tuple[list[str] | None, int, str, bool]] = [
+                    (None, 75, "downloading", True),
+                ]
+            elif self.cookies_file:
+                attempts = [
+                    (None, 75, "downloading (web)", True),
+                    (["--extractor-args", "youtube:player_client=visionos,android_vr"], 45, "downloading (fast)", False),
+                    (["--extractor-args", "youtube:player_client=tv_embedded,web_safari"], 45, "downloading (fallback)", True),
                 ]
             else:
                 attempts = [
-                    (["--extractor-args", "youtube:player_client=visionos,android_vr"], 45, "downloading (fast)"),
-                    (None, 65, "downloading (web)"),
-                    (["--extractor-args", "youtube:player_client=tv_embedded,web_safari"], 45, "downloading (fallback)"),
+                    (["--extractor-args", "youtube:player_client=visionos,android_vr"], 45, "downloading (fast)", False),
+                    (None, 65, "downloading (web)", False),
+                    (["--extractor-args", "youtube:player_client=tv_embedded,web_safari"], 45, "downloading (fallback)", False),
                 ]
 
             proc = None
             produced_mp3 = Path(str(work_prefix) + ".mp3")
             err_txt = ""
             timed_out_last = False
-            for att_idx, (extra_ov, att_timeout, stage_label) in enumerate(attempts):
+            for att_idx, (extra_ov, att_timeout, stage_label, use_cookies) in enumerate(attempts):
                 if att_idx > 0:
                     self._cleanup_prefix(work_prefix)
                 self._set_job(vid, status="processing", stage=stage_label)
                 timed_out_last = False
                 try:
                     proc = subprocess.run(
-                        _build_dl_cmd(extra_ov),
+                        _build_dl_cmd(extra_ov, use_cookies=use_cookies),
                         capture_output=True,
                         text=True,
                         encoding="utf-8",
