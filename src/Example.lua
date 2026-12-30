@@ -7801,9 +7801,29 @@ do
 	local startWebPoll -- forward-declared
 	local applyWebState -- forward-declared
 	local webStarBtn, webSizeBtn, webLiveBtn, webModeBtn
+	local webStarIcon = nil
+	local webIconBtns = {}
+	local function makeWebIconBtn(parent, iconName, pos, size, onClick, iconSz)
+		local btn = makePillButton(parent, "", pos, size, onClick)
+		local sz = iconSz or 14
+		local ico = Instance.new("ImageLabel")
+		ico.Name = "Icon"
+		ico.BackgroundTransparency = 1
+		ico.AnchorPoint = Vector2.new(0.5, 0.5)
+		ico.Position = UDim2.fromScale(0.5, 0.5)
+		ico.Size = UDim2.fromOffset(sz, sz)
+		ico.ScaleType = Enum.ScaleType.Fit
+		ico.Image = BlueSix:GetIcon(iconName) or ""
+		ico.ImageColor3 = BlueSix.Theme.Text
+		ico.ImageTransparency = 0.08
+		ico.ZIndex = btn.ZIndex + 1
+		ico.Parent = btn
+		table.insert(webIconBtns, { ico = ico, isStar = (iconName == "w_star") })
+		return btn, ico
+	end
 
 	-- Toolbar row
-	local webBackBtn = makePillButton(webMain, "<", UDim2.fromOffset(10, 46), UDim2.fromOffset(26, 28), function()
+	local webBackBtn = makeWebIconBtn(webMain, "w_back", UDim2.fromOffset(10, 46), UDim2.fromOffset(26, 28), function()
 		if webViewMode then
 			webBoostUntil = os.clock() + 3.5
 			task.spawn(function() applyWebState(webHttpJson("/web/back")) end)
@@ -7811,8 +7831,8 @@ do
 			webHistPos -= 1
 			webNavigate(webHistory[webHistPos], true)
 		end
-	end)
-	local webFwdBtn = makePillButton(webMain, ">", UDim2.fromOffset(40, 46), UDim2.fromOffset(26, 28), function()
+	end, 14)
+	local webFwdBtn = makeWebIconBtn(webMain, "w_fwd", UDim2.fromOffset(40, 46), UDim2.fromOffset(26, 28), function()
 		if webViewMode then
 			webBoostUntil = os.clock() + 3.5
 			task.spawn(function() applyWebState(webHttpJson("/web/fwd")) end)
@@ -7820,15 +7840,15 @@ do
 			webHistPos += 1
 			webNavigate(webHistory[webHistPos], true)
 		end
-	end)
-	makePillButton(webMain, "R", UDim2.fromOffset(70, 46), UDim2.fromOffset(26, 28), function()
+	end, 14)
+	makeWebIconBtn(webMain, "w_reload", UDim2.fromOffset(70, 46), UDim2.fromOffset(26, 28), function()
 		if webViewMode then
 			webBoostUntil = os.clock() + 4.0
 			task.spawn(function() applyWebState(webHttpJson("/web/reload")) end)
 		elseif webCurUrl ~= "" then
 			webNavigate(webCurUrl, true)
 		end
-	end)
+	end, 13)
 	local webUrlBox = makeSearchBox(webMain, "Enter URL or search Google...", UDim2.fromOffset(100, 46), UDim2.new(1, -296, 0, 28))
 	makePillButton(webMain, "Go", UDim2.new(1, -192, 0, 46), UDim2.fromOffset(36, 28), function()
 		local u = normalizeWebInput(webUrlBox.Text, webViewMode)
@@ -7856,7 +7876,7 @@ do
 			if webCurUrl ~= "" then webNavigate(webCurUrl, true) end
 		end
 	end)
-	webStarBtn = makePillButton(webMain, "*", UDim2.new(1, -66, 0, 46), UDim2.fromOffset(26, 28), function()
+	webStarBtn, webStarIcon = makeWebIconBtn(webMain, "w_star", UDim2.new(1, -66, 0, 46), UDim2.fromOffset(26, 28), function()
 		if webCurUrl == "" then return end
 		local found = nil
 		for i, b in ipairs(webBookmarks) do
@@ -7929,6 +7949,9 @@ do
 			setPillActive(btn, bm.url == webCurUrl)
 		end
 		setPillActive(webStarBtn, isBookmarked)
+		if webStarIcon then
+			webStarIcon.ImageColor3 = isBookmarked and Color3.fromRGB(251, 191, 36) or BlueSix.Theme.Text
+		end
 	end
 
 	-- Real Chromium WebView Viewport
@@ -8006,19 +8029,19 @@ do
 	webTypeBox.FocusLost:Connect(function(enter)
 		if enter then sendWebType(true) end
 	end)
-	makePillButton(webInputBar, "↵", UDim2.new(1, -120, 0, 0), UDim2.fromOffset(26, 26), function() sendWebType(true) end)
-	makePillButton(webInputBar, "⌫", UDim2.new(1, -90, 0, 0), UDim2.fromOffset(26, 26), function()
+	makeWebIconBtn(webInputBar, "w_enter", UDim2.new(1, -120, 0, 0), UDim2.fromOffset(26, 26), function() sendWebType(true) end, 14)
+	makeWebIconBtn(webInputBar, "w_backspace", UDim2.new(1, -90, 0, 0), UDim2.fromOffset(26, 26), function()
 		webBoostUntil = os.clock() + 3.0
 		task.spawn(function() applyWebState(webHttpJson("/web/key?key=Backspace")) end)
-	end)
-	makePillButton(webInputBar, "▲", UDim2.new(1, -60, 0, 0), UDim2.fromOffset(26, 26), function()
+	end, 14)
+	makeWebIconBtn(webInputBar, "w_up", UDim2.new(1, -60, 0, 0), UDim2.fromOffset(26, 26), function()
 		webBoostUntil = os.clock() + 2.5
 		task.spawn(function() applyWebState(webHttpJson("/web/scroll?x=0.5&y=0.5&dy=-340")) end)
-	end)
-	makePillButton(webInputBar, "▼", UDim2.new(1, -30, 0, 0), UDim2.fromOffset(26, 26), function()
+	end, 14)
+	makeWebIconBtn(webInputBar, "w_down", UDim2.new(1, -30, 0, 0), UDim2.fromOffset(26, 26), function()
 		webBoostUntil = os.clock() + 2.5
 		task.spawn(function() applyWebState(webHttpJson("/web/scroll?x=0.5&y=0.5&dy=340")) end)
-	end)
+	end, 14)
 
 	-- Content Reader ScrollingFrame (fallback when Local Bridge offline or user picks Text mode)
 	local webScroll = Instance.new("ScrollingFrame")
@@ -8126,7 +8149,7 @@ do
 		webPollActive = true
 		task.spawn(function()
 			while webGui.Enabled and webViewMode and not BlueSix.Unloaded do
-				local st = webHttpJson("/web/state")
+				local st = webHttpJson(webLiveMode and "/web/state?live=1" or "/web/state")
 				if st then
 					applyWebState(st)
 				else
@@ -8344,6 +8367,11 @@ do
 			webScroll.BackgroundColor3 = BlueSix.Theme.Surface
 			webStatusLbl.TextColor3 = BlueSix.Theme.SubText
 			clickDot.BackgroundColor3 = BlueSix.Theme.Accent
+			for _, it in ipairs(webIconBtns) do
+				if it.ico and it.ico.Parent then
+					it.ico.ImageColor3 = (it.isStar and webStarBtn and webStarBtn:GetAttribute("Active")) and Color3.fromRGB(251, 191, 36) or BlueSix.Theme.Text
+				end
+			end
 		end)
 	end)
 

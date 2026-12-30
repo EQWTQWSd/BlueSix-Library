@@ -35,7 +35,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 17420
 MAX_DURATION_SEC = int(os.environ.get("MAX_DURATION_SEC", "1800"))  # 30 minutes safety cap
@@ -980,6 +980,8 @@ class WebViewEngine:
         self._w = 800
         self._h = 480
         self._last_touch = 0.0
+        self._last_capture_ts = 0.0
+        self._capture_inflight = False
         self._stop_idle = threading.Event()
         if self.available:
             threading.Thread(target=self._idle_watcher, daemon=True).start()
@@ -1037,7 +1039,8 @@ class WebViewEngine:
                 "--disable-extensions",
                 "--disable-sync",
                 "--disable-background-networking",
-                "--disable-gpu-sandbox",
+                "--disable-gpu",
+                "--autoplay-policy=no-user-gesture-required",
                 "--hide-scrollbars",
                 f"--window-size={self._w},{self._h}",
                 "--lang=th-TH",
@@ -1156,11 +1159,14 @@ class WebViewEngine:
             self._pending.pop(cid, None)
         return box.get("msg") if ok else None
 
-    def _store_frame(self, raw_jpeg: bytes) -> None:
+    def _store_frame(self, raw_jpeg: bytes, from_screencast: bool = False) -> None:
         if not self.web_cache_dir or len(raw_jpeg) < 256:
             return
-        digest = hashlib.md5(raw_jpeg).hexdigest()
         with self._state_lock:
+            if from_screencast and self._loading and len(raw_jpeg) < 2600 and self._seq > 0:
+                return
+            digest = hashlib.md5(raw_jpeg).hexdigest()
+            self._last_capture_ts = time.time()
             if digest == self._last_md5:
                 return
             self._last_md5 = digest
@@ -1179,6 +1185,24 @@ class WebViewEngine:
                 old.unlink(missing_ok=True)
             except Exception:
                 pass
+
+    def _schedule_capture(self, delay: float = 0.0) -> None:
+        def _job() -> None:
+            if delay > 0:
+                time.sleep(delay)
+            with self._state_lock:
+                if self._capture_inflight:
+                    return
+                if self._proc is None or self._proc.poll() is not None or self._ws is None or self._ws._closed:
+                    return
+                self._capture_inflight = True
+            try:
+                self._capture_fallback()
+            finally:
+                with self._state_lock:
+                    self._capture_inflight = False
+
+        threading.Thread(target=_job, daemon=True).start()
 
     def _refresh_meta_bg(self) -> None:
         def _job() -> None:
@@ -1230,7 +1254,7 @@ class WebViewEngine:
                 b64 = params.get("data")
                 if isinstance(b64, str) and b64:
                     try:
-                        self._store_frame(base64.b64decode(b64))
+                        self._store_frame(base64.b64decode(b64), from_screencast=True)
                     except Exception:
                         pass
             elif method == "Page.frameNavigated":
@@ -1243,11 +1267,16 @@ class WebViewEngine:
                 with self._state_lock:
                     self._url = str(params.get("url") or self._url)
                 self._refresh_meta_bg()
-            elif method in ("Page.loadEventFired", "Page.domContentEventFired"):
-                if method == "Page.loadEventFired":
-                    with self._state_lock:
-                        self._loading = False
+                self._schedule_capture(0.18)
+            elif method == "Page.domContentEventFired":
                 self._refresh_meta_bg()
+                self._schedule_capture(0.18)
+            elif method == "Page.loadEventFired":
+                with self._state_lock:
+                    self._loading = False
+                self._refresh_meta_bg()
+                self._schedule_capture(0.15)
+                self._schedule_capture(0.75)
 
         # Wake any waiting callers if WS closed
         with self._pending_lock:
@@ -1267,11 +1296,23 @@ class WebViewEngine:
     def _rel_frame(self, seq: int) -> str:
         return f"{self.folder_name}/web_cache/f_{seq}.jpg" if seq > 0 else ""
 
-    def get_state(self) -> dict:
+    def get_state(self, live: bool = False) -> dict:
+        need_cap = False
         with self._state_lock:
             running = self._proc is not None and self._proc.poll() is None and self._ws is not None and not self._ws._closed
             seq = self._seq
-            return {
+            now = time.time()
+            if running:
+                if live and (now - self._last_capture_ts) >= 0.35:
+                    need_cap = True
+                elif (not live) and (not self._loading) and seq > 0 and self.web_cache_dir and (now - self._last_capture_ts) >= 0.8:
+                    fp = self.web_cache_dir / f"f_{seq}.jpg"
+                    try:
+                        if fp.is_file() and fp.stat().st_size < 2600:
+                            need_cap = True
+                    except Exception:
+                        pass
+            res = {
                 "ok": True,
                 "available": self.available,
                 "active": running,
@@ -1285,6 +1326,9 @@ class WebViewEngine:
                 "w": self._w,
                 "h": self._h,
             }
+        if need_cap:
+            self._schedule_capture(0.0)
+        return res
 
     def get_frame_bytes(self, seq: int | None = None) -> bytes | None:
         if not self.web_cache_dir:
@@ -1315,13 +1359,13 @@ class WebViewEngine:
             self._url = u
             self._loading = True
         self._cdp_call("Page.navigate", {"url": u}, timeout=10.0)
-        deadline = time.time() + 1.4
+        deadline = time.time() + 2.2
         while time.time() < deadline:
-            if self._seq > before_seq:
+            if not self._loading:
                 break
             time.sleep(0.08)
-        if self._seq == before_seq:
-            self._capture_fallback()
+        self._capture_fallback()
+        self._schedule_capture(0.6)
         self._refresh_meta_bg()
         return self.get_state()
 
@@ -1335,7 +1379,9 @@ class WebViewEngine:
             entries = r.get("entries") or []
             if idx > 0:
                 self._cdp_call("Page.navigateToHistoryEntry", {"entryId": entries[idx - 1]["id"]}, timeout=5.0)
-                time.sleep(0.2)
+                time.sleep(0.45)
+                self._capture_fallback()
+                self._schedule_capture(0.6)
                 self._refresh_meta_bg()
         return self.get_state()
 
@@ -1349,7 +1395,9 @@ class WebViewEngine:
             entries = r.get("entries") or []
             if idx + 1 < len(entries):
                 self._cdp_call("Page.navigateToHistoryEntry", {"entryId": entries[idx + 1]["id"]}, timeout=5.0)
-                time.sleep(0.2)
+                time.sleep(0.45)
+                self._capture_fallback()
+                self._schedule_capture(0.6)
                 self._refresh_meta_bg()
         return self.get_state()
 
@@ -1359,7 +1407,9 @@ class WebViewEngine:
         with self._state_lock:
             self._loading = True
         self._cdp_call("Page.reload", {}, timeout=6.0)
-        time.sleep(0.2)
+        time.sleep(0.45)
+        self._capture_fallback()
+        self._schedule_capture(0.6)
         return self.get_state()
 
     def click(self, nx: float, ny: float, btn: str = "left") -> dict:
@@ -1726,7 +1776,8 @@ def make_handler(engine: BridgeEngine):
                     self._send_json(503, {"ok": False, "error": "WebView unavailable (local Windows Bridge with Edge/Chrome required)"})
                     return
                 if path == "/web/state":
-                    self._send_json(200, wv.get_state())
+                    live_flag = (qs.get("live") or ["0"])[0] in ("1", "true", "yes")
+                    self._send_json(200, wv.get_state(live=live_flag))
                     return
                 if path == "/web/nav":
                     u = (qs.get("url") or [""])[0]
