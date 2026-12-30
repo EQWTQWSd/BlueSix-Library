@@ -35,7 +35,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.3.4"
+VERSION = "1.4.0"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 17420
 MAX_DURATION_SEC = int(os.environ.get("MAX_DURATION_SEC", "1800"))  # 30 minutes safety cap
@@ -292,6 +292,11 @@ class BridgeEngine:
         self._jobs_guard = threading.Lock()
         self._jobs: dict[str, dict] = {}
         self.webview = WebViewEngine(
+            self.workspace_dir if not self.cloud_mode else None,
+            folder_name=folder_name,
+            enabled=not self.cloud_mode,
+        )
+        self.native_web = NativeWebViewEngine(
             self.workspace_dir if not self.cloud_mode else None,
             folder_name=folder_name,
             enabled=not self.cloud_mode,
@@ -1651,6 +1656,942 @@ class WebViewEngine:
         return {"ok": True, "closed": True}
 
 
+# ---------------------------------------------------------------------------
+# Win32 Helpers & Native 60 FPS Hardware-Accelerated Chromium Overlay Engine
+# ---------------------------------------------------------------------------
+def _decode_nav_url(raw_url: str) -> str:
+    u = (raw_url or "").strip()
+    for _ in range(2):
+        low = u.lower()
+        if low.startswith(("http%3a", "https%3a")) or ("%3a%2f%2f" in low) or ("%253a" in low):
+            u = urllib.parse.unquote(u).strip()
+        else:
+            break
+    return u
+
+
+def _enable_dpi_awareness() -> None:
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        user32.SetProcessDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+        user32.SetProcessDpiAwarenessContext.restype = ctypes.c_bool
+        if user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)):
+            return
+    except Exception:
+        pass
+    try:
+        import ctypes
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        return
+    except Exception:
+        pass
+    try:
+        import ctypes
+        ctypes.windll.user32.SetProcessDPIAware()
+    except Exception:
+        pass
+
+
+_WIN32_READY = False
+if sys.platform == "win32":
+    try:
+        import ctypes as _ct
+        import ctypes.wintypes as _wt
+
+        _user32 = _ct.windll.user32
+        _gdi32 = _ct.windll.gdi32
+        _dwmapi = _ct.windll.dwmapi
+
+        _GWL_STYLE = -16
+        _GWL_EXSTYLE = -20
+        _WS_POPUP = 0x80000000
+        _WS_CLIPCHILDREN = 0x02000000
+        _WS_CLIPSIBLINGS = 0x04000000
+        _WS_CAPTION = 0x00C00000
+        _WS_THICKFRAME = 0x00040000
+        _WS_MINIMIZEBOX = 0x00020000
+        _WS_MAXIMIZEBOX = 0x00010000
+        _WS_SYSMENU = 0x00080000
+        _WS_BORDER = 0x00800000
+        _WS_EX_TOOLWINDOW = 0x00000080
+        _WS_EX_TOPMOST = 0x00000008
+        _WS_EX_APPWINDOW = 0x00040000
+        _WS_EX_WINDOWEDGE = 0x00000100
+        _WS_EX_CLIENTEDGE = 0x00000200
+        _HWND_TOPMOST = _wt.HWND(-1)
+        _SWP_NOSIZE = 0x0001
+        _SWP_NOMOVE = 0x0002
+        _SWP_NOZORDER = 0x0004
+        _SWP_NOACTIVATE = 0x0010
+        _SWP_FRAMECHANGED = 0x0020
+        _SW_HIDE = 0
+        _SW_SHOWNOACTIVATE = 4
+        _GW_OWNER = 4
+        _DWMWA_NCRENDERING_POLICY = 2
+        _DWMNCRP_DISABLED = 1
+        _DWMWA_WINDOW_CORNER_PREFERENCE = 33
+        _DWMWCP_DONOTROUND = 1
+
+        _ENUM_PROC = _ct.WINFUNCTYPE(_wt.BOOL, _wt.HWND, _wt.LPARAM)
+        _LONG_PTR = _ct.c_ssize_t
+
+        _get_wlp = getattr(_user32, "GetWindowLongPtrW", _user32.GetWindowLongW)
+        _set_wlp = getattr(_user32, "SetWindowLongPtrW", _user32.SetWindowLongW)
+        _get_wlp.argtypes = [_wt.HWND, _ct.c_int]
+        _get_wlp.restype = _LONG_PTR
+        _set_wlp.argtypes = [_wt.HWND, _ct.c_int, _LONG_PTR]
+        _set_wlp.restype = _LONG_PTR
+
+        _user32.EnumWindows.argtypes = [_ENUM_PROC, _wt.LPARAM]
+        _user32.EnumWindows.restype = _wt.BOOL
+        _user32.IsWindow.argtypes = [_wt.HWND]
+        _user32.IsWindow.restype = _wt.BOOL
+        _user32.IsWindowVisible.argtypes = [_wt.HWND]
+        _user32.IsWindowVisible.restype = _wt.BOOL
+        _user32.IsIconic.argtypes = [_wt.HWND]
+        _user32.IsIconic.restype = _wt.BOOL
+        _user32.GetForegroundWindow.argtypes = []
+        _user32.GetForegroundWindow.restype = _wt.HWND
+        _user32.GetWindow.argtypes = [_wt.HWND, _wt.UINT]
+        _user32.GetWindow.restype = _wt.HWND
+        _user32.GetWindowThreadProcessId.argtypes = [_wt.HWND, _ct.POINTER(_wt.DWORD)]
+        _user32.GetWindowThreadProcessId.restype = _wt.DWORD
+        _user32.GetWindowTextW.argtypes = [_wt.HWND, _wt.LPWSTR, _ct.c_int]
+        _user32.GetWindowTextW.restype = _ct.c_int
+        _user32.GetClassNameW.argtypes = [_wt.HWND, _wt.LPWSTR, _ct.c_int]
+        _user32.GetClassNameW.restype = _ct.c_int
+        _user32.GetClientRect.argtypes = [_wt.HWND, _ct.POINTER(_wt.RECT)]
+        _user32.GetClientRect.restype = _wt.BOOL
+        _user32.GetWindowRect.argtypes = [_wt.HWND, _ct.POINTER(_wt.RECT)]
+        _user32.GetWindowRect.restype = _wt.BOOL
+        _user32.ClientToScreen.argtypes = [_wt.HWND, _ct.POINTER(_wt.POINT)]
+        _user32.ClientToScreen.restype = _wt.BOOL
+        _user32.SetWindowPos.argtypes = [_wt.HWND, _wt.HWND, _ct.c_int, _ct.c_int, _ct.c_int, _ct.c_int, _wt.UINT]
+        _user32.SetWindowPos.restype = _wt.BOOL
+        _user32.ShowWindow.argtypes = [_wt.HWND, _ct.c_int]
+        _user32.ShowWindow.restype = _wt.BOOL
+        _user32.SetWindowRgn.argtypes = [_wt.HWND, _wt.HRGN, _wt.BOOL]
+        _user32.SetWindowRgn.restype = _ct.c_int
+        _gdi32.CreateRoundRectRgn.argtypes = [_ct.c_int, _ct.c_int, _ct.c_int, _ct.c_int, _ct.c_int, _ct.c_int]
+        _gdi32.CreateRoundRectRgn.restype = _wt.HRGN
+        _gdi32.DeleteObject.argtypes = [_wt.HGDIOBJ]
+        _gdi32.DeleteObject.restype = _wt.BOOL
+        _WIN32_READY = True
+    except Exception:
+        _WIN32_READY = False
+
+
+def _win_title(hwnd: int) -> str:
+    buf = _ct.create_unicode_buffer(256)
+    _user32.GetWindowTextW(hwnd, buf, 256)
+    return buf.value
+
+
+def _win_class(hwnd: int) -> str:
+    buf = _ct.create_unicode_buffer(128)
+    _user32.GetClassNameW(hwnd, buf, 128)
+    return buf.value
+
+
+def _win_pid(hwnd: int) -> int:
+    pid = _wt.DWORD(0)
+    _user32.GetWindowThreadProcessId(hwnd, _ct.byref(pid))
+    return int(pid.value)
+
+
+def _find_roblox_window() -> tuple[int, int, int, int, int, bool] | None:
+    if not _WIN32_READY:
+        return None
+    matches: list[tuple[int, int, int, int, int, int, bool]] = []
+
+    def _cb(hwnd, _lp) -> bool:
+        h = int(hwnd)
+        if not _user32.IsWindowVisible(h):
+            return True
+        if _win_title(h) != "Roblox":
+            return True
+        cls = _win_class(h)
+        iconic = bool(_user32.IsIconic(h))
+        crect = _wt.RECT()
+        if not _user32.GetClientRect(h, _ct.byref(crect)):
+            return True
+        pt = _wt.POINT(0, 0)
+        _user32.ClientToScreen(h, _ct.byref(pt))
+        cw = int(crect.right - crect.left)
+        ch = int(crect.bottom - crect.top)
+        if (not iconic) and (cw < 200 or ch < 200):
+            return True
+        prio = 0 if cls == "WINDOWSCLIENT" else 1
+        matches.append((prio, h, int(pt.x), int(pt.y), cw, ch, iconic))
+        return True
+
+    _user32.EnumWindows(_ENUM_PROC(_cb), 0)
+    if not matches:
+        return None
+    matches.sort(key=lambda t: (t[0], -(t[4] * t[5])))
+    _, h, cx, cy, cw, ch, iconic = matches[0]
+    return (h, cx, cy, cw, ch, iconic)
+
+
+def _list_chromium_hwnds() -> set[int]:
+    if not _WIN32_READY:
+        return set()
+    out: set[int] = set()
+
+    def _cb(hwnd, _lp) -> bool:
+        h = int(hwnd)
+        if _win_class(h) == "Chrome_WidgetWin_1" and not _user32.GetWindow(h, _GW_OWNER):
+            out.add(h)
+        return True
+
+    _user32.EnumWindows(_ENUM_PROC(_cb), 0)
+    return out
+
+
+def _find_browser_hwnd(pid: int, existing: set[int]) -> int:
+    if not _WIN32_READY:
+        return 0
+    pid_match: list[int] = []
+    new_match: list[int] = []
+
+    def _cb(hwnd, _lp) -> bool:
+        h = int(hwnd)
+        if not _user32.IsWindowVisible(h):
+            return True
+        if _user32.GetWindow(h, _GW_OWNER):
+            return True
+        if _win_class(h) != "Chrome_WidgetWin_1":
+            return True
+        wrect = _wt.RECT()
+        if not _user32.GetWindowRect(h, _ct.byref(wrect)):
+            return True
+        if (wrect.right - wrect.left) < 100 or (wrect.bottom - wrect.top) < 100:
+            return True
+        if _win_pid(h) == pid:
+            pid_match.append(h)
+        elif h not in existing:
+            new_match.append(h)
+        return True
+
+    _user32.EnumWindows(_ENUM_PROC(_cb), 0)
+    if pid_match:
+        return pid_match[0]
+    if new_match:
+        return new_match[0]
+    return 0
+
+
+class NativeWebViewEngine:
+    """Hardware-accelerated borderless Chromium --app overlay synced to Roblox HUD rect."""
+
+    IDLE_CLOSE_SEC = 300.0
+
+    def __init__(self, workspace_dir: Path | None, folder_name: str = "BlueSix", enabled: bool = True) -> None:
+        self.folder_name = folder_name
+        self.enabled = bool(enabled and workspace_dir is not None and _WIN32_READY)
+        self.browser_exe = detect_browser_exe() if self.enabled else None
+        self.available = bool(self.enabled and self.browser_exe)
+        self.web_cache_dir = (workspace_dir / folder_name / "web_cache") if self.enabled else None
+        self.profile_dir = (workspace_dir / folder_name / "web_profile_native") if self.enabled else None
+
+        self._lifecycle_lock = threading.Lock()
+        self._state_lock = threading.Lock()
+        self._proc: subprocess.Popen | None = None
+        self._ws: _MiniWSClient | None = None
+        self._cmd_id = 0
+        self._pending: dict[int, tuple[threading.Event, dict]] = {}
+        self._pending_lock = threading.Lock()
+
+        self._hwnd = 0
+        self._pid = 0
+        self._edge_pid = 0
+        self._rx = 0.15
+        self._ry = 0.20
+        self._rw = 0.50
+        self._rh = 0.50
+        self._desired_visible = False
+        self._actually_visible = False
+        self._chrome_top = 0
+        self._chrome_dx = 0
+        self._chrome_measured = False
+        self._chrome_remeasured = False
+        self._last_applied: tuple[int, int, int, int, int, int] | None = None
+        self._last_rgn_key: tuple[int, int, int, int] | None = None
+
+        self._url = ""
+        self._last_good_url = ""
+        self._title = ""
+        self._loading = False
+        self._can_back = False
+        self._can_fwd = False
+        self._starting = False
+        self._last_error = ""
+        self._owner_sid = ""
+        self._nav_seq = 0
+        self._last_touch = 0.0
+        self._stop_watcher = threading.Event()
+        if self.available:
+            threading.Thread(target=self._watcher_loop, daemon=True).start()
+
+    def _nlog(self, msg: str) -> None:
+        log(msg)
+        if not self.web_cache_dir:
+            return
+        try:
+            self.web_cache_dir.mkdir(parents=True, exist_ok=True)
+            lp = self.web_cache_dir / "webview.log"
+            if lp.is_file() and lp.stat().st_size > 65536:
+                lp.write_text("", encoding="utf-8")
+            with lp.open("a", encoding="utf-8") as f:
+                f.write(f"[{time.strftime('%H:%M:%S')}] [native] {msg}\n")
+        except Exception:
+            pass
+
+    def _pick_free_port(self) -> int:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            return s.getsockname()[1]
+
+    def _is_running(self) -> bool:
+        with self._state_lock:
+            if self._proc is None or self._proc.poll() is not None:
+                return False
+            if self._ws is None or self._ws._closed:
+                return False
+            return bool(self._hwnd and _user32.IsWindow(self._hwnd))
+
+    def _cdp_call(self, method: str, params: dict | None = None, timeout: float = 6.0) -> dict | None:
+        ws = self._ws
+        if ws is None or ws._closed:
+            return None
+        ev = threading.Event()
+        box: dict = {}
+        with self._pending_lock:
+            self._cmd_id += 1
+            cid = self._cmd_id
+            self._pending[cid] = (ev, box)
+        try:
+            ws.send_text(json.dumps({"id": cid, "method": method, "params": params or {}}))
+        except Exception:
+            with self._pending_lock:
+                self._pending.pop(cid, None)
+            return None
+        ok = ev.wait(timeout=timeout)
+        with self._pending_lock:
+            self._pending.pop(cid, None)
+        return box.get("msg") if ok else None
+
+    def _refresh_meta_bg(self) -> None:
+        def _job() -> None:
+            hist = self._cdp_call("Page.getNavigationHistory", {}, timeout=3.0)
+            if hist and isinstance(hist.get("result"), dict):
+                r = hist["result"]
+                idx = int(r.get("currentIndex") or 0)
+                entries = r.get("entries") or []
+                with self._state_lock:
+                    self._can_back = idx > 0
+                    self._can_fwd = idx + 1 < len(entries)
+                    if 0 <= idx < len(entries):
+                        ent = entries[idx]
+                        u = str(ent.get("url") or "")
+                        if u and u != "about:blank":
+                            self._url = u
+                        t = str(ent.get("title") or "")
+                        if t:
+                            self._title = t
+            ev = self._cdp_call("Runtime.evaluate", {"expression": "document.title", "returnByValue": True}, timeout=2.5)
+            if ev and isinstance(ev.get("result"), dict):
+                val = (ev["result"].get("result") or {}).get("value")
+                if isinstance(val, str) and val.strip():
+                    with self._state_lock:
+                        self._title = val.strip()
+
+        threading.Thread(target=_job, daemon=True).start()
+
+    def _measure_chrome_offsets(self, hwnd: int) -> bool:
+        if not hwnd or not _user32.IsWindow(hwnd):
+            return False
+        ev = self._cdp_call(
+            "Runtime.evaluate",
+            {
+                "expression": "JSON.stringify({iw:window.innerWidth,ih:window.innerHeight,dpr:window.devicePixelRatio||1})",
+                "returnByValue": True,
+            },
+            timeout=2.5,
+        )
+        if not ev or not isinstance(ev.get("result"), dict):
+            return False
+        raw = (ev["result"].get("result") or {}).get("value")
+        if not isinstance(raw, str):
+            return False
+        try:
+            m = json.loads(raw)
+            iw = float(m.get("iw") or 0)
+            ih = float(m.get("ih") or 0)
+            dpr = float(m.get("dpr") or 1.0)
+        except Exception:
+            return False
+        if iw < 50 or ih < 50:
+            return False
+        wrect = _wt.RECT()
+        if not _user32.GetWindowRect(hwnd, _ct.byref(wrect)):
+            return False
+        wr_w = float(wrect.right - wrect.left)
+        wr_h = float(wrect.bottom - wrect.top)
+        if wr_w < 50 or wr_h < 50:
+            return False
+        cdx = max(0, min(24, int(round((wr_w - iw * dpr) / 2.0))))
+        cbot = cdx if (wr_h - ih * dpr) > cdx else 0
+        ctop = max(0, min(96, int(round(wr_h - ih * dpr - cbot))))
+        with self._state_lock:
+            changed = (ctop != self._chrome_top) or (cdx != self._chrome_dx)
+            self._chrome_top = ctop
+            self._chrome_dx = cdx
+            self._chrome_measured = True
+        if changed:
+            self._nlog(f"chrome offset measured: top={ctop} dx={cdx} (wr={int(wr_w)}x{int(wr_h)} inner={int(iw)}x{int(ih)} dpr={dpr:.2f})")
+        return changed
+
+    def _strip_window_chrome(self, hwnd: int, init_w: int, init_h: int) -> None:
+        _user32.ShowWindow(hwnd, _SW_HIDE)
+        style = _get_wlp(hwnd, _GWL_STYLE)
+        style &= ~(_WS_CAPTION | _WS_THICKFRAME | _WS_MINIMIZEBOX | _WS_MAXIMIZEBOX | _WS_SYSMENU | _WS_BORDER)
+        style |= (_WS_POPUP | _WS_CLIPCHILDREN | _WS_CLIPSIBLINGS)
+        _set_wlp(hwnd, _GWL_STYLE, style)
+
+        exstyle = _get_wlp(hwnd, _GWL_EXSTYLE)
+        exstyle &= ~(_WS_EX_APPWINDOW | _WS_EX_WINDOWEDGE | _WS_EX_CLIENTEDGE)
+        exstyle |= (_WS_EX_TOOLWINDOW | _WS_EX_TOPMOST)
+        _set_wlp(hwnd, _GWL_EXSTYLE, exstyle)
+
+        try:
+            v_ncrp = _ct.c_int(_DWMNCRP_DISABLED)
+            _dwmapi.DwmSetWindowAttribute(
+                _wt.HWND(hwnd),
+                _DWMWA_NCRENDERING_POLICY,
+                _ct.byref(v_ncrp),
+                _ct.sizeof(v_ncrp),
+            )
+        except Exception:
+            pass
+        try:
+            v_corner = _ct.c_int(_DWMWCP_DONOTROUND)
+            _dwmapi.DwmSetWindowAttribute(
+                _wt.HWND(hwnd),
+                _DWMWA_WINDOW_CORNER_PREFERENCE,
+                _ct.byref(v_corner),
+                _ct.sizeof(v_corner),
+            )
+        except Exception:
+            pass
+        _user32.SetWindowPos(
+            hwnd,
+            _HWND_TOPMOST,
+            -32000,
+            -32000,
+            init_w,
+            init_h,
+            _SWP_NOACTIVATE | _SWP_FRAMECHANGED,
+        )
+
+    def _reader_loop(self, ws: _MiniWSClient) -> None:
+        while True:
+            raw_txt = ws.recv_message()
+            if raw_txt is None:
+                break
+            try:
+                msg = json.loads(raw_txt)
+            except Exception:
+                continue
+            cid = msg.get("id")
+            if cid is not None:
+                with self._pending_lock:
+                    entry = self._pending.get(cid)
+                if entry is not None:
+                    ev, box = entry
+                    box["msg"] = msg
+                    ev.set()
+                continue
+            method = msg.get("method")
+            params = msg.get("params") or {}
+            if method == "Page.frameNavigated":
+                fr = params.get("frame") or {}
+                if not fr.get("parentId"):
+                    u = str(fr.get("url") or "")
+                    with self._state_lock:
+                        if u and u != "about:blank":
+                            self._url = u
+                        self._loading = True
+            elif method == "Page.navigatedWithinDocument":
+                u = str(params.get("url") or "")
+                with self._state_lock:
+                    if u and u != "about:blank":
+                        self._url = u
+                self._refresh_meta_bg()
+            elif method == "Page.domContentEventFired":
+                self._refresh_meta_bg()
+            elif method == "Page.loadEventFired":
+                with self._state_lock:
+                    self._loading = False
+                    should_remeasure = not self._chrome_remeasured
+                    if should_remeasure:
+                        self._chrome_remeasured = True
+                    hwnd = self._hwnd
+                self._refresh_meta_bg()
+                if should_remeasure and hwnd:
+                    def _rm(h: int = hwnd) -> None:
+                        time.sleep(0.15)
+                        if self._measure_chrome_offsets(h):
+                            self._apply_window_geometry(force=True)
+                    threading.Thread(target=_rm, daemon=True).start()
+
+        with self._pending_lock:
+            for ev, _ in list(self._pending.values()):
+                ev.set()
+
+    def _apply_window_geometry(self, force: bool = False) -> None:
+        if not _WIN32_READY:
+            return
+        with self._state_lock:
+            hwnd = self._hwnd
+            edge_pid = self._edge_pid
+            proc_pid = self._pid
+            desired = self._desired_visible
+            rx, ry, rw, rh = self._rx, self._ry, self._rw, self._rh
+            ctop, cdx = self._chrome_top, self._chrome_dx
+            was_vis = self._actually_visible
+            last_applied = self._last_applied
+            last_rgn = self._last_rgn_key
+
+        if not hwnd or not _user32.IsWindow(hwnd):
+            return
+
+        rbx = _find_roblox_window()
+        fg = int(_user32.GetForegroundWindow() or 0)
+        fg_pid = _win_pid(fg) if fg else 0
+        allowed_pids = {p for p in (edge_pid, proc_pid) if p > 0}
+        fg_ok = bool(rbx and fg == rbx[0]) or (fg == hwnd) or (fg_pid in allowed_pids)
+        should_show = bool(desired and rbx is not None and (not rbx[5]) and fg_ok)
+
+        if not should_show:
+            if was_vis or _user32.IsWindowVisible(hwnd):
+                _user32.ShowWindow(hwnd, _SW_HIDE)
+                with self._state_lock:
+                    self._actually_visible = False
+            return
+
+        _, cx, cy, cw, ch, _ = rbx
+        tw = max(200, int(round(rw * cw)))
+        th = max(140, int(round(rh * ch)))
+        tx = cx + int(round(rx * cw))
+        ty = cy + int(round(ry * ch))
+        cbot = cdx if ctop > 0 else 0
+        wx = tx - cdx
+        wy = ty - ctop
+        ww = tw + cdx * 2
+        wh = th + ctop + cbot
+
+        cur_key = (wx, wy, ww, wh, ctop, cdx)
+        rgn_key = (tw, th, ctop, cdx)
+        size_changed = (rgn_key != last_rgn)
+        rect_changed = (cur_key != last_applied)
+
+        if force or size_changed:
+            hrgn = _gdi32.CreateRoundRectRgn(cdx, ctop, cdx + tw + 1, ctop + th + 1, 22, 22)
+            if hrgn:
+                if _user32.SetWindowRgn(hwnd, hrgn, True) == 0:
+                    _gdi32.DeleteObject(hrgn)
+        if force or rect_changed or (not was_vis):
+            flags = _SWP_NOACTIVATE | (_SWP_FRAMECHANGED if force else 0)
+            if (not force) and last_applied and last_applied[2] == ww and last_applied[3] == wh:
+                flags |= _SWP_NOSIZE
+            _user32.SetWindowPos(hwnd, _HWND_TOPMOST, wx, wy, ww, wh, flags)
+        if (not was_vis) or (not _user32.IsWindowVisible(hwnd)):
+            _user32.ShowWindow(hwnd, _SW_SHOWNOACTIVATE)
+
+        with self._state_lock:
+            self._actually_visible = True
+            self._last_applied = cur_key
+            self._last_rgn_key = rgn_key
+
+    def _watcher_loop(self) -> None:
+        while not self._stop_watcher.is_set():
+            with self._state_lock:
+                running = bool(self._proc is not None and self._proc.poll() is None and self._hwnd)
+                desired = self._desired_visible
+                idle = (time.time() - self._last_touch) if self._last_touch > 0 else 0.0
+            if running:
+                try:
+                    self._apply_window_geometry(force=False)
+                except Exception:
+                    pass
+                if (not desired) and idle > self.IDLE_CLOSE_SEC:
+                    self._nlog("Native WebView idle timeout — closing Edge overlay to free RAM.")
+                    self.close()
+                time.sleep(0.08)
+            else:
+                time.sleep(0.45)
+
+    def _ensure_started(self, initial_url: str | None = None) -> bool:
+        if not self.available or not self.browser_exe or not self.profile_dir:
+            return False
+        self._last_touch = time.time()
+        with self._lifecycle_lock:
+            if self._is_running():
+                return True
+            saved_url = self._last_good_url
+            with self._state_lock:
+                saved_desired = self._desired_visible
+                saved_sid = self._owner_sid
+                saved_starting = self._starting
+                saved_rx, saved_ry, saved_rw, saved_rh = self._rx, self._ry, self._rw, self._rh
+            self._close_locked()
+            with self._state_lock:
+                self._desired_visible = saved_desired
+                self._owner_sid = saved_sid
+                self._starting = saved_starting
+                self._rx, self._ry, self._rw, self._rh = saved_rx, saved_ry, saved_rw, saved_rh
+            self.profile_dir.mkdir(parents=True, exist_ok=True)
+
+            launch_url = (
+                initial_url
+                if (initial_url and urllib.parse.urlparse(initial_url).scheme.lower() in ("http", "https"))
+                else (
+                    saved_url
+                    if (saved_url and urllib.parse.urlparse(saved_url).scheme.lower() in ("http", "https"))
+                    else "https://www.google.com"
+                )
+            )
+            with self._state_lock:
+                self._url = launch_url
+                self._last_good_url = launch_url
+                self._loading = True
+                rx, ry, rw, rh = self._rx, self._ry, self._rw, self._rh
+
+            rbx = _find_roblox_window()
+            if rbx:
+                init_w = max(320, int(round(rw * rbx[3])))
+                init_h = max(240, int(round(rh * rbx[4])))
+            else:
+                init_w, init_h = 800, 480
+
+            port = self._pick_free_port()
+            existing_hwnds = _list_chromium_hwnds()
+            args = [
+                self.browser_exe,
+                f"--app={launch_url}",
+                f"--remote-debugging-port={port}",
+                "--remote-allow-origins=*",
+                f"--user-data-dir={self.profile_dir}",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-extensions",
+                "--disable-sync",
+                "--disable-background-networking",
+                "--disable-features=msEdgeSidebarV2,EdgeHubApp",
+                "--autoplay-policy=no-user-gesture-required",
+                "--window-position=-32000,-32000",
+                f"--window-size={init_w},{init_h}",
+                "--lang=th-TH",
+            ]
+            self._nlog(f"Starting native 60fps overlay ({Path(self.browser_exe).name}, port {port}, {init_w}x{init_h})...")
+            self._proc = subprocess.Popen(
+                args,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            self._pid = int(self._proc.pid)
+
+            ws_url = None
+            hwnd = 0
+            deadline = time.time() + 12.0
+            while time.time() < deadline:
+                if self._proc.poll() is not None and not hwnd:
+                    self._nlog("Native WebView browser exited early.")
+                    self._close_locked()
+                    return False
+                if not ws_url:
+                    try:
+                        with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=1.2) as r:
+                            targets = json.loads(r.read().decode("utf-8", errors="replace"))
+                        for t in targets:
+                            if t.get("type") == "page" and t.get("webSocketDebuggerUrl"):
+                                ws_url = t["webSocketDebuggerUrl"]
+                                break
+                    except Exception:
+                        pass
+                if not hwnd:
+                    hwnd = _find_browser_hwnd(self._pid, existing_hwnds)
+                    if hwnd:
+                        self._strip_window_chrome(hwnd, init_w, init_h)
+                        with self._state_lock:
+                            self._hwnd = hwnd
+                            self._edge_pid = _win_pid(hwnd)
+                if ws_url and hwnd:
+                    break
+                time.sleep(0.12)
+
+            if not ws_url or not hwnd:
+                self._nlog(f"Native WebView startup incomplete (ws={bool(ws_url)}, hwnd={hwnd}).")
+                self._close_locked()
+                return False
+
+            try:
+                self._ws = _MiniWSClient(ws_url, timeout=8.0)
+            except Exception as exc:
+                self._nlog(f"Native WebView WebSocket failed: {exc}")
+                self._close_locked()
+                return False
+
+            threading.Thread(target=self._reader_loop, args=(self._ws,), daemon=True).start()
+            self._cdp_call("Page.enable", {})
+            self._cdp_call("Runtime.enable", {})
+            self._cdp_call(
+                "Emulation.setEmulatedMedia",
+                {"features": [{"name": "prefers-color-scheme", "value": "dark"}]},
+            )
+            self._cdp_call(
+                "Page.addScriptToEvaluateOnNewDocument",
+                {
+                    "source": (
+                        "(function(){"
+                        "window.open=function(u){if(u)location.href=String(u);return null;};"
+                        "document.addEventListener('click',function(e){"
+                        "var a=e.target&&e.target.closest?e.target.closest('a[target]'):null;"
+                        "if(a&&a.getAttribute('target')==='_blank'){a.removeAttribute('target');}"
+                        "},true);"
+                        "})();"
+                    )
+                },
+            )
+            time.sleep(0.12)
+            self._measure_chrome_offsets(hwnd)
+            self._apply_window_geometry(force=True)
+            self._refresh_meta_bg()
+            self._nlog(f"Native WebView ready (hwnd={hwnd}, pid={self._edge_pid}).")
+            return True
+
+    def get_state(self) -> dict:
+        rbx = _find_roblox_window() if _WIN32_READY else None
+        fg = int(_user32.GetForegroundWindow() or 0) if _WIN32_READY else 0
+        with self._state_lock:
+            running = bool(self._proc is not None and self._proc.poll() is None and self._hwnd and _user32.IsWindow(self._hwnd))
+            return {
+                "ok": True,
+                "available": self.available,
+                "active": running,
+                "starting": self._starting,
+                "visible": self._actually_visible,
+                "desiredVisible": self._desired_visible,
+                "hwnd": self._hwnd,
+                "chromeTop": self._chrome_top,
+                "chromeDx": self._chrome_dx,
+                "url": self._url,
+                "title": self._title,
+                "loading": self._loading,
+                "canBack": self._can_back,
+                "canFwd": self._can_fwd,
+                "error": self._last_error,
+                "rbxFound": rbx is not None,
+                "rbxFg": bool(rbx and fg == rbx[0]),
+            }
+
+    def navigate(
+        self,
+        url: str,
+        rx: float | None = None,
+        ry: float | None = None,
+        rw: float | None = None,
+        rh: float | None = None,
+        vis: bool = True,
+        sid: str = "",
+    ) -> dict:
+        u = _decode_nav_url(url)
+        scheme = urllib.parse.urlparse(u).scheme.lower()
+        if scheme not in ("http", "https"):
+            self._nlog(f"/web/native/nav REJECTED raw={url!r} decoded={u!r}")
+            return {"ok": False, "error": "Only http:// and https:// URLs are supported"}
+        if not self.available:
+            return {"ok": False, "error": "Native WebView unavailable (Windows + Edge/Chrome required)"}
+        with self._state_lock:
+            self._nav_seq += 1
+            my_nav = self._nav_seq
+            self._last_good_url = u
+            self._url = u
+            self._loading = True
+            self._starting = True
+            self._last_error = ""
+            self._last_touch = time.time()
+            self._desired_visible = bool(vis)
+            if rx is not None:
+                self._rx = max(0.0, min(0.95, float(rx)))
+            if ry is not None:
+                self._ry = max(0.0, min(0.95, float(ry)))
+            if rw is not None:
+                self._rw = max(0.08, min(1.0, float(rw)))
+            if rh is not None:
+                self._rh = max(0.08, min(1.0, float(rh)))
+            if sid:
+                self._owner_sid = sid
+        self._nlog(f"/web/native/nav url={u} vis={int(bool(vis))} sid={sid or '-'}")
+
+        def _bg() -> None:
+            try:
+                was_running = self._is_running()
+                if not self._ensure_started(initial_url=u):
+                    with self._state_lock:
+                        if my_nav == self._nav_seq:
+                            self._last_error = "Failed to start native Edge overlay"
+                            self._starting = False
+                            self._loading = False
+                    return
+                with self._state_lock:
+                    if my_nav != self._nav_seq:
+                        return
+                    if sid:
+                        self._owner_sid = sid
+                    self._starting = False
+                if was_running:
+                    with self._state_lock:
+                        self._url = u
+                        self._loading = True
+                    self._cdp_call("Page.navigate", {"url": u}, timeout=10.0)
+                    self._apply_window_geometry(force=False)
+                else:
+                    self._apply_window_geometry(force=True)
+            except Exception as exc:
+                with self._state_lock:
+                    if my_nav == self._nav_seq:
+                        self._last_error = str(exc)[:180]
+                        self._starting = False
+                        self._loading = False
+                self._nlog(f"native nav exception: {exc}")
+
+        threading.Thread(target=_bg, daemon=True).start()
+        return self.get_state()
+
+    def sync(
+        self,
+        rx: float | None = None,
+        ry: float | None = None,
+        rw: float | None = None,
+        rh: float | None = None,
+        vis: bool | None = None,
+        sid: str = "",
+    ) -> dict:
+        with self._state_lock:
+            if sid and self._owner_sid and sid != self._owner_sid and vis is False:
+                return {"ok": True, "ignored": "stale session"}
+            if rx is not None:
+                self._rx = max(0.0, min(0.95, float(rx)))
+            if ry is not None:
+                self._ry = max(0.0, min(0.95, float(ry)))
+            if rw is not None:
+                self._rw = max(0.08, min(1.0, float(rw)))
+            if rh is not None:
+                self._rh = max(0.08, min(1.0, float(rh)))
+            if vis is not None:
+                self._desired_visible = bool(vis)
+            self._last_touch = time.time()
+            running = bool(self._hwnd and _user32.IsWindow(self._hwnd))
+        if running:
+            self._apply_window_geometry(force=False)
+        return {"ok": True, "active": running}
+
+    def go_back(self) -> dict:
+        def _do() -> None:
+            hist = self._cdp_call("Page.getNavigationHistory", {}, timeout=3.0)
+            if hist and isinstance(hist.get("result"), dict):
+                r = hist["result"]
+                idx = int(r.get("currentIndex") or 0)
+                entries = r.get("entries") or []
+                if idx > 0:
+                    self._cdp_call("Page.navigateToHistoryEntry", {"entryId": entries[idx - 1]["id"]}, timeout=5.0)
+                    self._refresh_meta_bg()
+        if self._is_running():
+            threading.Thread(target=_do, daemon=True).start()
+        return self.get_state()
+
+    def go_forward(self) -> dict:
+        def _do() -> None:
+            hist = self._cdp_call("Page.getNavigationHistory", {}, timeout=3.0)
+            if hist and isinstance(hist.get("result"), dict):
+                r = hist["result"]
+                idx = int(r.get("currentIndex") or 0)
+                entries = r.get("entries") or []
+                if idx + 1 < len(entries):
+                    self._cdp_call("Page.navigateToHistoryEntry", {"entryId": entries[idx + 1]["id"]}, timeout=5.0)
+                    self._refresh_meta_bg()
+        if self._is_running():
+            threading.Thread(target=_do, daemon=True).start()
+        return self.get_state()
+
+    def reload(self) -> dict:
+        if self._is_running():
+            with self._state_lock:
+                self._loading = True
+            threading.Thread(target=lambda: self._cdp_call("Page.reload", {}, timeout=6.0), daemon=True).start()
+        return self.get_state()
+
+    def _close_locked(self) -> None:
+        hwnd = self._hwnd
+        if hwnd and _WIN32_READY and _user32.IsWindow(hwnd):
+            try:
+                _user32.ShowWindow(hwnd, _SW_HIDE)
+            except Exception:
+                pass
+        ws = self._ws
+        self._ws = None
+        if ws is not None:
+            try:
+                ws.close()
+            except Exception:
+                pass
+        proc = self._proc
+        self._proc = None
+        if proc is not None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=2.5)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        with self._state_lock:
+            self._hwnd = 0
+            self._pid = 0
+            self._edge_pid = 0
+            self._desired_visible = False
+            self._actually_visible = False
+            self._chrome_top = 0
+            self._chrome_dx = 0
+            self._chrome_measured = False
+            self._chrome_remeasured = False
+            self._last_applied = None
+            self._last_rgn_key = None
+            self._url = ""
+            self._title = ""
+            self._loading = False
+            self._can_back = False
+            self._can_fwd = False
+            self._owner_sid = ""
+            self._starting = False
+            self._last_error = ""
+
+    def close(self, sid: str = "") -> dict:
+        with self._lifecycle_lock:
+            if sid and self._owner_sid and sid != self._owner_sid:
+                self._nlog(f"/web/native/close ignored stale sid={sid} owner={self._owner_sid}")
+                return {"ok": True, "closed": False, "reason": "stale session"}
+            self._nlog(f"/web/native/close closing sid={sid or '-'}")
+            self._close_locked()
+        return {"ok": True, "closed": True}
+
+
 def start_file_ipc_loop(engine: BridgeEngine, port: int, stop_event: threading.Event) -> None:
     """Watches BlueSix/yt_bridge/ for req_*.json files (fallback when localhost HTTP is blocked)."""
     alive_file = engine.ipc_dir / "bridge_alive.json"
@@ -1788,6 +2729,7 @@ def make_handler(engine: BridgeEngine):
                         "cookies": bool(engine.cookies_file),
                         "cloud_ttl": CLOUD_CACHE_TTL_SEC if engine.cloud_mode else 0,
                         "webview": bool(engine.webview and engine.webview.available),
+                        "native_webview": bool(engine.native_web and engine.native_web.available),
                         "workspace": "" if engine.cloud_mode else str(engine.workspace_dir),
                     },
                 )
@@ -1890,6 +2832,51 @@ def make_handler(engine: BridgeEngine):
                 self._send_json(200, {"ok": True, "id": vid, "thumbRelPath": rel})
                 return
 
+            if path.startswith("/web/native/"):
+                nwv = engine.native_web
+                if not nwv or not nwv.available:
+                    self._send_json(503, {"ok": False, "error": "Native WebView unavailable (Windows + Edge/Chrome required)"})
+                    return
+                if path == "/web/native/state":
+                    self._send_json(200, nwv.get_state())
+                    return
+                if path == "/web/native/nav":
+                    u = (qs.get("url") or [""])[0]
+                    rx = float(qs["rx"][0]) if qs.get("rx") and qs["rx"][0] != "" else None
+                    ry = float(qs["ry"][0]) if qs.get("ry") and qs["ry"][0] != "" else None
+                    rw = float(qs["rw"][0]) if qs.get("rw") and qs["rw"][0] != "" else None
+                    rh = float(qs["rh"][0]) if qs.get("rh") and qs["rh"][0] != "" else None
+                    vis = (qs.get("vis") or ["1"])[0] not in ("0", "false", "no")
+                    sid = (qs.get("sid") or [""])[0]
+                    res = nwv.navigate(u, rx, ry, rw, rh, vis=vis, sid=sid)
+                    self._send_json(200 if res.get("ok") else 400, res)
+                    return
+                if path == "/web/native/sync":
+                    rx = float(qs["rx"][0]) if qs.get("rx") and qs["rx"][0] != "" else None
+                    ry = float(qs["ry"][0]) if qs.get("ry") and qs["ry"][0] != "" else None
+                    rw = float(qs["rw"][0]) if qs.get("rw") and qs["rw"][0] != "" else None
+                    rh = float(qs["rh"][0]) if qs.get("rh") and qs["rh"][0] != "" else None
+                    vis_raw = (qs.get("vis") or [None])[0]
+                    vis = None if vis_raw is None else (vis_raw not in ("0", "false", "no"))
+                    sid = (qs.get("sid") or [""])[0]
+                    self._send_json(200, nwv.sync(rx, ry, rw, rh, vis=vis, sid=sid))
+                    return
+                if path == "/web/native/back":
+                    self._send_json(200, nwv.go_back())
+                    return
+                if path == "/web/native/fwd":
+                    self._send_json(200, nwv.go_forward())
+                    return
+                if path == "/web/native/reload":
+                    self._send_json(200, nwv.reload())
+                    return
+                if path == "/web/native/close":
+                    sid = (qs.get("sid") or [""])[0]
+                    self._send_json(200, nwv.close(sid=sid))
+                    return
+                self._send_json(404, {"ok": False, "error": "Unknown /web/native endpoint"})
+                return
+
             if path.startswith("/web/"):
                 wv = engine.webview
                 if not wv or not wv.available:
@@ -1990,6 +2977,8 @@ def main() -> None:
     args = parser.parse_args()
 
     cloud_mode = detect_cloud_mode(args.cloud)
+    if not cloud_mode:
+        _enable_dpi_awareness()
     host = args.host or ("0.0.0.0" if cloud_mode else os.environ.get("HOST", DEFAULT_HOST))
     if args.port is not None:
         port = args.port
@@ -2011,6 +3000,7 @@ def main() -> None:
     log(f"yt-dlp    : {engine.ytdlp_path or 'MISSING!'}")
     log(f"ffmpeg    : {engine.ffmpeg_dir or 'MISSING!'}")
     log(f"Cookies   : {'loaded' if engine.cookies_file else 'none'}")
+    log(f"NativeWV  : {'available' if (engine.native_web and engine.native_web.available) else 'disabled'}")
     log(f"Auth Key  : {'enabled' if engine.api_key else 'disabled'}")
 
     stop_event = threading.Event()
@@ -2033,6 +3023,11 @@ def main() -> None:
         try:
             engine.webview._stop_idle.set()
             engine.webview.close()
+        except Exception:
+            pass
+        try:
+            engine.native_web._stop_watcher.set()
+            engine.native_web.close()
         except Exception:
             pass
         server.server_close()

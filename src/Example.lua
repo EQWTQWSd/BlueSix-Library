@@ -7730,9 +7730,12 @@ do
 		}
 	end
 
-	local function checkWebViewBridge()
+	local function checkWebBridgeCaps()
 		local d = webHttpJson("/health")
-		return type(d) == "table" and d.ok == true and d.webview == true
+		if type(d) == "table" and d.ok == true then
+			return d.native_webview == true, d.webview == true
+		end
+		return false, false
 	end
 
 	local function decodeHtmlEntities(s)
@@ -7779,12 +7782,20 @@ do
 	local webHistory, webHistPos = {}, 0
 	local webCurUrl = ""
 	local webNavSeq = 0
-	local webViewMode = false
+	local webMode = "text" -- "native" (60fps OS overlay) | "stream" (in-game CDP JPEG) | "text" (HTML reader)
 	local webLiveMode = false
 	local webLastSeq = 0
 	local webPollActive = false
 	local webBoostUntil = 0
 	local webCloseToken = 0
+	local webClosing = false
+	local webNativeUsed = false
+	local webStreamUsed = false
+	local webNativeOpenAfter = 0
+	local webNativeSyncInFlight = false
+	local webNativeSyncPending = nil
+	local webNativeLastKey = ""
+	local webNativeLastSent = 0
 	local webScrollAccum = 0
 	local webScrollFlushScheduled = false
 	local webSessionId = tostring(os.time()) .. "_" .. tostring(math.random(10000, 99999))
@@ -7805,7 +7816,10 @@ do
 	local applyWebModeUI -- forward-declared
 	local startWebPoll -- forward-declared
 	local applyWebState -- forward-declared
+	local webGoBtn -- forward-declared
 	local webStarBtn, webSizeBtn, webLiveBtn, webModeBtn
+	local getWebNormRect -- forward-declared
+	local sendNativeSync -- forward-declared
 	local webStarIcon = nil
 	local webIconBtns = {}
 	local function makeWebIconBtn(parent, iconName, pos, size, onClick, iconSz)
@@ -7829,7 +7843,9 @@ do
 
 	-- Toolbar row
 	local webBackBtn = makeWebIconBtn(webMain, "w_back", UDim2.fromOffset(10, 46), UDim2.fromOffset(26, 28), function()
-		if webViewMode then
+		if webMode == "native" then
+			task.spawn(function() applyWebState(webHttpJson("/web/native/back")) end)
+		elseif webMode == "stream" then
 			webBoostUntil = os.clock() + 3.5
 			task.spawn(function() applyWebState(webHttpJson("/web/back")) end)
 		elseif webHistPos > 1 then
@@ -7838,7 +7854,9 @@ do
 		end
 	end, 14)
 	local webFwdBtn = makeWebIconBtn(webMain, "w_fwd", UDim2.fromOffset(40, 46), UDim2.fromOffset(26, 28), function()
-		if webViewMode then
+		if webMode == "native" then
+			task.spawn(function() applyWebState(webHttpJson("/web/native/fwd")) end)
+		elseif webMode == "stream" then
 			webBoostUntil = os.clock() + 3.5
 			task.spawn(function() applyWebState(webHttpJson("/web/fwd")) end)
 		elseif webHistPos < #webHistory then
@@ -7847,38 +7865,66 @@ do
 		end
 	end, 14)
 	makeWebIconBtn(webMain, "w_reload", UDim2.fromOffset(70, 46), UDim2.fromOffset(26, 28), function()
-		if webViewMode then
+		if webMode == "native" then
+			task.spawn(function() applyWebState(webHttpJson("/web/native/reload")) end)
+		elseif webMode == "stream" then
 			webBoostUntil = os.clock() + 4.0
 			task.spawn(function() applyWebState(webHttpJson("/web/reload")) end)
 		elseif webCurUrl ~= "" then
 			webNavigate(webCurUrl, true)
 		end
 	end, 13)
-	local webUrlBox = makeSearchBox(webMain, "Enter URL or search Google...", UDim2.fromOffset(100, 46), UDim2.new(1, -296, 0, 28))
-	makePillButton(webMain, "Go", UDim2.new(1, -192, 0, 46), UDim2.fromOffset(36, 28), function()
-		local u = normalizeWebInput(webUrlBox.Text, webViewMode)
+	local webUrlBox = makeSearchBox(webMain, "Enter URL or search Google...", UDim2.fromOffset(100, 46), UDim2.new(1, -262, 0, 28))
+	webGoBtn = makePillButton(webMain, "Go", UDim2.new(1, -158, 0, 46), UDim2.fromOffset(36, 28), function()
+		local u = normalizeWebInput(webUrlBox.Text, webMode ~= "text")
 		if u then webNavigate(u, false) end
 	end)
-	webLiveBtn = makePillButton(webMain, "Live", UDim2.new(1, -152, 0, 46), UDim2.fromOffset(40, 28), function()
+	webLiveBtn = makePillButton(webMain, "Live", UDim2.new(1, -162, 0, 46), UDim2.fromOffset(40, 28), function()
 		webLiveMode = not webLiveMode
 		setPillActive(webLiveBtn, webLiveMode)
 	end)
-	webModeBtn = makePillButton(webMain, "Web", UDim2.new(1, -108, 0, 46), UDim2.fromOffset(38, 28), function()
-		if not webViewMode then
+	webModeBtn = makePillButton(webMain, "Text", UDim2.new(1, -118, 0, 46), UDim2.fromOffset(48, 28), function()
+		if webMode == "native" then
+			webNativeLastKey = "0"
+			sendNativeSync(0, 0, 0, 0, false)
+			local sid = urlEncode(webSessionId)
 			task.spawn(function()
-				if checkWebViewBridge() then
-					webViewMode = true
-					applyWebModeUI()
-					if webCurUrl ~= "" then webNavigate(webCurUrl, false) else webNavigate(DEFAULT_BOOKMARKS[1].url, false) end
-					startWebPoll()
+				webHttpJson("/web/native/close?sid=" .. sid)
+				local _, hasStream = checkWebBridgeCaps()
+				if hasStream then
+					webMode = "stream"
 				else
-					BlueSix:Notify({ Title = "WebView Offline", Content = "Start Local Bridge (v1.3.0) with Edge/Chrome", Duration = 3.5, Sound = "error" })
+					webMode = "text"
 				end
+				applyWebModeUI()
+				webNavigate(webCurUrl ~= "" and webCurUrl or DEFAULT_BOOKMARKS[1].url, webMode == "text")
+				if webMode == "stream" then startWebPoll() end
 			end)
-		else
-			webViewMode = false
+		elseif webMode == "stream" then
+			local sid = urlEncode(webSessionId)
+			task.spawn(function() webHttpJson("/web/close?sid=" .. sid) end)
+			webMode = "text"
 			applyWebModeUI()
 			if webCurUrl ~= "" then webNavigate(webCurUrl, true) end
+		else
+			task.spawn(function()
+				local hasNative, hasStream = checkWebBridgeCaps()
+				if hasNative then
+					webMode = "native"
+					webNativeLastKey = ""
+					webNativeOpenAfter = os.clock() + 0.05
+					applyWebModeUI()
+					webNavigate(webCurUrl ~= "" and webCurUrl or DEFAULT_BOOKMARKS[1].url, false)
+					startWebPoll()
+				elseif hasStream then
+					webMode = "stream"
+					applyWebModeUI()
+					webNavigate(webCurUrl ~= "" and webCurUrl or DEFAULT_BOOKMARKS[1].url, false)
+					startWebPoll()
+				else
+					BlueSix:Notify({ Title = "WebView Offline", Content = "Start Local Bridge (v1.4.0) with Edge/Chrome", Duration = 3.5, Sound = "error" })
+				end
+			end)
 		end
 	end)
 	webStarBtn, webStarIcon = makeWebIconBtn(webMain, "w_star", UDim2.new(1, -66, 0, 46), UDim2.fromOffset(26, 28), function()
@@ -7904,7 +7950,7 @@ do
 		local p = webSizePresets[webSizeIdx]
 		webSizeBtn.Text = p.label
 		uiTween(webOuter, TweenInfo.new(0.32, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(p.w, p.h) })
-		if webViewMode then
+		if webMode == "stream" then
 			local vw, vh = getViewportTargetSize()
 			webBoostUntil = os.clock() + 3.0
 			task.delay(0.15, function()
@@ -7916,7 +7962,7 @@ do
 	end)
 	webUrlBox.FocusLost:Connect(function(enter)
 		if enter then
-			local u = normalizeWebInput(webUrlBox.Text, webViewMode)
+			local u = normalizeWebInput(webUrlBox.Text, webMode ~= "text")
 			if u then webNavigate(u, false) end
 		end
 	end)
@@ -8093,12 +8139,29 @@ do
 	end)
 
 	applyWebModeUI = function()
-		webViewWrap.Visible = webViewMode
-		webInputBar.Visible = webViewMode
-		webScroll.Visible = not webViewMode
-		webLiveBtn.Visible = webViewMode
-		webModeBtn.Text = webViewMode and "Web" or "Text"
-		setPillActive(webModeBtn, webViewMode)
+		local isNative = (webMode == "native")
+		local isStream = (webMode == "stream")
+		webViewWrap.Visible = isNative or isStream
+		webViewWrap.Size = isNative and UDim2.new(1, -20, 1, -138) or UDim2.new(1, -20, 1, -168)
+		webViewHit.Visible = isStream
+		webInputBar.Visible = isStream
+		webLiveBtn.Visible = isStream
+		webScroll.Visible = (webMode == "text")
+		if isStream then
+			webUrlBox.Size = UDim2.new(1, -306, 0, 28)
+			if webGoBtn then webGoBtn.Position = UDim2.new(1, -202, 0, 46) end
+			webLoadingLbl.Text = "Loading WebView..."
+			webLoadingLbl.Visible = (webLastSeq == 0)
+		else
+			webUrlBox.Size = UDim2.new(1, -262, 0, 28)
+			if webGoBtn then webGoBtn.Position = UDim2.new(1, -158, 0, 46) end
+			if isNative then
+				webLoadingLbl.Text = "60 FPS Native WebView"
+				webLoadingLbl.Visible = true
+			end
+		end
+		webModeBtn.Text = isNative and "60fps" or (isStream and "Stream" or "Text")
+		setPillActive(webModeBtn, isNative or isStream)
 		setPillActive(webLiveBtn, webLiveMode)
 	end
 
@@ -8140,20 +8203,31 @@ do
 			return
 		end
 		if st.starting == true then
-			webLoadingLbl.Visible = (webLastSeq == 0)
-			webLoadingLbl.Text = "Starting Edge WebView..."
-			webStatusLbl.Text = "○ Starting Edge WebView..."
+			if webMode == "native" then
+				webLoadingLbl.Visible = true
+				webLoadingLbl.Text = "Starting 60 FPS WebView..."
+				webStatusLbl.Text = "○ Starting 60 FPS WebView..."
+			else
+				webLoadingLbl.Visible = (webLastSeq == 0)
+				webLoadingLbl.Text = "Starting Edge WebView..."
+				webStatusLbl.Text = "○ Starting Edge WebView..."
+			end
 			return
 		end
 		if st.active == false then return end
-		local seq = tonumber(st.seq) or 0
-		if seq > 0 and seq ~= webLastSeq then
-			local asset = loadFrameAsset(st.relPath, seq)
-			if asset then
-				webLastSeq = seq
-				webViewHit.Image = asset
-				webLoadingLbl.Visible = false
+		if webMode == "stream" then
+			local seq = tonumber(st.seq) or 0
+			if seq > 0 and seq ~= webLastSeq then
+				local asset = loadFrameAsset(st.relPath, seq)
+				if asset then
+					webLastSeq = seq
+					webViewHit.Image = asset
+					webLoadingLbl.Visible = false
+				end
 			end
+		elseif webMode == "native" then
+			webLoadingLbl.Text = "60 FPS Native WebView"
+			webLoadingLbl.Visible = true
 		end
 		if type(st.url) == "string" and st.url ~= "" and st.url ~= "about:blank" then
 			if st.url ~= webCurUrl then
@@ -8167,7 +8241,8 @@ do
 		setPillActive(webBackBtn, st.canBack == true)
 		setPillActive(webFwdBtn, st.canFwd == true)
 		local titleTxt = (type(st.title) == "string" and st.title ~= "") and st.title or webCurUrl
-		webStatusLbl.Text = (st.loading and "○ Loading • " or "● WebView • ") .. tostring(titleTxt)
+		local modeTag = (webMode == "native") and "60 FPS" or "WebView"
+		webStatusLbl.Text = (st.loading and ("○ Loading • ") or ("● " .. modeTag .. " • ")) .. tostring(titleTxt)
 	end
 
 	startWebPoll = function()
@@ -8175,24 +8250,96 @@ do
 		webPollActive = true
 		task.spawn(function()
 			local netFails = 0
-			while webGui.Enabled and webViewMode and not BlueSix.Unloaded do
-				local st = webHttpJson(webLiveMode and "/web/state?live=1" or "/web/state")
+			while webGui.Enabled and webMode ~= "text" and not BlueSix.Unloaded do
+				local curMode = webMode
+				local ep = (curMode == "native") and "/web/native/state" or (webLiveMode and "/web/state?live=1" or "/web/state")
+				local st = webHttpJson(ep)
 				if st and not st._netErr then
 					netFails = 0
-					applyWebState(st)
+					if webMode == curMode then applyWebState(st) end
 				else
 					netFails += 1
 					if netFails >= 3 then
 						webStatusLbl.Text = "WebView error: " .. tostring(st and st.error or "bridge offline") .. " — switching to Text mode"
-						webViewMode = false
+						webMode = "text"
 						applyWebModeUI()
 						break
 					end
 				end
-				local fast = webLiveMode or os.clock() < webBoostUntil
-				task.wait(fast and 0.28 or 1.2)
+				if curMode == "native" then
+					task.wait(1.2)
+				else
+					local fast = webLiveMode or os.clock() < webBoostUntil
+					task.wait(fast and 0.28 or 1.2)
+				end
 			end
 			webPollActive = false
+		end)
+	end
+
+	getWebNormRect = function()
+		local gAp = webGui.AbsolutePosition
+		local ap = webViewWrap.AbsolutePosition - gAp
+		if not webGui.IgnoreGuiInset then
+			ap = ap + getGuiInsetVec()
+		end
+		local as = webViewWrap.AbsoluteSize
+		local vp = webGui.AbsoluteSize
+		if (vp.X <= 0 or vp.Y <= 0) and Workspace and Workspace.CurrentCamera then
+			vp = Workspace.CurrentCamera.ViewportSize
+		end
+		if vp.X <= 0 or vp.Y <= 0 or as.X <= 0 or as.Y <= 0 then
+			return 0.15, 0.20, 0.50, 0.50, false
+		end
+		local rx = math.clamp(ap.X / vp.X, 0, 0.95)
+		local ry = math.clamp(ap.Y / vp.Y, 0, 0.95)
+		local rw = math.clamp(as.X / vp.X, 0.08, 1)
+		local rh = math.clamp(as.Y / vp.Y, 0.08, 1)
+		return rx, ry, rw, rh, true
+	end
+
+	sendNativeSync = function(rx, ry, rw, rh, vis)
+		webNativeSyncPending = { rx = rx, ry = ry, rw = rw, rh = rh, vis = vis and 1 or 0 }
+		if webNativeSyncInFlight then return end
+		webNativeSyncInFlight = true
+		task.spawn(function()
+			while webNativeSyncPending do
+				local p = webNativeSyncPending
+				webNativeSyncPending = nil
+				local q = string.format(
+					"/web/native/sync?rx=%.4f&ry=%.4f&rw=%.4f&rh=%.4f&vis=%d&sid=%s",
+					p.rx, p.ry, p.rw, p.rh, p.vis, urlEncode(webSessionId)
+				)
+				webHttpJson(q)
+			end
+			webNativeSyncInFlight = false
+		end)
+	end
+
+	if RunService then
+		coreConnect(RunService.RenderStepped, function()
+			if BlueSix.Unloaded or webMode ~= "native" then return end
+			local now = os.clock()
+			local wantVis = (not webClosing) and webGui.Enabled and webOuter.Visible and (now >= webNativeOpenAfter)
+			if wantVis then
+				local rx, ry, rw, rh, ok = getWebNormRect()
+				if not ok then return end
+				local key = string.format("%.4f,%.4f,%.4f,%.4f,1", rx, ry, rw, rh)
+				if key ~= webNativeLastKey then
+					local visChanged = (webNativeLastKey == "0" or webNativeLastKey == "")
+					if visChanged or (now - webNativeLastSent) >= 0.03 then
+						webNativeLastKey = key
+						webNativeLastSent = now
+						sendNativeSync(rx, ry, rw, rh, true)
+					end
+				end
+			else
+				if webNativeLastKey ~= "0" then
+					webNativeLastKey = "0"
+					webNativeLastSent = now
+					sendNativeSync(0, 0, 0, 0, false)
+				end
+			end
 		end)
 	end
 
@@ -8213,9 +8360,9 @@ do
 		return nx, ny, inside
 	end
 
-	-- Pointer clicks (left & right) directly on the live webpage
+	-- Pointer clicks (left & right) directly on the live webpage (Stream mode only)
 	webViewHit.InputBegan:Connect(function(inp)
-		if not webViewMode then return end
+		if webMode ~= "stream" then return end
 		local btn = nil
 		if inp.UserInputType == Enum.UserInputType.MouseButton1 then btn = "left"
 		elseif inp.UserInputType == Enum.UserInputType.MouseButton2 then btn = "right" end
@@ -8232,11 +8379,11 @@ do
 		end)
 	end)
 
-	-- Debounced mouse wheel scrolling when hovering the live webpage
+	-- Debounced mouse wheel scrolling when hovering the live webpage (Stream mode only)
 	if UserInputService then
 		coreConnect(UserInputService.InputChanged, function(inp)
 			if inp.UserInputType ~= Enum.UserInputType.MouseWheel then return end
-			if not (webGui.Enabled and webViewMode) then return end
+			if not (webGui.Enabled and webMode == "stream") then return end
 			local nx, ny, inside = getWebNormPos()
 			if not nx or not inside then return end
 			webScrollAccum += (-inp.Position.Z) * 180
@@ -8247,7 +8394,7 @@ do
 					local dy = webScrollAccum
 					webScrollAccum = 0
 					webScrollFlushScheduled = false
-					if dy ~= 0 and webViewMode then
+					if dy ~= 0 and webMode == "stream" then
 						task.spawn(function()
 							applyWebState(webHttpJson(string.format("/web/scroll?x=%.4f&y=%.4f&dy=%.0f", nx, ny, dy)))
 						end)
@@ -8295,7 +8442,32 @@ do
 		local mySeq = webNavSeq
 		webCurUrl = url
 		webUrlBox.Text = url
-		if webViewMode then
+		if webMode == "native" then
+			webNativeUsed = true
+			webLoadingLbl.Text = "60 FPS Native WebView"
+			webLoadingLbl.Visible = true
+			webStatusLbl.Text = "○ Loading " .. url .. " ..."
+			refreshWebBookmarks()
+			task.spawn(function()
+				local rx, ry, rw, rh = getWebNormRect()
+				local vis = ((not webClosing) and webGui.Enabled and webOuter.Visible and os.clock() >= webNativeOpenAfter) and 1 or 0
+				local q = string.format(
+					"/web/native/nav?url=%s&rx=%.4f&ry=%.4f&rw=%.4f&rh=%.4f&vis=%d&sid=%s",
+					urlEncode(url), rx, ry, rw, rh, vis, urlEncode(webSessionId)
+				)
+				local st = webHttpJson(q)
+				if mySeq ~= webNavSeq then return end
+				if st and st.ok then
+					applyWebState(st)
+					startWebPoll()
+				else
+					webStatusLbl.Text = "Native WebView error: " .. tostring(st and st.error or "Connection failed")
+				end
+			end)
+			return
+		end
+		if webMode == "stream" then
+			webStreamUsed = true
 			webLoadingLbl.Visible = (webLastSeq == 0)
 			webStatusLbl.Text = "○ Loading " .. url .. " ..."
 			webBoostUntil = os.clock() + 5.0
@@ -8417,8 +8589,11 @@ do
 	end)
 
 	webGui.Destroying:Connect(function()
-		if webLastSeq > 0 then
-			local sid = urlEncode(webSessionId)
+		local sid = urlEncode(webSessionId)
+		if webNativeUsed then
+			task.spawn(function() webHttpJson("/web/native/close?sid=" .. sid) end)
+		end
+		if webStreamUsed or webLastSeq > 0 then
 			task.spawn(function() webHttpJson("/web/close?sid=" .. sid) end)
 		end
 	end)
@@ -8426,25 +8601,45 @@ do
 	CoreCleanup.SetWebHud = function(on)
 		webCloseToken += 1
 		local myCloseTok = webCloseToken
-		setWebOpen(on and true or false)
 		if on then
+			webClosing = false
+			webNativeOpenAfter = os.clock() + 0.38
+			webNativeLastKey = ""
+			setWebOpen(true)
 			webLastSeq = 0
 			task.spawn(function()
-				local hasWV = checkWebViewBridge()
-				if not webGui.Enabled then return end
-				webViewMode = hasWV
+				local hasNative, hasStream = checkWebBridgeCaps()
+				if not webGui.Enabled or webClosing then return end
+				if hasNative then
+					webMode = "native"
+				elseif hasStream then
+					webMode = "stream"
+				else
+					webMode = "text"
+				end
 				applyWebModeUI()
 				if webCurUrl == "" then
 					webNavigate(DEFAULT_BOOKMARKS[1].url, false)
-				elseif hasWV then
+				elseif webMode ~= "text" then
 					webNavigate(webCurUrl, false)
 				end
 			end)
 		else
+			webClosing = true
+			webNativeLastKey = "0"
+			if webNativeUsed or webMode == "native" then
+				sendNativeSync(0, 0, 0, 0, false)
+			end
+			setWebOpen(false)
 			task.delay(15, function()
 				if myCloseTok == webCloseToken and not webGui.Enabled then
 					local sid = urlEncode(webSessionId)
-					task.spawn(function() webHttpJson("/web/close?sid=" .. sid) end)
+					if webNativeUsed then
+						task.spawn(function() webHttpJson("/web/native/close?sid=" .. sid) end)
+					end
+					if webStreamUsed or webLastSeq > 0 then
+						task.spawn(function() webHttpJson("/web/close?sid=" .. sid) end)
+					end
 				end
 			end)
 		end
