@@ -31,11 +31,12 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 17420
 MAX_DURATION_SEC = int(os.environ.get("MAX_DURATION_SEC", "1800"))  # 30 minutes safety cap
 MAX_CACHED_FILES = int(os.environ.get("MAX_CACHED_FILES", "60"))
+CLOUD_CACHE_TTL_SEC = int(os.environ.get("CLOUD_CACHE_TTL_SEC", "180"))
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -348,8 +349,42 @@ class BridgeEngine:
                 continue
         return None
 
+    def cleanup_video(self, raw_id_or_url: str) -> dict:
+        vid = parse_video_id(raw_id_or_url)
+        if not vid:
+            return {"ok": False, "deleted": False, "error": "Invalid YouTube URL or video ID"}
+        if not self.cloud_mode:
+            return {"ok": True, "id": vid, "deleted": False, "reason": "local mode keeps cache"}
+        deleted_any = False
+        lock = self._get_lock(vid)
+        with lock:
+            for ext in (".mp3", ".meta.json", ".jpg"):
+                p = self.cache_dir / f"{vid}{ext}"
+                if p.exists():
+                    try:
+                        p.unlink(missing_ok=True)
+                        deleted_any = True
+                    except Exception:
+                        pass
+            with self._jobs_guard:
+                self._jobs.pop(vid, None)
+        if deleted_any:
+            log(f"Cleaned temp cloud files for {vid}")
+        return {"ok": True, "id": vid, "deleted": deleted_any}
+
     def _prune_cache(self) -> None:
         try:
+            now = time.time()
+            if self.cloud_mode and CLOUD_CACHE_TTL_SEC > 0:
+                for pat in ("*.mp3", "*.meta.json", "*.jpg"):
+                    for p in self.cache_dir.glob(pat):
+                        if p.name == "_yt_cookies.txt":
+                            continue
+                        try:
+                            if (now - p.stat().st_mtime) > CLOUD_CACHE_TTL_SEC:
+                                p.unlink(missing_ok=True)
+                        except Exception:
+                            pass
             mp3s = sorted(
                 self.cache_dir.glob("*.mp3"),
                 key=lambda p: p.stat().st_mtime,
@@ -885,6 +920,7 @@ def make_handler(engine: BridgeEngine):
                         "ytdlp": bool(engine.ytdlp_path),
                         "ffmpeg": bool(engine.ffmpeg_dir),
                         "cookies": bool(engine.cookies_file),
+                        "cloud_ttl": CLOUD_CACHE_TTL_SEC if engine.cloud_mode else 0,
                         "workspace": "" if engine.cloud_mode else str(engine.workspace_dir),
                     },
                 )
@@ -921,27 +957,45 @@ def make_handler(engine: BridgeEngine):
 
             if path == "/audio":
                 raw = (qs.get("id") or qs.get("url") or [""])[0]
-                want_raw = (qs.get("raw") or ["0"])[0] == "1"
+                raw_mode = (qs.get("raw") or ["0"])[0].lower()
                 res = engine.ensure_audio(raw)
                 if not res.get("ok"):
                     self._send_json(400, res)
                     return
-                if want_raw:
+                if raw_mode in ("1", "b64"):
                     vid = res["id"]
                     mp3_path = engine.cache_dir / f"{vid}.mp3"
                     if not mp3_path.is_file():
                         self._send_json(404, {"ok": False, "error": "Cached MP3 missing"})
                         return
                     data = mp3_path.read_bytes()
+                    if raw_mode == "b64":
+                        b64_data = base64.b64encode(data)
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/plain; charset=ascii")
+                        self.send_header("X-File-Size", str(len(data)))
+                        self.send_header("Content-Length", str(len(b64_data)))
+                        self.send_header("Cache-Control", "private, max-age=120")
+                        self._send_cors_headers()
+                        self.end_headers()
+                        self._safe_write(b64_data)
+                        return
                     self.send_response(200)
                     self.send_header("Content-Type", "audio/mpeg")
+                    self.send_header("Content-Disposition", f'attachment; filename="{vid}.mp3"')
                     self.send_header("Content-Length", str(len(data)))
-                    self.send_header("Cache-Control", "public, max-age=3600")
+                    self.send_header("Cache-Control", "private, max-age=120")
                     self._send_cors_headers()
                     self.end_headers()
                     self._safe_write(data)
                     return
                 self._send_json(200, res)
+                return
+
+            if path == "/ack":
+                raw = (qs.get("id") or qs.get("url") or [""])[0]
+                res = engine.cleanup_video(raw)
+                self._send_json(200 if res.get("ok") else 400, res)
                 return
 
             if path == "/thumb":

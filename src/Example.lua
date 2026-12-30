@@ -2363,13 +2363,8 @@ do (function()
 
 		add(overrideUrl)
 		add(cfgUrl)
-		if ipcAliveNow then
-			add(YT_LOCAL_URL)
-			add(cloudUrl)
-		else
-			add(cloudUrl)
-			add(YT_LOCAL_URL)
-		end
+		add(cloudUrl)
+		add(YT_LOCAL_URL)
 		return list
 	end
 
@@ -2840,6 +2835,59 @@ do (function()
 		return true
 	end
 
+	local function isValidMp3Bytes(raw, minSize)
+		if type(raw) ~= "string" or #raw < (minSize or 4096) then return false end
+		if raw:sub(1, 3) == "ID3" then return true end
+		local b1, b2 = string.byte(raw, 1, 2)
+		return b1 == 0xFF and b2 ~= nil and bit32.band(b2, 0xE0) == 0xE0
+	end
+
+	local function isValidLocalMp3(path)
+		if not ytHasFs or type(path) ~= "string" or path == "" then return false end
+		if not isfile(path) then return false end
+		local okR, raw = pcall(readfile, path)
+		if okR and isValidMp3Bytes(raw, 4096) then return true end
+		if ytDelFile then pcall(ytDelFile, path) end
+		return false
+	end
+
+	local b64Lut = nil
+	local function ytBase64Decode(data)
+		if type(data) ~= "string" or #data == 0 then return nil end
+		if not b64Lut then
+			b64Lut = {}
+			local alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+			for i = 1, 64 do b64Lut[string.byte(alpha, i)] = i - 1 end
+		end
+		local cleaned = data:gsub("%s+", "")
+		local len = #cleaned
+		if len == 0 then return nil end
+		local out = (table.create and table.create(math.floor(len * 0.25) + 4)) or {}
+		local n = 0
+		local band, rshift, lshift = bit32.band, bit32.rshift, bit32.lshift
+		local sbyte, schar = string.byte, string.char
+		local i = 1
+		while i <= len do
+			local c1 = b64Lut[sbyte(cleaned, i)]
+			local c2 = b64Lut[sbyte(cleaned, i + 1)]
+			if not c1 or not c2 then break end
+			local b3, b4 = sbyte(cleaned, i + 2), sbyte(cleaned, i + 3)
+			local c3 = b3 and b64Lut[b3] or nil
+			local c4 = b4 and b64Lut[b4] or nil
+			local x = band(lshift(c1, 2) + rshift(c2, 4), 0xFF)
+			n += 1
+			if c3 and c4 then
+				out[n] = schar(x, band(lshift(c2, 4) + rshift(c3, 2), 0xFF), band(lshift(c3, 6) + c4, 0xFF))
+			elseif c3 then
+				out[n] = schar(x, band(lshift(c2, 4) + rshift(c3, 2), 0xFF))
+			else
+				out[n] = schar(x)
+			end
+			i += 4
+		end
+		return table.concat(out)
+	end
+
 	local function playLocalMp3File(relPath, vid, title, artist, duration, token)
 		if token ~= musicPlayToken or BlueSix.Unloaded then return false end
 		if not ytGetAsset then
@@ -2911,8 +2959,8 @@ do (function()
 			end
 		end)
 
-		-- Instant playback if MP3 already cached locally
-		if isfile(relMp3) then
+		-- Instant playback if valid MP3 already cached locally
+		if isValidLocalMp3(relMp3) then
 			local initTitle = customTitle or ("YouTube (" .. vid .. ")")
 			local initArtist = customArtist or "YouTube"
 			playLocalMp3File(relMp3, vid, initTitle, initArtist, customDuration, myToken)
@@ -3071,31 +3119,65 @@ do (function()
 			local finalDur = (res.duration and res.duration ~= "" and res.duration) or customDuration or ""
 			local targetRel = (type(res.relPath) == "string" and res.relPath ~= "" and res.relPath) or relMp3
 
-			-- If bridge runs on a different workspace path / cloud, download MP3 bytes over HTTP
-			if not isfile(targetRel) then
+			-- Always download MP3 into the script runner's local cache when using cloud API or file missing locally
+			if ytBridgeKind == "cloud" or not isValidLocalMp3(targetRel) then
 				if ytBridgeMode == "http" and ytActiveBaseUrl then
-					setStatusText("Downloading MP3...")
+					local dlBase = ytActiveBaseUrl
+					local expMin = math.max(4096, math.floor((tonumber(res.size) or 0) * 0.85))
+					local savedOk = false
+					setStatusText("Downloading MP3 to device...")
 					for tryN = 1, 2 do
 						local rawMp3, code = ytHttp({
-							Url = ytActiveBaseUrl .. "/audio?id=" .. ytUrlEncode(vid) .. "&raw=1",
+							Url = dlBase .. "/audio?id=" .. ytUrlEncode(vid) .. "&raw=1",
 							Method = "GET",
 							Headers = ytBridgeHeaders(false),
 						})
 						if myToken ~= musicPlayToken or BlueSix.Unloaded then return end
-						if code == 200 and type(rawMp3) == "string" and #rawMp3 > 4096 then
-							pcall(writefile, relMp3, rawMp3)
-							targetRel = relMp3
-							break
+						if code == 200 and isValidMp3Bytes(rawMp3, expMin) then
+							local okW = pcall(writefile, relMp3, rawMp3)
+							if okW and isValidLocalMp3(relMp3) then
+								targetRel = relMp3
+								savedOk = true
+								break
+							end
 						end
 						if tryN == 1 then task.wait(0.8) end
+					end
+					if not savedOk then
+						setStatusText("Downloading MP3 (safe mode)...")
+						local b64Body, code = ytHttp({
+							Url = dlBase .. "/audio?id=" .. ytUrlEncode(vid) .. "&raw=b64",
+							Method = "GET",
+							Headers = ytBridgeHeaders(false),
+						})
+						if myToken ~= musicPlayToken or BlueSix.Unloaded then return end
+						if code == 200 and type(b64Body) == "string" and #b64Body > 5000 then
+							local decoded = ytBase64Decode(b64Body)
+							if isValidMp3Bytes(decoded, expMin) then
+								local okW = pcall(writefile, relMp3, decoded)
+								if okW and isValidLocalMp3(relMp3) then
+									targetRel = relMp3
+									savedOk = true
+								end
+							end
+						end
+					end
+					if savedOk and ytBridgeKind == "cloud" then
+						task.spawn(function()
+							ytHttp({
+								Url = dlBase .. "/ack?id=" .. ytUrlEncode(vid),
+								Method = "GET",
+								Headers = ytBridgeHeaders(true),
+							})
+						end)
 					end
 				end
 			end
 
-			if not isfile(targetRel) then
+			if not isValidLocalMp3(targetRel) then
 				CoreCleanup.MusicState.Loading = false
-				CoreCleanup.MusicState.Artist = "Cached MP3 not found in Workspace"
-				BlueSix:Notify({ Title = "YouTube Music", Content = "Could not locate MP3 in executor Workspace", Duration = 4, Sound = "error" })
+				CoreCleanup.MusicState.Artist = "Failed to save MP3 to device"
+				BlueSix:Notify({ Title = "YouTube Music", Content = "Failed to save MP3 to device", Duration = 4, Sound = "error" })
 				if CoreCleanup.OnMusicChanged then pcall(CoreCleanup.OnMusicChanged, CoreCleanup.MusicState) end
 				return
 			end
