@@ -2261,7 +2261,7 @@ do (function()
 	local YT_CACHE_DIR = BlueSix.Folder .. "/yt_cache"
 	local YT_IPC_DIR = BlueSix.Folder .. "/yt_bridge"
 	local YT_CFG_PATH = BlueSix.Folder .. "/yt_config.json"
-	local YT_DEFAULT_CLOUD_URL = ""
+	local YT_DEFAULT_CLOUD_URL = "https://bluesix-yt-bridge.onrender.com"
 	local YT_DEFAULT_API_KEY = ""
 	local YT_LOCAL_URL = "http://127.0.0.1:17420"
 

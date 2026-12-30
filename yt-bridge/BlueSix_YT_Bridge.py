@@ -31,7 +31,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 17420
 MAX_DURATION_SEC = int(os.environ.get("MAX_DURATION_SEC", "1800"))  # 30 minutes safety cap
@@ -465,51 +465,90 @@ class BridgeEngine:
             t_meta = threading.Thread(target=_fetch_meta, daemon=True)
             t_meta.start()
 
-            cmd = [
-                self.ytdlp_path,
-                "--no-playlist",
-                "--no-warnings",
-                "--no-progress",
-                *self._ytdlp_extra_args(),
-                "--match-filter",
-                f"!is_live & duration < {MAX_DURATION_SEC}",
-                "-f",
-                "bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio",
-                "-x",
-                "--audio-format",
-                "mp3",
-                "--audio-quality",
-                "5",
-                "--ffmpeg-location",
-                self.ffmpeg_dir,
-                "--print",
-                "after_move:%(title)s\t%(channel)s\t%(duration)s",
-                "-o",
-                out_tpl,
-                yt_url,
-            ]
+            def _build_dl_cmd(extra_override: list[str] | None = None) -> list[str]:
+                extra = self._ytdlp_extra_args()
+                if extra_override:
+                    # Remove default --extractor-args when retrying with fallback client
+                    if "--extractor-args" in extra_override and "--extractor-args" in extra:
+                        idx = extra.index("--extractor-args")
+                        extra = extra[:idx] + extra[idx + 2 :]
+                    extra = [*extra, *extra_override]
+                return [
+                    self.ytdlp_path,
+                    "--no-playlist",
+                    "--no-warnings",
+                    "--no-progress",
+                    *extra,
+                    "--match-filter",
+                    f"!is_live & duration < {MAX_DURATION_SEC}",
+                    "-f",
+                    "bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio/best",
+                    "-x",
+                    "--audio-format",
+                    "mp3",
+                    "--audio-quality",
+                    "5",
+                    "--ffmpeg-location",
+                    self.ffmpeg_dir,
+                    "--print",
+                    "after_move:%(title)s\t%(channel)s\t%(duration)s",
+                    "-o",
+                    out_tpl,
+                    yt_url,
+                ]
 
-            try:
-                proc = subprocess.run(
-                    cmd,
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=90,
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            attempts: list[list[str] | None] = [None]
+            if not self.extractor_args:
+                attempts.extend(
+                    [
+                        ["--extractor-args", "youtube:player_client=visionos,android,web"],
+                        ["--extractor-args", "youtube:player_client=android_vr,ios,mweb"],
+                        ["--extractor-args", "youtube:player_client=tv_embedded,web_safari"],
+                    ]
                 )
-            except subprocess.TimeoutExpired:
-                self._cleanup_prefix(work_prefix)
-                return {"ok": False, "error": "Download timed out (video may be too long)"}
-            except Exception as exc:
-                self._cleanup_prefix(work_prefix)
-                return {"ok": False, "error": f"yt-dlp execution failed: {exc}"}
+
+            proc = None
+            produced_mp3 = Path(str(work_prefix) + ".mp3")
+            err_txt = ""
+            for att_idx, extra_ov in enumerate(attempts):
+                if att_idx > 0:
+                    self._cleanup_prefix(work_prefix)
+                try:
+                    proc = subprocess.run(
+                        _build_dl_cmd(extra_ov),
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        timeout=90,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
+                except subprocess.TimeoutExpired:
+                    self._cleanup_prefix(work_prefix)
+                    return {"ok": False, "error": "Download timed out (video may be too long)"}
+                except Exception as exc:
+                    self._cleanup_prefix(work_prefix)
+                    return {"ok": False, "error": f"yt-dlp execution failed: {exc}"}
+
+                if proc.returncode == 0 and produced_mp3.is_file() and produced_mp3.stat().st_size >= 4096:
+                    break
+                err_txt = (proc.stderr or proc.stdout or "").strip()
+                if "does not pass filter" in err_txt:
+                    break
+                # Only retry with alternate player clients on format/challenge errors
+                if att_idx + 1 < len(attempts) and (
+                    "Requested format is not available" in err_txt
+                    or "Sign in to confirm" in err_txt
+                    or "not available on this app" in err_txt
+                    or "HTTP Error 403" in err_txt
+                ):
+                    log(f"Retrying {vid} with alternate player client ({att_idx + 1}/{len(attempts) - 1})...")
+                    continue
+                break
 
             t_meta.join(timeout=5)
-            produced_mp3 = Path(str(work_prefix) + ".mp3")
-            if proc.returncode != 0 or not produced_mp3.is_file() or produced_mp3.stat().st_size < 4096:
-                err_txt = (proc.stderr or proc.stdout or "").strip()
+            if proc is None or proc.returncode != 0 or not produced_mp3.is_file() or produced_mp3.stat().st_size < 4096:
+                err_txt = err_txt or ((proc.stderr or proc.stdout or "").strip() if proc else "")
                 self._cleanup_prefix(work_prefix)
                 if "does not pass filter" in err_txt:
                     return {"ok": False, "error": "Livestreams or videos over 30 min are not supported"}

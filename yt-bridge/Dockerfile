@@ -4,14 +4,18 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     YT_CLOUD=1 \
     PORT=7860 \
-    CACHE_DIR=/tmp/bluesix_yt_cache
+    CACHE_DIR=/tmp/bluesix_yt_cache \
+    PATH="/usr/local/bin:${PATH}"
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     ca-certificates \
-    nodejs \
+    curl \
+    unzip \
     && rm -rf /var/lib/apt/lists/* \
-    && pip install --no-cache-dir -U yt-dlp
+    && curl -fsSL https://deno.land/install.sh | DENO_INSTALL=/usr/local sh \
+    && deno --version \
+    && pip install --no-cache-dir -U "yt-dlp[default,curl-cffi]"
 
 RUN useradd -m -u 1000 appuser \
     && mkdir -p /app /tmp/bluesix_yt_cache \
