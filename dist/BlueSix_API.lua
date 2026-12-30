@@ -909,8 +909,9 @@ function Section:AddButton(o, cb)
 	if type(o) == "string" then o = { Name = o, Callback = cb } end
 	o = o or {}
 	local B = { Type = "Button" }
-	local row, title = NewRow(self, o)
+	local row, title, desc = NewRow(self, o)
 	title.Size = UDim2.new(1, -44, 0, title.Size.Y.Offset)
+	if desc then desc.Size = UDim2.new(1, -44, 0, 14) end
 	local arrow = Chevron(row, { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0), Rotation = -90 })
 	row.MouseEnter:Connect(function()
 		Library:PlaySFX("hover", 1.0, 0.7)
@@ -931,8 +932,9 @@ end
 function Section:AddToggle(o)
 	o = o or {}
 	local T = { Type = "Toggle", Value = o.Default == true, Flag = o.Flag }
-	local row, title = NewRow(self, o)
+	local row, title, desc = NewRow(self, o)
 	title.Size = UDim2.new(1, -72, 0, title.Size.Y.Offset)
+	if desc then desc.Size = UDim2.new(1, -72, 0, 14) end
 	local sw = Create("Frame", {
 		Name = "Switch", AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0),
 		Size = UDim2.fromOffset(40, 22), ZIndex = 2, Parent = row,
@@ -996,7 +998,7 @@ function Section:AddSlider(o)
 	local row, title, desc = NewRow(self, o, hasDesc and 64 or 50)
 	title.Position = UDim2.fromOffset(12, 8)
 	title.Size = UDim2.new(1, -110, 0, 16)
-	if desc then desc.Position = UDim2.fromOffset(12, 25) end
+	if desc then desc.Position = UDim2.fromOffset(12, 25); desc.Size = UDim2.new(1, -110, 0, 14) end
 
 	local valueBox = Create("TextBox", {
 		AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 7), Size = UDim2.fromOffset(90, 18),
@@ -1089,8 +1091,9 @@ end
 function Section:AddInput(o)
 	o = o or {}
 	local I = { Type = "Input", Value = tostring(o.Default or ""), Flag = o.Flag }
-	local row, title = NewRow(self, o)
+	local row, title, desc = NewRow(self, o)
 	title.Size = UDim2.new(0.5, -18, 0, title.Size.Y.Offset)
+	if desc then desc.Size = UDim2.new(0.5, -18, 0, 14) end
 	local box = Create("Frame", {
 		AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -6, 0.5, 0), Size = UDim2.new(0.5, 0, 0, 26),
 		BackgroundTransparency = 0.95, ClipsDescendants = true, ZIndex = 2, Parent = row,
@@ -1149,9 +1152,10 @@ function Section:AddDropdown(o)
 	o._PressScale = 0.995
 	local hasDesc = o.Description ~= nil and o.Description ~= ""
 	local baseH = hasDesc and 52 or 38
-	local row, title = NewRow(self, o, baseH)
+	local row, title, desc = NewRow(self, o, baseH)
 	row.ClipsDescendants = true
 	title.Size = UDim2.new(0.5, -12, 0, title.Size.Y.Offset)
+	if desc then desc.Size = UDim2.new(0.5, -12, 0, 14) end
 
 	local valueLbl = Label({
 		AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -32, 0, 0), Size = UDim2.new(0.5, -20, 0, baseH),
@@ -1310,9 +1314,10 @@ function Section:AddColorPicker(o)
 	local hasDesc = o.Description ~= nil and o.Description ~= ""
 	local baseH = hasDesc and 52 or 38
 	local expandedH = baseH + 146
-	local row, title = NewRow(self, o, baseH)
+	local row, title, desc = NewRow(self, o, baseH)
 	row.ClipsDescendants = true
 	title.Size = UDim2.new(1, -126, 0, title.Size.Y.Offset)
+	if desc then desc.Size = UDim2.new(1, -126, 0, 14) end
 
 	local hexLbl = Label({
 		AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -48, 0, 0), Size = UDim2.fromOffset(70, baseH),
@@ -1668,8 +1673,9 @@ function Section:AddKeybind(o)
 		Listening = false,
 		Flag = o.Flag,
 	}
-	local row, title = NewRow(self, o)
+	local row, title, desc = NewRow(self, o)
 	title.Size = UDim2.new(1, -110, 0, title.Size.Y.Offset)
+	if desc then desc.Size = UDim2.new(1, -110, 0, 14) end
 
 	local pill = Create("Frame", {
 		AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0), Size = UDim2.fromOffset(0, 24),
