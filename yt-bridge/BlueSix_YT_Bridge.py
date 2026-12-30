@@ -35,7 +35,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.3.3"
+VERSION = "1.3.4"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 17420
 MAX_DURATION_SEC = int(os.environ.get("MAX_DURATION_SEC", "1800"))  # 30 minutes safety cap
@@ -1377,8 +1377,15 @@ class WebViewEngine:
 
     def navigate(self, url: str, w: int | None = None, h: int | None = None, sid: str = "") -> dict:
         u = (url or "").strip()
+        for _ in range(2):
+            low = u.lower()
+            if low.startswith(("http%3a", "https%3a")) or ("%3a%2f%2f" in low) or ("%253a" in low):
+                u = urllib.parse.unquote(u).strip()
+            else:
+                break
         scheme = urllib.parse.urlparse(u).scheme.lower()
         if scheme not in ("http", "https"):
+            self._wlog(f"/web/nav REJECTED raw={url!r} decoded={u!r}")
             return {"ok": False, "error": "Only http:// and https:// URLs are supported"}
         if not self.available:
             return {"ok": False, "error": "WebView browser unavailable"}
