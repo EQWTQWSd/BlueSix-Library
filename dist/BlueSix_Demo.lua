@@ -11170,6 +11170,7 @@ do
 	local webCloseToken = 0
 	local webScrollAccum = 0
 	local webScrollFlushScheduled = false
+	local webSessionId = tostring(os.time()) .. "_" .. tostring(math.random(10000, 99999))
 
 	local function getViewportTargetSize()
 		local p = webSizePresets[webSizeIdx] or webSizePresets[2]
@@ -11360,6 +11361,8 @@ do
 	webViewHit.BackgroundTransparency = 1
 	webViewHit.Size = UDim2.fromScale(1, 1)
 	webViewHit.ScaleType = Enum.ScaleType.Stretch
+	webViewHit.ImageColor3 = Color3.new(1, 1, 1)
+	webViewHit.ImageTransparency = 0
 	webViewHit.Image = ""
 	webViewHit.ZIndex = 4
 	webViewHit.Parent = webViewWrap
@@ -11506,7 +11509,7 @@ do
 	end
 
 	applyWebState = function(st)
-		if type(st) ~= "table" or not st.ok then return end
+		if type(st) ~= "table" or not st.ok or st.active == false then return end
 		local seq = tonumber(st.seq) or 0
 		if seq > 0 and seq ~= webLastSeq then
 			local asset = loadFrameAsset(st.relPath, seq)
@@ -11648,7 +11651,7 @@ do
 			refreshWebBookmarks()
 			task.spawn(function()
 				local vw, vh = getViewportTargetSize()
-				local st = webHttpJson(string.format("/web/nav?url=%s&w=%d&h=%d", urlEncode(url), vw, vh))
+				local st = webHttpJson(string.format("/web/nav?url=%s&w=%d&h=%d&sid=%s", urlEncode(url), vw, vh, urlEncode(webSessionId)))
 				if mySeq ~= webNavSeq then return end
 				if st and st.ok then
 					applyWebState(st)
@@ -11764,7 +11767,8 @@ do
 
 	webGui.Destroying:Connect(function()
 		if webLastSeq > 0 then
-			task.spawn(function() webHttpJson("/web/close") end)
+			local sid = urlEncode(webSessionId)
+			task.spawn(function() webHttpJson("/web/close?sid=" .. sid) end)
 		end
 	end)
 
@@ -11773,6 +11777,7 @@ do
 		local myCloseTok = webCloseToken
 		setWebOpen(on and true or false)
 		if on then
+			webLastSeq = 0
 			task.spawn(function()
 				local hasWV = checkWebViewBridge()
 				if not webGui.Enabled then return end
@@ -11783,12 +11788,12 @@ do
 				elseif hasWV then
 					webNavigate(webCurUrl, false)
 				end
-				if hasWV then startWebPoll() end
 			end)
 		else
 			task.delay(15, function()
 				if myCloseTok == webCloseToken and not webGui.Enabled then
-					task.spawn(function() webHttpJson("/web/close") end)
+					local sid = urlEncode(webSessionId)
+					task.spawn(function() webHttpJson("/web/close?sid=" .. sid) end)
 				end
 			end)
 		end

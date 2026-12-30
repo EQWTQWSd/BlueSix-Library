@@ -35,7 +35,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.3.1"
+VERSION = "1.3.2"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 17420
 MAX_DURATION_SEC = int(os.environ.get("MAX_DURATION_SEC", "1800"))  # 30 minutes safety cap
@@ -982,6 +982,8 @@ class WebViewEngine:
         self._last_touch = 0.0
         self._last_capture_ts = 0.0
         self._capture_inflight = False
+        self._owner_sid = ""
+        self._last_good_url = ""
         self._stop_idle = threading.Event()
         if self.available:
             threading.Thread(target=self._idle_watcher, daemon=True).start()
@@ -1010,13 +1012,14 @@ class WebViewEngine:
             except Exception:
                 pass
 
-    def _ensure_started(self, w: int | None = None, h: int | None = None) -> bool:
+    def _ensure_started(self, w: int | None = None, h: int | None = None, initial_url: str | None = None) -> bool:
         if not self.available or not self.browser_exe or not self.web_cache_dir or not self.profile_dir:
             return False
         self._last_touch = time.time()
         with self._lifecycle_lock:
             if self._proc is not None and self._proc.poll() is None and self._ws is not None and not self._ws._closed:
                 return True
+            saved_url = self._last_good_url
             self._close_locked()
             if w and h:
                 self._w = max(400, min(int(w), 1280))
@@ -1026,6 +1029,13 @@ class WebViewEngine:
             self._clear_frames()
             self._seq = 0
             self._last_md5 = ""
+
+            launch_url = initial_url if (initial_url and urllib.parse.urlparse(initial_url).scheme.lower() in ("http", "https")) else (saved_url if (saved_url and urllib.parse.urlparse(saved_url).scheme.lower() in ("http", "https")) else "about:blank")
+            if launch_url != "about:blank":
+                with self._state_lock:
+                    self._url = launch_url
+                    self._last_good_url = launch_url
+                    self._loading = True
 
             port = self._pick_free_port()
             args = [
@@ -1044,7 +1054,7 @@ class WebViewEngine:
                 "--hide-scrollbars",
                 f"--window-size={self._w},{self._h}",
                 "--lang=th-TH",
-                "about:blank",
+                launch_url,
             ]
             log(f"Starting WebView ({Path(self.browser_exe).name}, port {port}, {self._w}x{self._h})...")
             self._proc = subprocess.Popen(
@@ -1163,6 +1173,8 @@ class WebViewEngine:
         if not self.web_cache_dir or len(raw_jpeg) < 256:
             return
         with self._state_lock:
+            if self._url in ("", "about:blank"):
+                return
             if from_screencast and self._loading and len(raw_jpeg) < 2600 and self._seq > 0:
                 return
             digest = hashlib.md5(raw_jpeg).hexdigest()
@@ -1302,16 +1314,11 @@ class WebViewEngine:
             running = self._proc is not None and self._proc.poll() is None and self._ws is not None and not self._ws._closed
             seq = self._seq
             now = time.time()
-            if running:
-                if live and (now - self._last_capture_ts) >= 0.35:
+            if running and self._url not in ("", "about:blank"):
+                if live and (now - self._last_capture_ts) >= 0.45:
                     need_cap = True
-                elif (not live) and (not self._loading) and seq > 0 and self.web_cache_dir and (now - self._last_capture_ts) >= 0.8:
-                    fp = self.web_cache_dir / f"f_{seq}.jpg"
-                    try:
-                        if fp.is_file() and fp.stat().st_size < 2600:
-                            need_cap = True
-                    except Exception:
-                        pass
+                elif (not live) and (not self._loading) and seq == 0 and (now - self._last_capture_ts) >= 0.8:
+                    need_cap = True
             res = {
                 "ok": True,
                 "available": self.available,
@@ -1345,23 +1352,34 @@ class WebViewEngine:
                 return None
         return None
 
-    def navigate(self, url: str, w: int | None = None, h: int | None = None) -> dict:
+    def navigate(self, url: str, w: int | None = None, h: int | None = None, sid: str = "") -> dict:
         u = (url or "").strip()
         scheme = urllib.parse.urlparse(u).scheme.lower()
         if scheme not in ("http", "https"):
             return {"ok": False, "error": "Only http:// and https:// URLs are supported"}
-        if not self._ensure_started(w, h):
-            return {"ok": False, "error": "WebView browser unavailable"}
-        if w and h and (abs(int(w) - self._w) >= 8 or abs(int(h) - self._h) >= 8):
-            self.resize(w, h)
-        before_seq = self._seq
         with self._state_lock:
-            self._url = u
-            self._loading = True
-        self._cdp_call("Page.navigate", {"url": u}, timeout=10.0)
-        deadline = time.time() + 2.2
+            self._last_good_url = u
+            if sid:
+                self._owner_sid = sid
+            was_running = self._proc is not None and self._proc.poll() is None and self._ws is not None and not self._ws._closed
+        if not self._ensure_started(w, h, initial_url=u):
+            return {"ok": False, "error": "WebView browser unavailable"}
+        if sid:
+            with self._state_lock:
+                self._owner_sid = sid
+        if was_running:
+            if w and h and (abs(int(w) - self._w) >= 8 or abs(int(h) - self._h) >= 8):
+                self.resize(w, h)
+            with self._state_lock:
+                self._url = u
+                self._loading = True
+            self._cdp_call("Page.navigate", {"url": u}, timeout=10.0)
+        deadline = time.time() + 2.5
         while time.time() < deadline:
-            if not self._loading:
+            with self._state_lock:
+                done = not self._loading
+                seq_now = self._seq
+            if done and seq_now > 0:
                 break
             time.sleep(0.08)
         self._capture_fallback()
@@ -1518,10 +1536,17 @@ class WebViewEngine:
         with self._state_lock:
             self._seq = 0
             self._last_md5 = ""
+            self._url = ""
+            self._title = ""
             self._loading = False
+            self._can_back = False
+            self._can_fwd = False
+            self._owner_sid = ""
 
-    def close(self) -> dict:
+    def close(self, sid: str = "") -> dict:
         with self._lifecycle_lock:
+            if sid and self._owner_sid and sid != self._owner_sid:
+                return {"ok": True, "closed": False, "reason": "stale session"}
             if self._ws is not None and not self._ws._closed:
                 try:
                     self._cdp_send_nowait("Page.stopScreencast", {})
@@ -1783,7 +1808,8 @@ def make_handler(engine: BridgeEngine):
                     u = (qs.get("url") or [""])[0]
                     w = int((qs.get("w") or ["0"])[0] or "0") or None
                     h = int((qs.get("h") or ["0"])[0] or "0") or None
-                    res = wv.navigate(u, w, h)
+                    sid = (qs.get("sid") or [""])[0]
+                    res = wv.navigate(u, w, h, sid=sid)
                     self._send_json(200 if res.get("ok") else 400, res)
                     return
                 if path == "/web/back":
@@ -1837,7 +1863,8 @@ def make_handler(engine: BridgeEngine):
                     self._safe_write(data)
                     return
                 if path == "/web/close":
-                    self._send_json(200, wv.close())
+                    sid = (qs.get("sid") or [""])[0]
+                    self._send_json(200, wv.close(sid=sid))
                     return
                 self._send_json(404, {"ok": False, "error": "Unknown /web endpoint"})
                 return
