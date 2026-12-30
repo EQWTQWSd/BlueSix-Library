@@ -2545,21 +2545,25 @@ do (function()
 		return nil, "Bridge request timed out"
 	end
 
-	local function bridgeHttpGet(base, endpoint, queryStr)
+	local function bridgeHttpGetRaw(base, endpoint, queryStr)
 		local url = base .. endpoint .. (queryStr and ("?" .. queryStr) or "")
 		local body, code, err = ytHttp({
 			Url = url,
 			Method = "GET",
 			Headers = ytBridgeHeaders(true),
 		})
-		if type(body) == "string" and #body > 0 then
-			local d = ytJsonDecode(body)
-			if type(d) == "table" then
-				if d.ok then return d, nil, true end
-				return nil, tostring(d.error or err or ("HTTP " .. tostring(code))), true
-			end
+		local d = (type(body) == "string" and #body > 0) and ytJsonDecode(body) or nil
+		if type(d) ~= "table" then d = nil end
+		return d, tonumber(code) or 0, tostring(err or "Bridge HTTP error")
+	end
+
+	local function bridgeHttpGet(base, endpoint, queryStr)
+		local d, code, err = bridgeHttpGetRaw(base, endpoint, queryStr)
+		if d then
+			if d.ok then return d, nil, true end
+			return nil, tostring(d.error or err or ("HTTP " .. tostring(code))), true
 		end
-		return nil, tostring(err or "Bridge HTTP error"), false
+		return nil, err, false
 	end
 
 	local function bridgeRequest(endpoint, queryStr, ipcPayload, timeoutSec)
@@ -2939,6 +2943,14 @@ do (function()
 		BlueSix:Notify({ Title = "YouTube Music", Content = "Loading audio: " .. tostring(CoreCleanup.MusicState.Title), Duration = 2.5 })
 
 		task.spawn(function()
+			local function setStatusText(txt)
+				if myToken ~= musicPlayToken or BlueSix.Unloaded then return end
+				CoreCleanup.MusicState.Artist = txt
+				if CoreCleanup.OnMusicChanged then
+					pcall(CoreCleanup.OnMusicChanged, CoreCleanup.MusicState, true)
+				end
+			end
+
 			-- Resolve oEmbed title quickly if user pasted a raw URL
 			if not customTitle or customTitle == ("YouTube (" .. vid .. ")") then
 				local t, a = fetchYTOEmbed(vid)
@@ -2946,17 +2958,93 @@ do (function()
 					customTitle = t
 					customArtist = customArtist or a
 					CoreCleanup.MusicState.Title = t
-					if CoreCleanup.OnMusicChanged then pcall(CoreCleanup.OnMusicChanged, CoreCleanup.MusicState) end
+					if CoreCleanup.OnMusicChanged then pcall(CoreCleanup.OnMusicChanged, CoreCleanup.MusicState, true) end
 				end
 			end
 
-			local res, err = bridgeRequest(
-				"/audio",
-				"id=" .. ytUrlEncode(vid),
-				{ action = "audio", id = vid },
-				75
-			)
-			if myToken ~= musicPlayToken or BlueSix.Unloaded then return end
+			local function fetchAudioAsync()
+				local okB = checkYTBridge(false)
+				if not okB then okB = checkYTBridge(true) end
+				if not okB then return nil, "YT Bridge offline" end
+
+				if ytBridgeMode == "http" and ytActiveBaseUrl then
+					local base = ytActiveBaseUrl
+					local kindLbl = (ytBridgeKind == "cloud") and "Cloud" or "Local"
+					setStatusText(kindLbl .. ": preparing...")
+					local d, code, rawErr = bridgeHttpGetRaw(base, "/prepare", "id=" .. ytUrlEncode(vid))
+					if code == 404 then
+						return bridgeRequest("/audio", "id=" .. ytUrlEncode(vid), { action = "audio", id = vid }, 90)
+					end
+					if not d then
+						local prevBase = base
+						local okRetry = checkYTBridge(true)
+						if okRetry then
+							if ytBridgeMode == "http" and ytActiveBaseUrl and ytActiveBaseUrl ~= prevBase then
+								base = ytActiveBaseUrl
+								kindLbl = (ytBridgeKind == "cloud") and "Cloud" or "Local"
+								setStatusText(kindLbl .. ": retrying...")
+								d, code, rawErr = bridgeHttpGetRaw(base, "/prepare", "id=" .. ytUrlEncode(vid))
+								if code == 404 then
+									return bridgeRequest("/audio", "id=" .. ytUrlEncode(vid), { action = "audio", id = vid }, 90)
+								end
+							elseif ytBridgeMode == "ipc" then
+								setStatusText("Local IPC: downloading...")
+								return ipcCall({ action = "audio", id = vid }, 90)
+							end
+						end
+					end
+					if not d then
+						return nil, tostring(rawErr or "Bridge HTTP error")
+					end
+					if d.ok and d.status ~= "processing" then
+						return d, nil
+					end
+					if d.status == "error" or (d.ok == false) then
+						return nil, tostring(d.error or rawErr or "YouTube conversion failed")
+					end
+
+					local pollDeadline = os.clock() + 120
+					local glitches = 0
+					local startedAt = os.clock()
+					while os.clock() < pollDeadline do
+						if myToken ~= musicPlayToken or BlueSix.Unloaded then
+							return nil, "cancelled"
+						end
+						local el = math.max(0, math.floor(os.clock() - startedAt))
+						local stLabel = tostring(d.stage or "downloading")
+						setStatusText(string.format("%s: %s... (%ds)", kindLbl, stLabel, el))
+						task.wait(1.5)
+						if myToken ~= musicPlayToken or BlueSix.Unloaded then
+							return nil, "cancelled"
+						end
+						local st, _, stErr = bridgeHttpGetRaw(base, "/status", "id=" .. ytUrlEncode(vid))
+						if type(st) == "table" then
+							glitches = 0
+							d = st
+							if st.status == "ready" and st.ok then
+								return st, nil
+							elseif st.status == "error" or st.ok == false then
+								return nil, tostring(st.error or stErr or "YouTube conversion failed")
+							elseif st.status == "idle" then
+								return nil, "Bridge restarted while loading"
+							end
+						else
+							glitches += 1
+							if glitches >= 3 then
+								return nil, tostring(stErr or "Lost connection to bridge")
+							end
+						end
+					end
+					return nil, "Timed out loading YouTube audio (120s)"
+				elseif ytBridgeMode == "ipc" then
+					setStatusText("Local IPC: downloading...")
+					return ipcCall({ action = "audio", id = vid }, 90)
+				end
+				return nil, "YT Bridge offline"
+			end
+
+			local res, err = fetchAudioAsync()
+			if myToken ~= musicPlayToken or BlueSix.Unloaded or err == "cancelled" then return end
 
 			if type(res) ~= "table" or not res.ok then
 				CoreCleanup.MusicState.Loading = false
@@ -2986,15 +3074,20 @@ do (function()
 			-- If bridge runs on a different workspace path / cloud, download MP3 bytes over HTTP
 			if not isfile(targetRel) then
 				if ytBridgeMode == "http" and ytActiveBaseUrl then
-					local rawMp3, code = ytHttp({
-						Url = ytActiveBaseUrl .. "/audio?id=" .. ytUrlEncode(vid) .. "&raw=1",
-						Method = "GET",
-						Headers = ytBridgeHeaders(false),
-					})
-					if myToken ~= musicPlayToken or BlueSix.Unloaded then return end
-					if code == 200 and type(rawMp3) == "string" and #rawMp3 > 4096 then
-						pcall(writefile, relMp3, rawMp3)
-						targetRel = relMp3
+					setStatusText("Downloading MP3...")
+					for tryN = 1, 2 do
+						local rawMp3, code = ytHttp({
+							Url = ytActiveBaseUrl .. "/audio?id=" .. ytUrlEncode(vid) .. "&raw=1",
+							Method = "GET",
+							Headers = ytBridgeHeaders(false),
+						})
+						if myToken ~= musicPlayToken or BlueSix.Unloaded then return end
+						if code == 200 and type(rawMp3) == "string" and #rawMp3 > 4096 then
+							pcall(writefile, relMp3, rawMp3)
+							targetRel = relMp3
+							break
+						end
+						if tryN == 1 then task.wait(0.8) end
 					end
 				end
 			end
@@ -7235,12 +7328,13 @@ do
 		if enter then handleSmartInput(mInput.Text) end
 	end)
 
-	CoreCleanup.OnMusicChanged = function(st)
+	CoreCleanup.OnMusicChanged = function(st, statusOnly)
 		if not st then return end
 		local idStr = tostring(st.Id or "")
 		local src = tostring(st.Source or "roblox")
 		mTitle.Text = tostring(st.Title or "No track playing")
 		mArtist.Text = tostring(st.Artist or "")
+		if statusOnly then return end
 		if src == "youtube" and idStr ~= "" then
 			local cached = CoreCleanup.GetYTThumb and CoreCleanup.GetYTThumb(idStr, function(asset)
 				if CoreCleanup.MusicState and CoreCleanup.MusicState.Source == "youtube" and tostring(CoreCleanup.MusicState.Id) == idStr then

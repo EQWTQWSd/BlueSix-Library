@@ -31,7 +31,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.1.1"
+VERSION = "1.2.0"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 17420
 MAX_DURATION_SEC = int(os.environ.get("MAX_DURATION_SEC", "1800"))  # 30 minutes safety cap
@@ -284,6 +284,26 @@ class BridgeEngine:
         self.ffmpeg_dir = detect_ffmpeg_dir()
         self._locks_guard = threading.Lock()
         self._vid_locks: dict[str, threading.Lock] = {}
+        self._jobs_guard = threading.Lock()
+        self._jobs: dict[str, dict] = {}
+
+    def _set_job(self, video_id: str, **fields) -> dict:
+        now = time.time()
+        with self._jobs_guard:
+            job = self._jobs.get(video_id)
+            if job is None:
+                job = {
+                    "status": "idle",
+                    "stage": "",
+                    "started": now,
+                    "updated": now,
+                    "result": None,
+                    "error": None,
+                }
+                self._jobs[video_id] = job
+            job.update(fields)
+            job["updated"] = now
+            return dict(job)
 
     def _ytdlp_extra_args(self) -> list[str]:
         extra: list[str] = []
@@ -433,7 +453,7 @@ class BridgeEngine:
                 if not meta.get("title"):
                     meta = yt_oembed_info(vid)
                 thumb_rel = self.ensure_thumb(vid)
-                return {
+                res = {
                     "ok": True,
                     "cached": True,
                     "id": vid,
@@ -444,15 +464,22 @@ class BridgeEngine:
                     "thumbRelPath": thumb_rel or "",
                     "size": mp3_path.stat().st_size,
                 }
+                self._set_job(vid, status="ready", stage="ready", result=res, error=None)
+                return res
 
             if not self.ytdlp_path:
-                return {"ok": False, "error": "yt-dlp not found on system PATH"}
+                err_msg = "yt-dlp not found on system PATH"
+                self._set_job(vid, status="error", stage="error", error=err_msg)
+                return {"ok": False, "error": err_msg}
             if not self.ffmpeg_dir:
-                return {"ok": False, "error": "ffmpeg not found on system PATH"}
+                err_msg = "ffmpeg not found on system PATH"
+                self._set_job(vid, status="error", stage="error", error=err_msg)
+                return {"ok": False, "error": err_msg}
 
             # 2. Download & transcode to MP3 via yt-dlp + ffmpeg
             t0 = time.perf_counter()
             log(f"Downloading audio for {vid} ...")
+            self._set_job(vid, status="processing", stage="starting", started=time.time(), result=None, error=None)
             work_prefix = self.cache_dir / f"_dl_{vid}_{int(time.time() * 1000)}"
             out_tpl = str(work_prefix) + ".%(ext)s"
             yt_url = f"https://www.youtube.com/watch?v={vid}"
@@ -478,16 +505,22 @@ class BridgeEngine:
                     "--no-playlist",
                     "--no-warnings",
                     "--no-progress",
+                    "--socket-timeout",
+                    "15",
+                    "--retries",
+                    "2",
+                    "--fragment-retries",
+                    "2",
                     *extra,
                     "--match-filter",
                     f"!is_live & duration < {MAX_DURATION_SEC}",
                     "-f",
-                    "bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio/best",
+                    "bestaudio[abr<=160][ext=m4a]/bestaudio[abr<=160]/bestaudio[ext=m4a]/bestaudio/best",
                     "-x",
                     "--audio-format",
                     "mp3",
-                    "--audio-quality",
-                    "5",
+                    "--postprocessor-args",
+                    "ExtractAudio+ffmpeg_o:-c:a libmp3lame -b:a 128k -compression_level 9",
                     "--ffmpeg-location",
                     self.ffmpeg_dir,
                     "--print",
@@ -497,22 +530,26 @@ class BridgeEngine:
                     yt_url,
                 ]
 
-            attempts: list[list[str] | None] = [None]
-            if not self.extractor_args:
-                attempts.extend(
-                    [
-                        ["--extractor-args", "youtube:player_client=visionos,android,web"],
-                        ["--extractor-args", "youtube:player_client=android_vr,ios,mweb"],
-                        ["--extractor-args", "youtube:player_client=tv_embedded,web_safari"],
-                    ]
-                )
+            if self.extractor_args:
+                attempts: list[tuple[list[str] | None, int, str]] = [
+                    (None, 65, "downloading"),
+                ]
+            else:
+                attempts = [
+                    (["--extractor-args", "youtube:player_client=visionos,android_vr"], 45, "downloading (fast)"),
+                    (None, 65, "downloading (web)"),
+                    (["--extractor-args", "youtube:player_client=tv_embedded,web_safari"], 45, "downloading (fallback)"),
+                ]
 
             proc = None
             produced_mp3 = Path(str(work_prefix) + ".mp3")
             err_txt = ""
-            for att_idx, extra_ov in enumerate(attempts):
+            timed_out_last = False
+            for att_idx, (extra_ov, att_timeout, stage_label) in enumerate(attempts):
                 if att_idx > 0:
                     self._cleanup_prefix(work_prefix)
+                self._set_job(vid, status="processing", stage=stage_label)
+                timed_out_last = False
                 try:
                     proc = subprocess.run(
                         _build_dl_cmd(extra_ov),
@@ -520,19 +557,28 @@ class BridgeEngine:
                         text=True,
                         encoding="utf-8",
                         errors="replace",
-                        timeout=90,
+                        timeout=att_timeout,
                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                     )
                 except subprocess.TimeoutExpired:
                     self._cleanup_prefix(work_prefix)
-                    return {"ok": False, "error": "Download timed out (video may be too long)"}
+                    proc = None
+                    timed_out_last = True
+                    if att_idx + 1 < len(attempts):
+                        log(f"Attempt {att_idx + 1} timed out for {vid} ({stage_label}), trying next client...")
+                        continue
+                    err_msg = "Download timed out (video may be too long)"
+                    self._set_job(vid, status="error", stage="error", error=err_msg)
+                    return {"ok": False, "error": err_msg}
                 except Exception as exc:
                     self._cleanup_prefix(work_prefix)
-                    return {"ok": False, "error": f"yt-dlp execution failed: {exc}"}
+                    err_msg = f"yt-dlp execution failed: {exc}"
+                    self._set_job(vid, status="error", stage="error", error=err_msg)
+                    return {"ok": False, "error": err_msg}
 
                 if proc.returncode == 0 and produced_mp3.is_file() and produced_mp3.stat().st_size >= 4096:
                     break
-                err_txt = (proc.stderr or proc.stdout or "").strip()
+                err_txt = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip()
                 if "does not pass filter" in err_txt:
                     break
                 # Only retry with alternate player clients on format/challenge errors
@@ -548,12 +594,23 @@ class BridgeEngine:
 
             t_meta.join(timeout=5)
             if proc is None or proc.returncode != 0 or not produced_mp3.is_file() or produced_mp3.stat().st_size < 4096:
-                err_txt = err_txt or ((proc.stderr or proc.stdout or "").strip() if proc else "")
+                if proc is not None:
+                    err_txt = err_txt or ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip()
                 self._cleanup_prefix(work_prefix)
-                if "does not pass filter" in err_txt:
-                    return {"ok": False, "error": "Livestreams or videos over 30 min are not supported"}
+                if "does not pass filter" in err_txt or (
+                    proc is not None and proc.returncode == 0 and not produced_mp3.is_file() and not glob.glob(str(work_prefix) + ".*")
+                ):
+                    err_msg = "Livestreams or videos over 30 min are not supported"
+                    self._set_job(vid, status="error", stage="error", error=err_msg)
+                    return {"ok": False, "error": err_msg}
+                if timed_out_last:
+                    err_msg = "Download timed out (video may be too long)"
+                    self._set_job(vid, status="error", stage="error", error=err_msg)
+                    return {"ok": False, "error": err_msg}
                 log(f"Download failed for {vid}: {err_txt[:220]}")
-                return {"ok": False, "error": err_txt[:200] or "Failed to convert YouTube audio"}
+                err_msg = err_txt[:200] or "Failed to convert YouTube audio"
+                self._set_job(vid, status="error", stage="error", error=err_msg)
+                return {"ok": False, "error": err_msg}
 
             # Atomic move into final cache file
             os.replace(produced_mp3, mp3_path)
@@ -593,7 +650,7 @@ class BridgeEngine:
             elapsed = time.perf_counter() - t0
             size = mp3_path.stat().st_size
             log(f"Ready: {vid} ({size // 1024} KB in {elapsed:.1f}s) - {title}")
-            return {
+            res = {
                 "ok": True,
                 "cached": False,
                 "id": vid,
@@ -604,6 +661,86 @@ class BridgeEngine:
                 "thumbRelPath": thumb_rel or "",
                 "size": size,
             }
+            self._set_job(vid, status="ready", stage="ready", result=res, error=None)
+            return res
+
+    def get_job_status(self, raw_id_or_url: str) -> dict:
+        vid = parse_video_id(raw_id_or_url)
+        if not vid:
+            return {"ok": False, "status": "error", "error": "Invalid YouTube URL or video ID"}
+        mp3_path = self.cache_dir / f"{vid}.mp3"
+        if mp3_path.is_file() and mp3_path.stat().st_size > 4096:
+            res = self.ensure_audio(vid)
+            res["status"] = "ready"
+            return res
+        with self._jobs_guard:
+            job = dict(self._jobs.get(vid) or {})
+        if not job:
+            return {"ok": True, "status": "idle", "id": vid}
+        status = job.get("status", "idle")
+        started = float(job.get("started") or time.time())
+        elapsed = max(0, int(time.time() - started))
+        if status == "processing" and elapsed < 180:
+            return {
+                "ok": True,
+                "status": "processing",
+                "id": vid,
+                "stage": job.get("stage") or "downloading",
+                "elapsed": elapsed,
+            }
+        if status == "error":
+            return {
+                "ok": False,
+                "status": "error",
+                "id": vid,
+                "error": job.get("error") or "Conversion failed",
+            }
+        return {"ok": True, "status": "idle", "id": vid}
+
+    def start_prepare(self, raw_id_or_url: str) -> tuple[int, dict]:
+        vid = parse_video_id(raw_id_or_url)
+        if not vid:
+            return 400, {"ok": False, "status": "error", "error": "Invalid YouTube URL or video ID"}
+        mp3_path = self.cache_dir / f"{vid}.mp3"
+        if mp3_path.is_file() and mp3_path.stat().st_size > 4096:
+            res = self.ensure_audio(vid)
+            res["status"] = "ready"
+            return 200, res
+        now = time.time()
+        with self._jobs_guard:
+            job = self._jobs.get(vid)
+            if job and job.get("status") == "processing" and (now - float(job.get("started") or now)) < 180:
+                elapsed = max(0, int(now - float(job.get("started") or now)))
+                return 202, {
+                    "ok": True,
+                    "status": "processing",
+                    "id": vid,
+                    "stage": job.get("stage") or "downloading",
+                    "elapsed": elapsed,
+                }
+            self._jobs[vid] = {
+                "status": "processing",
+                "stage": "starting",
+                "started": now,
+                "updated": now,
+                "result": None,
+                "error": None,
+            }
+
+        def _bg() -> None:
+            try:
+                self.ensure_audio(vid)
+            except Exception as exc:
+                self._set_job(vid, status="error", stage="error", error=str(exc)[:200])
+
+        threading.Thread(target=_bg, daemon=True).start()
+        return 202, {
+            "ok": True,
+            "status": "processing",
+            "id": vid,
+            "stage": "starting",
+            "elapsed": 0,
+        }
 
     def _cleanup_prefix(self, prefix: Path) -> None:
         for p in glob.glob(str(prefix) + ".*"):
@@ -768,6 +905,18 @@ def make_handler(engine: BridgeEngine):
                 raw = (qs.get("id") or qs.get("url") or [""])[0]
                 res = engine.info(raw)
                 self._send_json(200 if res.get("ok") else 400, res)
+                return
+
+            if path == "/prepare":
+                raw = (qs.get("id") or qs.get("url") or [""])[0]
+                code, res = engine.start_prepare(raw)
+                self._send_json(code, res)
+                return
+
+            if path == "/status":
+                raw = (qs.get("id") or qs.get("url") or [""])[0]
+                res = engine.get_job_status(raw)
+                self._send_json(200, res)
                 return
 
             if path == "/audio":
