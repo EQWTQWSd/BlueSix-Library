@@ -3010,6 +3010,57 @@ do (function()
 				end
 			end
 
+			local function runPreparePoll(base, kindLbl)
+				setStatusText(kindLbl .. ": preparing...")
+				local d, code, rawErr = bridgeHttpGetRaw(base, "/prepare", "id=" .. ytUrlEncode(vid))
+				if code == 404 then
+					return bridgeRequest("/audio", "id=" .. ytUrlEncode(vid), { action = "audio", id = vid }, 90)
+				end
+				if not d then
+					return nil, tostring(rawErr or "Bridge HTTP error"), true
+				end
+				if d.ok and d.status ~= "processing" then
+					return d, nil
+				end
+				if d.status == "error" or (d.ok == false) then
+					return nil, tostring(d.error or rawErr or "YouTube conversion failed")
+				end
+
+				local pollDeadline = os.clock() + 120
+				local glitches = 0
+				local startedAt = os.clock()
+				while os.clock() < pollDeadline do
+					if myToken ~= musicPlayToken or BlueSix.Unloaded then
+						return nil, "cancelled"
+					end
+					local el = math.max(0, math.floor(os.clock() - startedAt))
+					local stLabel = tostring(d.stage or "downloading")
+					setStatusText(string.format("%s: %s... (%ds)", kindLbl, stLabel, el))
+					task.wait(1.5)
+					if myToken ~= musicPlayToken or BlueSix.Unloaded then
+						return nil, "cancelled"
+					end
+					local st, _, stErr = bridgeHttpGetRaw(base, "/status", "id=" .. ytUrlEncode(vid))
+					if type(st) == "table" then
+						glitches = 0
+						d = st
+						if st.status == "ready" and st.ok then
+							return st, nil
+						elseif st.status == "error" or st.ok == false then
+							return nil, tostring(st.error or stErr or "YouTube conversion failed")
+						elseif st.status == "idle" then
+							return nil, "Bridge restarted while loading"
+						end
+					else
+						glitches += 1
+						if glitches >= 3 then
+							return nil, tostring(stErr or "Lost connection to bridge"), true
+						end
+					end
+				end
+				return nil, "Timed out loading YouTube audio (120s)"
+			end
+
 			local function fetchAudioAsync()
 				local okB = checkYTBridge(false)
 				if not okB then okB = checkYTBridge(true) end
@@ -3017,73 +3068,49 @@ do (function()
 
 				if ytBridgeMode == "http" and ytActiveBaseUrl then
 					local base = ytActiveBaseUrl
-					local kindLbl = (ytBridgeKind == "cloud") and "Cloud" or "Local"
-					setStatusText(kindLbl .. ": preparing...")
-					local d, code, rawErr = bridgeHttpGetRaw(base, "/prepare", "id=" .. ytUrlEncode(vid))
-					if code == 404 then
-						return bridgeRequest("/audio", "id=" .. ytUrlEncode(vid), { action = "audio", id = vid }, 90)
+					local isCloud = (ytBridgeKind == "cloud")
+					local kindLbl = isCloud and "Cloud" or "Local"
+					local r, e, connFailed = runPreparePoll(base, kindLbl)
+					if r or e == "cancelled" then
+						return r, e
 					end
-					if not d then
-						local prevBase = base
+					if connFailed then
 						local okRetry = checkYTBridge(true)
 						if okRetry then
-							if ytBridgeMode == "http" and ytActiveBaseUrl and ytActiveBaseUrl ~= prevBase then
-								base = ytActiveBaseUrl
-								kindLbl = (ytBridgeKind == "cloud") and "Cloud" or "Local"
-								setStatusText(kindLbl .. ": retrying...")
-								d, code, rawErr = bridgeHttpGetRaw(base, "/prepare", "id=" .. ytUrlEncode(vid))
-								if code == 404 then
-									return bridgeRequest("/audio", "id=" .. ytUrlEncode(vid), { action = "audio", id = vid }, 90)
-								end
+							if ytBridgeMode == "http" and ytActiveBaseUrl and ytActiveBaseUrl ~= base then
+								local r2, e2 = runPreparePoll(ytActiveBaseUrl, (ytBridgeKind == "cloud") and "Cloud" or "Local")
+								if r2 or e2 == "cancelled" then return r2, e2 end
+								e = e2 or e
 							elseif ytBridgeMode == "ipc" then
 								setStatusText("Local IPC: downloading...")
 								return ipcCall({ action = "audio", id = vid }, 90)
 							end
 						end
 					end
-					if not d then
-						return nil, tostring(rawErr or "Bridge HTTP error")
-					end
-					if d.ok and d.status ~= "processing" then
-						return d, nil
-					end
-					if d.status == "error" or (d.ok == false) then
-						return nil, tostring(d.error or rawErr or "YouTube conversion failed")
-					end
-
-					local pollDeadline = os.clock() + 120
-					local glitches = 0
-					local startedAt = os.clock()
-					while os.clock() < pollDeadline do
-						if myToken ~= musicPlayToken or BlueSix.Unloaded then
-							return nil, "cancelled"
-						end
-						local el = math.max(0, math.floor(os.clock() - startedAt))
-						local stLabel = tostring(d.stage or "downloading")
-						setStatusText(string.format("%s: %s... (%ds)", kindLbl, stLabel, el))
-						task.wait(1.5)
-						if myToken ~= musicPlayToken or BlueSix.Unloaded then
-							return nil, "cancelled"
-						end
-						local st, _, stErr = bridgeHttpGetRaw(base, "/status", "id=" .. ytUrlEncode(vid))
-						if type(st) == "table" then
-							glitches = 0
-							d = st
-							if st.status == "ready" and st.ok then
-								return st, nil
-							elseif st.status == "error" or st.ok == false then
-								return nil, tostring(st.error or stErr or "YouTube conversion failed")
-							elseif st.status == "idle" then
-								return nil, "Bridge restarted while loading"
-							end
-						else
-							glitches += 1
-							if glitches >= 3 then
-								return nil, tostring(stErr or "Lost connection to bridge")
-							end
+					if isCloud and base ~= YT_LOCAL_URL then
+						local hBody, hCode = ytHttp({
+							Url = YT_LOCAL_URL .. "/health",
+							Method = "GET",
+							Headers = ytBridgeHeaders(true),
+						})
+						local hData = (hCode == 200 and type(hBody) == "string") and ytJsonDecode(hBody) or nil
+						if type(hData) == "table" and hData.ok then
+							ytBridgeMode = "http"
+							ytActiveBaseUrl = YT_LOCAL_URL
+							ytBridgeKind = "local"
+							setStatusText("Cloud blocked, trying Local...")
+							local rLoc, eLoc = runPreparePoll(YT_LOCAL_URL, "Local")
+							if rLoc or eLoc == "cancelled" then return rLoc, eLoc end
+							return nil, eLoc or e
+						elseif isIpcAlive() then
+							ytBridgeMode = "ipc"
+							ytActiveBaseUrl = nil
+							ytBridgeKind = "ipc"
+							setStatusText("Cloud blocked, trying Local IPC...")
+							return ipcCall({ action = "audio", id = vid }, 90)
 						end
 					end
-					return nil, "Timed out loading YouTube audio (120s)"
+					return nil, e
 				elseif ytBridgeMode == "ipc" then
 					setStatusText("Local IPC: downloading...")
 					return ipcCall({ action = "audio", id = vid }, 90)
@@ -3105,6 +3132,10 @@ do (function()
 						Duration = 5,
 						Sound = "error",
 					})
+				elseif errMsg:find("Sign in to confirm", 1, true) then
+					local hint = "YouTube requires YT_COOKIES_B64 on Render (or Local Bridge)"
+					CoreCleanup.MusicState.Artist = hint
+					BlueSix:Notify({ Title = "YouTube Music", Content = hint, Duration = 5, Sound = "error" })
 				else
 					CoreCleanup.MusicState.Artist = "YouTube error: " .. errMsg:sub(1, 48)
 					BlueSix:Notify({ Title = "YouTube Music", Content = errMsg:sub(1, 90), Duration = 4, Sound = "error" })
