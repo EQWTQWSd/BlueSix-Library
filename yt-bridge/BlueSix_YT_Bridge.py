@@ -22,6 +22,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -35,7 +36,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 17420
 MAX_DURATION_SEC = int(os.environ.get("MAX_DURATION_SEC", "1800"))  # 30 minutes safety cap
@@ -291,15 +292,28 @@ class BridgeEngine:
         self._vid_locks: dict[str, threading.Lock] = {}
         self._jobs_guard = threading.Lock()
         self._jobs: dict[str, dict] = {}
+        self.adguard_script = load_adguard_script()
+        self.adguard_enabled = bool(self.adguard_script)
+        web_root = (
+            Path(os.environ.get("WEB_CACHE_DIR", str(Path(tempfile.gettempdir()) / "bluesix_web")))
+            if self.cloud_mode
+            else self.workspace_dir
+        )
         self.webview = WebViewEngine(
-            self.workspace_dir if not self.cloud_mode else None,
+            web_root,
             folder_name=folder_name,
-            enabled=not self.cloud_mode,
+            enabled=True,
+            cloud_mode=self.cloud_mode,
+            idle_close_sec=90.0 if self.cloud_mode else 300.0,
+            adguard_script=self.adguard_script,
+            adguard_enabled=self.adguard_enabled,
         )
         self.native_web = NativeWebViewEngine(
             self.workspace_dir if not self.cloud_mode else None,
             folder_name=folder_name,
-            enabled=not self.cloud_mode,
+            enabled=(not self.cloud_mode) and sys.platform == "win32",
+            adguard_script=self.adguard_script,
+            adguard_enabled=self.adguard_enabled,
         )
 
     def _set_job(self, video_id: str, **fields) -> dict:
@@ -953,19 +967,130 @@ _WIN_VKEYS = {
 }
 
 
+def _kill_proc_tree(proc: subprocess.Popen | None) -> bool:
+    if proc is None:
+        return True
+    killed_ok = False
+    try:
+        pid = int(proc.pid)
+        if sys.platform == "win32":
+            res = subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                timeout=4,
+            )
+            killed_ok = (res.returncode == 0)
+        else:
+            try:
+                os.killpg(os.getpgid(pid), signal.SIGKILL)
+                killed_ok = True
+            except Exception:
+                proc.kill()
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+    try:
+        proc.wait(timeout=2.0)
+    except Exception:
+        pass
+    return killed_ok
+
+
+def _kill_profile_orphans(profile_dir: Path | None) -> None:
+    if not profile_dir:
+        return
+    prof_str = str(profile_dir)
+    if sys.platform == "win32":
+        esc = prof_str.replace("'", "''")
+        ps_cmd = (
+            "Get-CimInstance Win32_Process | "
+            "Where-Object { ($_.Name -eq 'msedge.exe' -or $_.Name -eq 'chrome.exe') -and "
+            f"$_.CommandLine -like '*{esc}*' }} | "
+            "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+        )
+        try:
+            subprocess.run(
+                ["powershell", "-NoProfile", "-Command", ps_cmd],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                timeout=8,
+            )
+        except Exception:
+            pass
+    else:
+        try:
+            subprocess.run(
+                ["pkill", "-9", "-f", prof_str],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=4,
+            )
+        except Exception:
+            pass
+    for lock_name in ("Lockfile", "SingletonLock", "SingletonCookie", "SingletonSocket"):
+        lp = profile_dir / lock_name
+        try:
+            if lp.exists() or lp.is_symlink():
+                lp.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
+def load_adguard_script() -> str:
+    candidates = [
+        Path(__file__).resolve().parent / "yt_ad_guard_core.js",
+        Path(r"C:\Users\maxs-\Downloads\script bluesix\yt-bridge\yt_ad_guard_core.js"),
+    ]
+    for p in candidates:
+        try:
+            if p.is_file() and p.stat().st_size > 200:
+                return p.read_text(encoding="utf-8")
+        except Exception:
+            pass
+    return ""
+
+
+def _is_youtube_url(url: str) -> bool:
+    try:
+        host = (urllib.parse.urlparse(url).hostname or "").lower()
+        return host == "youtube.com" or host.endswith(".youtube.com")
+    except Exception:
+        return False
+
+
 class WebViewEngine:
     """Lazy headless Chromium CDP browser streaming JPEG frames into Roblox Workspace."""
 
     IDLE_CLOSE_SEC = 300.0
     RING_SIZE = 6
 
-    def __init__(self, workspace_dir: Path | None, folder_name: str = "BlueSix", enabled: bool = True) -> None:
+    def __init__(
+        self,
+        workspace_dir: Path | None,
+        folder_name: str = "BlueSix",
+        enabled: bool = True,
+        cloud_mode: bool = False,
+        idle_close_sec: float | None = None,
+        adguard_script: str = "",
+        adguard_enabled: bool = True,
+    ) -> None:
         self.folder_name = folder_name
+        self.cloud_mode = bool(cloud_mode)
+        self.idle_close_sec = float(idle_close_sec if idle_close_sec is not None else self.IDLE_CLOSE_SEC)
+        self.adguard_script = adguard_script or ""
+        self.adguard_enabled = bool(adguard_enabled and self.adguard_script)
         self.enabled = bool(enabled and workspace_dir is not None)
         self.browser_exe = detect_browser_exe() if self.enabled else None
         self.available = bool(self.enabled and self.browser_exe)
         self.web_cache_dir = (workspace_dir / folder_name / "web_cache") if self.enabled else None
         self.profile_dir = (workspace_dir / folder_name / "web_profile") if self.enabled else None
+        if self.available and self.profile_dir and self.profile_dir.exists():
+            _kill_profile_orphans(self.profile_dir)
 
         self._lifecycle_lock = threading.Lock()
         self._state_lock = threading.Lock()
@@ -1016,7 +1141,7 @@ class WebViewEngine:
             with self._state_lock:
                 running = self._proc is not None and self._proc.poll() is None
                 idle = (time.time() - self._last_touch) if self._last_touch > 0 else 0.0
-            if running and idle > self.IDLE_CLOSE_SEC:
+            if running and idle > self.idle_close_sec:
                 log("WebView idle timeout reached — closing headless browser to free RAM.")
                 self.close()
 
@@ -1043,6 +1168,7 @@ class WebViewEngine:
                 return True
             saved_url = self._last_good_url
             self._close_locked()
+            _kill_profile_orphans(self.profile_dir)
             if w and h:
                 self._w = max(400, min(int(w), 1280))
                 self._h = max(240, min(int(h), 800))
@@ -1076,15 +1202,26 @@ class WebViewEngine:
                 "--hide-scrollbars",
                 f"--window-size={self._w},{self._h}",
                 "--lang=th-TH",
-                launch_url,
             ]
+            if sys.platform != "win32":
+                args.extend([
+                    "--no-sandbox",
+                    "--disable-setuid-sandbox",
+                    "--disable-dev-shm-usage",
+                    "--renderer-process-limit=2",
+                    "--js-flags=--max-old-space-size=192",
+                ])
+            args.append(launch_url)
             log(f"Starting WebView ({Path(self.browser_exe).name}, port {port}, {self._w}x{self._h})...")
-            self._proc = subprocess.Popen(
-                args,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
+            popen_kw = {
+                "stdout": subprocess.DEVNULL,
+                "stderr": subprocess.DEVNULL,
+            }
+            if sys.platform == "win32":
+                popen_kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            else:
+                popen_kw["start_new_session"] = True
+            self._proc = subprocess.Popen(args, **popen_kw)
 
             ws_url = None
             deadline = time.time() + 12.0
@@ -1144,6 +1281,10 @@ class WebViewEngine:
                     )
                 },
             )
+            if self.adguard_enabled and self.adguard_script:
+                self._cdp_call("Page.addScriptToEvaluateOnNewDocument", {"source": self.adguard_script})
+                if _is_youtube_url(launch_url):
+                    self._cdp_call("Runtime.evaluate", {"expression": self.adguard_script}, timeout=4.0)
             self._cdp_call(
                 "Page.startScreencast",
                 {
@@ -1409,6 +1550,9 @@ class WebViewEngine:
 
         def _bg_nav() -> None:
             try:
+                with self._state_lock:
+                    if my_nav != self._nav_seq:
+                        return
                 was_running = self._is_running()
                 if not self._ensure_started(w, h, initial_url=u):
                     with self._state_lock:
@@ -1619,15 +1763,8 @@ class WebViewEngine:
                 pass
         proc = self._proc
         self._proc = None
-        if proc is not None:
-            try:
-                proc.terminate()
-                proc.wait(timeout=2.5)
-            except Exception:
-                try:
-                    proc.kill()
-                except Exception:
-                    pass
+        if not _kill_proc_tree(proc):
+            _kill_profile_orphans(self.profile_dir)
         self._clear_frames()
         with self._state_lock:
             self._seq = 0
@@ -1889,13 +2026,24 @@ class NativeWebViewEngine:
 
     IDLE_CLOSE_SEC = 300.0
 
-    def __init__(self, workspace_dir: Path | None, folder_name: str = "BlueSix", enabled: bool = True) -> None:
+    def __init__(
+        self,
+        workspace_dir: Path | None,
+        folder_name: str = "BlueSix",
+        enabled: bool = True,
+        adguard_script: str = "",
+        adguard_enabled: bool = True,
+    ) -> None:
         self.folder_name = folder_name
+        self.adguard_script = adguard_script or ""
+        self.adguard_enabled = bool(adguard_enabled and self.adguard_script)
         self.enabled = bool(enabled and workspace_dir is not None and _WIN32_READY)
         self.browser_exe = detect_browser_exe() if self.enabled else None
         self.available = bool(self.enabled and self.browser_exe)
         self.web_cache_dir = (workspace_dir / folder_name / "web_cache") if self.enabled else None
         self.profile_dir = (workspace_dir / folder_name / "web_profile_native") if self.enabled else None
+        if self.available and self.profile_dir and self.profile_dir.exists():
+            _kill_profile_orphans(self.profile_dir)
 
         self._lifecycle_lock = threading.Lock()
         self._state_lock = threading.Lock()
@@ -2249,6 +2397,7 @@ class NativeWebViewEngine:
                 saved_starting = self._starting
                 saved_rx, saved_ry, saved_rw, saved_rh = self._rx, self._ry, self._rw, self._rh
             self._close_locked()
+            _kill_profile_orphans(self.profile_dir)
             with self._state_lock:
                 self._desired_visible = saved_desired
                 self._owner_sid = saved_sid
@@ -2367,6 +2516,10 @@ class NativeWebViewEngine:
                     )
                 },
             )
+            if self.adguard_enabled and self.adguard_script:
+                self._cdp_call("Page.addScriptToEvaluateOnNewDocument", {"source": self.adguard_script})
+                if _is_youtube_url(launch_url):
+                    self._cdp_call("Runtime.evaluate", {"expression": self.adguard_script}, timeout=4.0)
             time.sleep(0.12)
             self._measure_chrome_offsets(hwnd)
             self._apply_window_geometry(force=True)
@@ -2440,6 +2593,9 @@ class NativeWebViewEngine:
 
         def _bg() -> None:
             try:
+                with self._state_lock:
+                    if my_nav != self._nav_seq:
+                        return
                 was_running = self._is_running()
                 if not self._ensure_started(initial_url=u):
                     with self._state_lock:
@@ -2552,15 +2708,8 @@ class NativeWebViewEngine:
                 pass
         proc = self._proc
         self._proc = None
-        if proc is not None:
-            try:
-                proc.terminate()
-                proc.wait(timeout=2.5)
-            except Exception:
-                try:
-                    proc.kill()
-                except Exception:
-                    pass
+        if not _kill_proc_tree(proc):
+            _kill_profile_orphans(self.profile_dir)
         with self._state_lock:
             self._hwnd = 0
             self._pid = 0
@@ -2730,6 +2879,7 @@ def make_handler(engine: BridgeEngine):
                         "cloud_ttl": CLOUD_CACHE_TTL_SEC if engine.cloud_mode else 0,
                         "webview": bool(engine.webview and engine.webview.available),
                         "native_webview": bool(engine.native_web and engine.native_web.available),
+                        "adguard": bool(engine.adguard_script),
                         "workspace": "" if engine.cloud_mode else str(engine.workspace_dir),
                     },
                 )
@@ -2944,6 +3094,24 @@ def make_handler(engine: BridgeEngine):
                     self.end_headers()
                     self._safe_write(data)
                     return
+                if path == "/web/adguard":
+                    en_raw = (qs.get("enabled") or [None])[0]
+                    if en_raw is not None:
+                        val = en_raw not in ("0", "false", "no")
+                        engine.adguard_enabled = bool(val and engine.adguard_script)
+                        if engine.webview:
+                            engine.webview.adguard_enabled = engine.adguard_enabled
+                        if engine.native_web:
+                            engine.native_web.adguard_enabled = engine.adguard_enabled
+                    self._send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "enabled": engine.adguard_enabled,
+                            "loaded": bool(engine.adguard_script),
+                        },
+                    )
+                    return
                 if path == "/web/close":
                     sid = (qs.get("sid") or [""])[0]
                     self._send_json(200, wv.close(sid=sid))
@@ -3000,7 +3168,9 @@ def main() -> None:
     log(f"yt-dlp    : {engine.ytdlp_path or 'MISSING!'}")
     log(f"ffmpeg    : {engine.ffmpeg_dir or 'MISSING!'}")
     log(f"Cookies   : {'loaded' if engine.cookies_file else 'none'}")
+    log(f"WebView   : {'available' if (engine.webview and engine.webview.available) else 'disabled'}")
     log(f"NativeWV  : {'available' if (engine.native_web and engine.native_web.available) else 'disabled'}")
+    log(f"AdGuard   : {'loaded (' + str(len(engine.adguard_script)) + ' bytes)' if engine.adguard_script else 'missing'}")
     log(f"Auth Key  : {'enabled' if engine.api_key else 'disabled'}")
 
     stop_event = threading.Event()

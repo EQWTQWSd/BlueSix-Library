@@ -11054,7 +11054,11 @@ do
 	do (function()
 	local BOOKMARKS_PATH = BlueSix.Folder .. "/browser_bookmarks.json"
 	local WEB_CACHE_DIR = BlueSix.Folder .. "/web_cache"
-	local WEB_BRIDGE_URL = "http://127.0.0.1:17420"
+	local WEB_LOCAL_URL = "http://127.0.0.1:17420"
+	local WEB_CLOUD_URL = "https://bluesix-yt-bridge.onrender.com"
+	local webActiveBridgeUrl = WEB_LOCAL_URL
+	local webBridgeKind = "none" -- "local" | "cloud" | "none"
+	local webAdGuard = false
 	local DEFAULT_BOOKMARKS = {
 		{ name = "Google", url = "https://www.google.com" },
 		{ name = "YouTube", url = "https://www.youtube.com" },
@@ -11094,8 +11098,8 @@ do
 	end
 	loadWebBookmarks()
 
-	local function webHttpRaw(pathAndQuery)
-		local url = WEB_BRIDGE_URL .. pathAndQuery
+	local function webHttpRaw(pathAndQuery, baseOverride)
+		local url = (baseOverride or webActiveBridgeUrl) .. pathAndQuery
 		if webReqFn then
 			local ok, res = pcall(function()
 				return webReqFn({ Url = url, Method = "GET", Headers = { ["Accept"] = "application/json" } })
@@ -11110,8 +11114,8 @@ do
 		return (ok and type(body) == "string") and body or nil, ok and 200 or 0, (not ok and tostring(body) or "")
 	end
 
-	local function webHttpJson(pathAndQuery)
-		local body, code, errStr = webHttpRaw(pathAndQuery)
+	local function webHttpJson(pathAndQuery, baseOverride)
+		local body, code, errStr = webHttpRaw(pathAndQuery, baseOverride)
 		if type(body) == "string" and #body > 0 then
 			local ok, d = pcall(function() return HttpService:JSONDecode(body) end)
 			if ok and type(d) == "table" then return d end
@@ -11124,11 +11128,23 @@ do
 	end
 
 	local function checkWebBridgeCaps()
-		local d = webHttpJson("/health")
-		if type(d) == "table" and d.ok == true then
-			return d.native_webview == true, d.webview == true
+		local dl = webHttpJson("/health", WEB_LOCAL_URL)
+		if type(dl) == "table" and dl.ok == true and (dl.native_webview == true or dl.webview == true) then
+			webActiveBridgeUrl = WEB_LOCAL_URL
+			webBridgeKind = "local"
+			webAdGuard = dl.adguard == true
+			return dl.native_webview == true, dl.webview == true, "local", webAdGuard
 		end
-		return false, false
+		local dc = webHttpJson("/health", WEB_CLOUD_URL)
+		if type(dc) == "table" and dc.ok == true and dc.webview == true then
+			webActiveBridgeUrl = WEB_CLOUD_URL
+			webBridgeKind = "cloud"
+			webAdGuard = dc.adguard == true
+			return false, true, "cloud", webAdGuard
+		end
+		webBridgeKind = "none"
+		webAdGuard = false
+		return false, false, "none", false
 	end
 
 	local function decodeHtmlEntities(s)
@@ -11607,7 +11623,13 @@ do
 			end
 			return
 		end
-		if st.active == false then return end
+		if st.active == false then
+			if type(st.error) == "string" and st.error ~= "" then
+				webLoadingLbl.Visible = false
+				webStatusLbl.Text = "WebView error: " .. st.error
+			end
+			return
+		end
 		if webMode == "stream" then
 			local seq = tonumber(st.seq) or 0
 			if seq > 0 and seq ~= webLastSeq then
@@ -11634,8 +11656,9 @@ do
 		setPillActive(webBackBtn, st.canBack == true)
 		setPillActive(webFwdBtn, st.canFwd == true)
 		local titleTxt = (type(st.title) == "string" and st.title ~= "") and st.title or webCurUrl
-		local modeTag = (webMode == "native") and "60 FPS" or "WebView"
-		webStatusLbl.Text = (st.loading and ("○ Loading • ") or ("● " .. modeTag .. " • ")) .. tostring(titleTxt)
+		local modeTag = (webMode == "native") and "60 FPS" or ((webBridgeKind == "cloud") and "Cloud WebView" or "Local WebView")
+		local agTag = webAdGuard and " • AdGuard" or ""
+		webStatusLbl.Text = (st.loading and "○ Loading • " or ("● " .. modeTag .. agTag .. " • ")) .. tostring(titleTxt)
 	end
 
 	startWebPoll = function()
