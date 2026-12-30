@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: bluesix-yt-bridge
+    runtime: docker
+    rootDir: yt-bridge
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: YT_CLOUD
+        value: "1"
+      - key: PORT
+        value: "10000"
