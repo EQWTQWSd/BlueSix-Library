@@ -10801,16 +10801,25 @@ do
 	MusicHudRef.FmtClock = fmtClock
 	end)() end
 
-	-- Web HUD (adapted from BlueSix-Client WebBrowserWidget + WebBookmarks)
-	do
+	-- Web HUD (Real Interactive Chromium CDP WebView + Reader fallback)
+	do (function()
 	local BOOKMARKS_PATH = BlueSix.Folder .. "/browser_bookmarks.json"
+	local WEB_CACHE_DIR = BlueSix.Folder .. "/web_cache"
+	local WEB_BRIDGE_URL = "http://127.0.0.1:17420"
 	local DEFAULT_BOOKMARKS = {
+		{ name = "Google", url = "https://www.google.com" },
+		{ name = "YouTube", url = "https://www.youtube.com" },
 		{ name = "Wikipedia", url = "https://en.wikipedia.org/wiki/Roblox" },
-		{ name = "Roblox Docs", url = "https://create.roblox.com/docs" },
 		{ name = "GitHub", url = "https://github.com/EQWTQWSd/BlueSix-Library" },
-		{ name = "DuckDuckGo", url = "https://lite.duckduckgo.com/lite/" },
-		{ name = "LRCLIB", url = "https://lrclib.net" },
+		{ name = "Roblox Docs", url = "https://create.roblox.com/docs" },
 	}
+	local webReqFn = (typeof(request) == "function" and request)
+		or (typeof(http_request) == "function" and http_request)
+		or (typeof(syn) == "table" and typeof(syn.request) == "function" and syn.request)
+		or (typeof(http) == "table" and typeof(http.request) == "function" and http.request)
+	local webGetAsset = (typeof(getcustomasset) == "function" and getcustomasset)
+		or (typeof(getsynasset) == "function" and getsynasset)
+
 	local webBookmarks = {}
 	local function loadWebBookmarks()
 		local loaded = false
@@ -10836,6 +10845,36 @@ do
 	end
 	loadWebBookmarks()
 
+	local function webHttpRaw(pathAndQuery)
+		local url = WEB_BRIDGE_URL .. pathAndQuery
+		if webReqFn then
+			local ok, res = pcall(function()
+				return webReqFn({ Url = url, Method = "GET", Headers = { ["Accept"] = "application/json" } })
+			end)
+			if ok and type(res) == "table" then
+				local code = tonumber(res.StatusCode or res.status_code or 0) or 0
+				return res.Body or res.body, code
+			end
+			return nil, 0
+		end
+		local ok, body = pcall(function() return game:HttpGet(url) end)
+		return (ok and type(body) == "string") and body or nil, ok and 200 or 0
+	end
+
+	local function webHttpJson(pathAndQuery)
+		local body, code = webHttpRaw(pathAndQuery)
+		if code == 200 and type(body) == "string" and #body > 0 then
+			local ok, d = pcall(function() return HttpService:JSONDecode(body) end)
+			if ok and type(d) == "table" then return d end
+		end
+		return nil
+	end
+
+	local function checkWebViewBridge()
+		local d = webHttpJson("/health")
+		return type(d) == "table" and d.ok == true and d.webview == true
+	end
+
 	local function decodeHtmlEntities(s)
 		return (tostring(s or "")
 			:gsub("&amp;", "&")
@@ -10850,11 +10889,14 @@ do
 			end))
 	end
 
-	local function normalizeWebInput(raw)
+	local function normalizeWebInput(raw, useWebView)
 		local s = tostring(raw or ""):match("^%s*(.-)%s*$")
 		if s == "" then return nil end
 		if s:match("^https?://") then return s end
 		if not s:find("%s") and s:find("%.") then return "https://" .. s end
+		if useWebView then
+			return "https://www.google.com/search?q=" .. urlEncode(s)
+		end
 		return "https://lite.duckduckgo.com/lite/?q=" .. urlEncode(s)
 	end
 
@@ -10868,43 +10910,96 @@ do
 	end
 
 	local webSizePresets = {
-		{ label = "S", w = 396, h = 282 },
-		{ label = "M", w = 524, h = 392 },
-		{ label = "L", w = 656, h = 448 },
+		{ label = "S", w = 460, h = 356 },
+		{ label = "M", w = 620, h = 456 },
+		{ label = "L", w = 780, h = 548 },
+		{ label = "XL", w = 940, h = 640 },
 	}
 	local webSizeIdx = 2
 	local webHistory, webHistPos = {}, 0
 	local webCurUrl = ""
 	local webNavSeq = 0
-	local webGui, webMain, setWebOpen, webOuter = makeFloatingHUD("BlueSixWebHUD", "Web Browser", 524, 392, UDim2.new(0.50, 0, 0.48, 0), function()
+	local webViewMode = false
+	local webLiveMode = false
+	local webLastSeq = 0
+	local webPollActive = false
+	local webBoostUntil = 0
+	local webCloseToken = 0
+	local webScrollAccum = 0
+	local webScrollFlushScheduled = false
+
+	local function getViewportTargetSize()
+		local p = webSizePresets[webSizeIdx] or webSizePresets[2]
+		local vw = math.clamp(math.floor((p.w - 20) * 1.25), 520, 1100)
+		local vh = math.clamp(math.floor((p.h - 168) * 1.25), 320, 720)
+		return vw, vh
+	end
+
+	local webGui, webMain, setWebOpen, webOuter = makeFloatingHUD("BlueSixWebHUD", "Web Browser", 620, 456, UDim2.new(0.50, 0, 0.48, 0), function()
 		if BlueSix.Options.HUD_Web then BlueSix.Options.HUD_Web:Set(false) end
 	end)
 
 	local webNavigate
 	local refreshWebBookmarks
-	local webStarBtn, webSizeBtn
+	local applyWebModeUI
+	local startWebPoll
+	local applyWebState
+	local webStarBtn, webSizeBtn, webLiveBtn, webModeBtn
 
 	local webBackBtn = makePillButton(webMain, "<", UDim2.fromOffset(10, 46), UDim2.fromOffset(26, 28), function()
-		if webHistPos > 1 then
+		if webViewMode then
+			webBoostUntil = os.clock() + 3.5
+			task.spawn(function() applyWebState(webHttpJson("/web/back")) end)
+		elseif webHistPos > 1 then
 			webHistPos -= 1
 			webNavigate(webHistory[webHistPos], true)
 		end
 	end)
 	local webFwdBtn = makePillButton(webMain, ">", UDim2.fromOffset(40, 46), UDim2.fromOffset(26, 28), function()
-		if webHistPos < #webHistory then
+		if webViewMode then
+			webBoostUntil = os.clock() + 3.5
+			task.spawn(function() applyWebState(webHttpJson("/web/fwd")) end)
+		elseif webHistPos < #webHistory then
 			webHistPos += 1
 			webNavigate(webHistory[webHistPos], true)
 		end
 	end)
 	makePillButton(webMain, "R", UDim2.fromOffset(70, 46), UDim2.fromOffset(26, 28), function()
-		if webCurUrl ~= "" then webNavigate(webCurUrl, true) end
+		if webViewMode then
+			webBoostUntil = os.clock() + 4.0
+			task.spawn(function() applyWebState(webHttpJson("/web/reload")) end)
+		elseif webCurUrl ~= "" then
+			webNavigate(webCurUrl, true)
+		end
 	end)
-	local webUrlBox = makeSearchBox(webMain, "Enter URL or search query...", UDim2.fromOffset(100, 46), UDim2.new(1, -214, 0, 28))
-	makePillButton(webMain, "Go", UDim2.new(1, -110, 0, 46), UDim2.fromOffset(36, 28), function()
-		local u = normalizeWebInput(webUrlBox.Text)
+	local webUrlBox = makeSearchBox(webMain, "Enter URL or search Google...", UDim2.fromOffset(100, 46), UDim2.new(1, -296, 0, 28))
+	makePillButton(webMain, "Go", UDim2.new(1, -192, 0, 46), UDim2.fromOffset(36, 28), function()
+		local u = normalizeWebInput(webUrlBox.Text, webViewMode)
 		if u then webNavigate(u, false) end
 	end)
-	webStarBtn = makePillButton(webMain, "*", UDim2.new(1, -70, 0, 46), UDim2.fromOffset(28, 28), function()
+	webLiveBtn = makePillButton(webMain, "Live", UDim2.new(1, -152, 0, 46), UDim2.fromOffset(40, 28), function()
+		webLiveMode = not webLiveMode
+		setPillActive(webLiveBtn, webLiveMode)
+	end)
+	webModeBtn = makePillButton(webMain, "Web", UDim2.new(1, -108, 0, 46), UDim2.fromOffset(38, 28), function()
+		if not webViewMode then
+			task.spawn(function()
+				if checkWebViewBridge() then
+					webViewMode = true
+					applyWebModeUI()
+					if webCurUrl ~= "" then webNavigate(webCurUrl, false) else webNavigate(DEFAULT_BOOKMARKS[1].url, false) end
+					startWebPoll()
+				else
+					BlueSix:Notify({ Title = "WebView Offline", Content = "Start Local Bridge (v1.3.0) with Edge/Chrome", Duration = 3.5, Sound = "error" })
+				end
+			end)
+		else
+			webViewMode = false
+			applyWebModeUI()
+			if webCurUrl ~= "" then webNavigate(webCurUrl, true) end
+		end
+	end)
+	webStarBtn = makePillButton(webMain, "*", UDim2.new(1, -66, 0, 46), UDim2.fromOffset(26, 28), function()
 		if webCurUrl == "" then return end
 		local found = nil
 		for i, b in ipairs(webBookmarks) do
@@ -10922,15 +11017,24 @@ do
 		saveWebBookmarks()
 		refreshWebBookmarks()
 	end)
-	webSizeBtn = makePillButton(webMain, "M", UDim2.new(1, -38, 0, 46), UDim2.fromOffset(28, 28), function()
+	webSizeBtn = makePillButton(webMain, "M", UDim2.new(1, -36, 0, 46), UDim2.fromOffset(26, 28), function()
 		webSizeIdx = (webSizeIdx % #webSizePresets) + 1
 		local p = webSizePresets[webSizeIdx]
 		webSizeBtn.Text = p.label
 		uiTween(webOuter, TweenInfo.new(0.32, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(p.w, p.h) })
+		if webViewMode then
+			local vw, vh = getViewportTargetSize()
+			webBoostUntil = os.clock() + 3.0
+			task.delay(0.15, function()
+				task.spawn(function()
+					applyWebState(webHttpJson(string.format("/web/resize?w=%d&h=%d", vw, vh)))
+				end)
+			end)
+		end
 	end)
 	webUrlBox.FocusLost:Connect(function(enter)
 		if enter then
-			local u = normalizeWebInput(webUrlBox.Text)
+			local u = normalizeWebInput(webUrlBox.Text, webViewMode)
 			if u then webNavigate(u, false) end
 		end
 	end)
@@ -10968,6 +11072,93 @@ do
 		end
 		setPillActive(webStarBtn, isBookmarked)
 	end
+
+	local webViewWrap = Instance.new("Frame")
+	webViewWrap.Name = "WebViewWrap"
+	webViewWrap.BackgroundColor3 = Color3.fromRGB(14, 16, 22)
+	webViewWrap.BorderSizePixel = 0
+	webViewWrap.ClipsDescendants = true
+	webViewWrap.Position = UDim2.fromOffset(10, 108)
+	webViewWrap.Size = UDim2.new(1, -20, 1, -168)
+	webViewWrap.Visible = false
+	webViewWrap.ZIndex = 3
+	webViewWrap.Parent = webMain
+	local wvwCorner = Instance.new("UICorner"); wvwCorner.CornerRadius = UDim.new(0, 11); wvwCorner.Parent = webViewWrap
+
+	local webViewHit = Instance.new("ImageButton")
+	webViewHit.Name = "WebViewHit"
+	webViewHit.AutoButtonColor = false
+	webViewHit.BackgroundTransparency = 1
+	webViewHit.Size = UDim2.fromScale(1, 1)
+	webViewHit.ScaleType = Enum.ScaleType.Stretch
+	webViewHit.Image = ""
+	webViewHit.ZIndex = 4
+	webViewHit.Parent = webViewWrap
+	local wvhCorner = Instance.new("UICorner"); wvhCorner.CornerRadius = UDim.new(0, 11); wvhCorner.Parent = webViewHit
+
+	local clickDot = Instance.new("Frame")
+	clickDot.AnchorPoint = Vector2.new(0.5, 0.5)
+	clickDot.BackgroundColor3 = BlueSix.Theme.Accent
+	clickDot.BackgroundTransparency = 1
+	clickDot.Size = UDim2.fromOffset(16, 16)
+	clickDot.BorderSizePixel = 0
+	clickDot.ZIndex = 6
+	clickDot.Parent = webViewWrap
+	local cdCorner = Instance.new("UICorner"); cdCorner.CornerRadius = UDim.new(1, 0); cdCorner.Parent = clickDot
+
+	local webLoadingLbl = Instance.new("TextLabel")
+	webLoadingLbl.AnchorPoint = Vector2.new(0.5, 0.5)
+	webLoadingLbl.Position = UDim2.fromScale(0.5, 0.5)
+	webLoadingLbl.Size = UDim2.fromOffset(180, 32)
+	webLoadingLbl.BackgroundColor3 = Color3.fromRGB(16, 18, 26)
+	webLoadingLbl.BackgroundTransparency = 0.25
+	webLoadingLbl.Font = Enum.Font.GothamMedium
+	webLoadingLbl.TextSize = 12
+	webLoadingLbl.TextColor3 = BlueSix.Theme.Text
+	webLoadingLbl.Text = "Loading WebView..."
+	webLoadingLbl.ZIndex = 5
+	webLoadingLbl.Parent = webViewWrap
+	local wllCorner = Instance.new("UICorner"); wllCorner.CornerRadius = UDim.new(1, 0); wllCorner.Parent = webLoadingLbl
+
+	local webInputBar = Instance.new("Frame")
+	webInputBar.Name = "WebInputBar"
+	webInputBar.BackgroundTransparency = 1
+	webInputBar.Position = UDim2.new(0, 10, 1, -54)
+	webInputBar.Size = UDim2.new(1, -20, 0, 26)
+	webInputBar.Visible = false
+	webInputBar.ZIndex = 3
+	webInputBar.Parent = webMain
+
+	local webTypeBox = makeSearchBox(webInputBar, "Type into webpage & press Enter...", UDim2.fromOffset(0, 0), UDim2.new(1, -124, 1, 0))
+	local function sendWebType(withEnter)
+		local txt = webTypeBox.Text
+		if txt == "" and not withEnter then return end
+		webTypeBox.Text = ""
+		webBoostUntil = os.clock() + 3.5
+		task.spawn(function()
+			if txt == "" and withEnter then
+				applyWebState(webHttpJson("/web/key?key=Enter"))
+			else
+				applyWebState(webHttpJson("/web/type?text=" .. urlEncode(txt) .. "&enter=" .. (withEnter and "1" or "0")))
+			end
+		end)
+	end
+	webTypeBox.FocusLost:Connect(function(enter)
+		if enter then sendWebType(true) end
+	end)
+	makePillButton(webInputBar, "↵", UDim2.new(1, -120, 0, 0), UDim2.fromOffset(26, 26), function() sendWebType(true) end)
+	makePillButton(webInputBar, "⌫", UDim2.new(1, -90, 0, 0), UDim2.fromOffset(26, 26), function()
+		webBoostUntil = os.clock() + 3.0
+		task.spawn(function() applyWebState(webHttpJson("/web/key?key=Backspace")) end)
+	end)
+	makePillButton(webInputBar, "▲", UDim2.new(1, -60, 0, 0), UDim2.fromOffset(26, 26), function()
+		webBoostUntil = os.clock() + 2.5
+		task.spawn(function() applyWebState(webHttpJson("/web/scroll?x=0.5&y=0.5&dy=-340")) end)
+	end)
+	makePillButton(webInputBar, "▼", UDim2.new(1, -30, 0, 0), UDim2.fromOffset(26, 26), function()
+		webBoostUntil = os.clock() + 2.5
+		task.spawn(function() applyWebState(webHttpJson("/web/scroll?x=0.5&y=0.5&dy=340")) end)
+	end)
 
 	local webScroll = Instance.new("ScrollingFrame")
 	webScroll.Active = true
@@ -11010,6 +11201,135 @@ do
 		end
 	end)
 
+	applyWebModeUI = function()
+		webViewWrap.Visible = webViewMode
+		webInputBar.Visible = webViewMode
+		webScroll.Visible = not webViewMode
+		webLiveBtn.Visible = webViewMode
+		webModeBtn.Text = webViewMode and "Web" or "Text"
+		setPillActive(webModeBtn, webViewMode)
+		setPillActive(webLiveBtn, webLiveMode)
+	end
+
+	local function loadFrameAsset(relPath, seq)
+		if not webGetAsset then return nil end
+		if hasFs and relPath and relPath ~= "" and isfile(relPath) then
+			local okA, id = pcall(webGetAsset, relPath)
+			if okA and type(id) == "string" and id ~= "" then return id end
+		end
+		if hasFs and seq and seq > 0 then
+			local raw, code = webHttpRaw("/web/frame?seq=" .. tostring(seq))
+			if code == 200 and type(raw) == "string" and #raw > 256 then
+				pcall(function()
+					if not isfolder(BlueSix.Folder) then makefolder(BlueSix.Folder) end
+					if not isfolder(WEB_CACHE_DIR) then makefolder(WEB_CACHE_DIR) end
+					local rel = WEB_CACHE_DIR .. "/f_" .. tostring(seq) .. ".jpg"
+					writefile(rel, raw)
+					relPath = rel
+				end)
+				local okA, id = pcall(webGetAsset, relPath)
+				if okA and type(id) == "string" and id ~= "" then return id end
+			end
+		end
+		return nil
+	end
+
+	applyWebState = function(st)
+		if type(st) ~= "table" or not st.ok then return end
+		local seq = tonumber(st.seq) or 0
+		if seq > 0 and seq ~= webLastSeq then
+			local asset = loadFrameAsset(st.relPath, seq)
+			if asset then
+				webLastSeq = seq
+				webViewHit.Image = asset
+				webLoadingLbl.Visible = false
+			end
+		end
+		if type(st.url) == "string" and st.url ~= "" and st.url ~= "about:blank" then
+			if st.url ~= webCurUrl then
+				webCurUrl = st.url
+				if not webUrlBox:IsFocused() then
+					webUrlBox.Text = st.url
+				end
+				refreshWebBookmarks()
+			end
+		end
+		setPillActive(webBackBtn, st.canBack == true)
+		setPillActive(webFwdBtn, st.canFwd == true)
+		local titleTxt = (type(st.title) == "string" and st.title ~= "") and st.title or webCurUrl
+		webStatusLbl.Text = (st.loading and "○ Loading • " or "● WebView • ") .. tostring(titleTxt)
+	end
+
+	startWebPoll = function()
+		if webPollActive then return end
+		webPollActive = true
+		task.spawn(function()
+			while webGui.Enabled and webViewMode and not BlueSix.Unloaded do
+				local st = webHttpJson("/web/state")
+				if st then
+					applyWebState(st)
+				else
+					webStatusLbl.Text = "WebView bridge offline — switching to Text mode"
+					webViewMode = false
+					applyWebModeUI()
+					break
+				end
+				local fast = webLiveMode or os.clock() < webBoostUntil
+				task.wait(fast and 0.28 or 1.2)
+			end
+			webPollActive = false
+		end)
+	end
+
+	webViewHit.InputBegan:Connect(function(inp)
+		if not webViewMode then return end
+		local btn = nil
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 then btn = "left"
+		elseif inp.UserInputType == Enum.UserInputType.MouseButton2 then btn = "right" end
+		if not btn then return end
+		local mp = getMouseScreenPos()
+		local ap, as = webViewHit.AbsolutePosition, webViewHit.AbsoluteSize
+		if as.X <= 0 or as.Y <= 0 then return end
+		local nx = math.clamp((mp.X - ap.X) / as.X, 0, 1)
+		local ny = math.clamp((mp.Y - ap.Y) / as.Y, 0, 1)
+		clickDot.Position = UDim2.fromScale(nx, ny)
+		clickDot.Size = UDim2.fromOffset(8, 8)
+		clickDot.BackgroundTransparency = 0.25
+		uiTween(clickDot, TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(22, 22), BackgroundTransparency = 1 })
+		webBoostUntil = os.clock() + 3.5
+		task.spawn(function()
+			applyWebState(webHttpJson(string.format("/web/click?x=%.4f&y=%.4f&btn=%s", nx, ny, btn)))
+		end)
+	end)
+
+	if UserInputService then
+		coreConnect(UserInputService.InputChanged, function(inp)
+			if inp.UserInputType ~= Enum.UserInputType.MouseWheel then return end
+			if not (webGui.Enabled and webViewMode) then return end
+			local mp = getMouseScreenPos()
+			local ap, as = webViewHit.AbsolutePosition, webViewHit.AbsoluteSize
+			if as.X <= 0 or as.Y <= 0 then return end
+			if mp.X < ap.X or mp.X > ap.X + as.X or mp.Y < ap.Y or mp.Y > ap.Y + as.Y then return end
+			local nx = math.clamp((mp.X - ap.X) / as.X, 0, 1)
+			local ny = math.clamp((mp.Y - ap.Y) / as.Y, 0, 1)
+			webScrollAccum += (-inp.Position.Z) * 180
+			webBoostUntil = os.clock() + 2.5
+			if not webScrollFlushScheduled then
+				webScrollFlushScheduled = true
+				task.delay(0.09, function()
+					local dy = webScrollAccum
+					webScrollAccum = 0
+					webScrollFlushScheduled = false
+					if dy ~= 0 and webViewMode then
+						task.spawn(function()
+							applyWebState(webHttpJson(string.format("/web/scroll?x=%.4f&y=%.4f&dy=%.0f", nx, ny, dy)))
+						end)
+					end
+				end)
+			end
+		end)
+	end
+
 	local function clearWebContent()
 		for _, ch in ipairs(webScroll:GetChildren()) do
 			if ch:IsA("TextLabel") or ch:IsA("TextButton") then ch:Destroy() end
@@ -11048,6 +11368,26 @@ do
 		local mySeq = webNavSeq
 		webCurUrl = url
 		webUrlBox.Text = url
+		if webViewMode then
+			webLoadingLbl.Visible = (webLastSeq == 0)
+			webStatusLbl.Text = "○ Loading " .. url .. " ..."
+			webBoostUntil = os.clock() + 5.0
+			refreshWebBookmarks()
+			task.spawn(function()
+				local vw, vh = getViewportTargetSize()
+				local st = webHttpJson(string.format("/web/nav?url=%s&w=%d&h=%d", urlEncode(url), vw, vh))
+				if mySeq ~= webNavSeq then return end
+				if st and st.ok then
+					applyWebState(st)
+					startWebPoll()
+				else
+					webLoadingLbl.Visible = false
+					webStatusLbl.Text = "WebView error: " .. tostring(st and st.error or "Bridge offline")
+				end
+			end)
+			return
+		end
+
 		if not fromHistory then
 			while #webHistory > webHistPos do table.remove(webHistory) end
 			table.insert(webHistory, url)
@@ -11134,22 +11474,49 @@ do
 		end)
 	end
 	refreshWebBookmarks()
+	applyWebModeUI()
 
 	BlueSix:OnThemeChanged(function()
 		pcall(function()
 			webScroll.BackgroundColor3 = BlueSix.Theme.Surface
 			webStatusLbl.TextColor3 = BlueSix.Theme.SubText
+			clickDot.BackgroundColor3 = BlueSix.Theme.Accent
 		end)
 	end)
 
+	webGui.Destroying:Connect(function()
+		if webLastSeq > 0 then
+			task.spawn(function() webHttpJson("/web/close") end)
+		end
+	end)
+
 	CoreCleanup.SetWebHud = function(on)
+		webCloseToken += 1
+		local myCloseTok = webCloseToken
 		setWebOpen(on and true or false)
-		if on and webCurUrl == "" then
-			webNavigate(DEFAULT_BOOKMARKS[1].url, false)
+		if on then
+			task.spawn(function()
+				local hasWV = checkWebViewBridge()
+				if not webGui.Enabled then return end
+				webViewMode = hasWV
+				applyWebModeUI()
+				if webCurUrl == "" then
+					webNavigate(DEFAULT_BOOKMARKS[1].url, false)
+				elseif hasWV then
+					webNavigate(webCurUrl, false)
+				end
+				if hasWV then startWebPoll() end
+			end)
+		else
+			task.delay(15, function()
+				if myCloseTok == webCloseToken and not webGui.Enabled then
+					task.spawn(function() webHttpJson("/web/close") end)
+				end
+			end)
 		end
 	end
 	WebHudRef.Gui = webGui
-	end
+	end)() end
 
 	local lastPoll = os.clock()
 	if RunService then
@@ -11720,7 +12087,7 @@ do
 	HudSec:AddToggle({ Name = "Wearing 3D HUD", Description = "Show 3D avatar preview & remove worn items", Default = false, Flag = "HUD_Wearing", Callback = function(v)
 		if CoreCleanup.SetWearingHud then CoreCleanup.SetWearingHud(v) end
 	end })
-	HudSec:AddToggle({ Name = "Web HUD", Description = "Show floating in-game Web reader & bookmarks HUD", Default = false, Flag = "HUD_Web", Callback = function(v)
+	HudSec:AddToggle({ Name = "Web HUD", Description = "Show floating real WebView browser HUD (with Reader fallback)", Default = false, Flag = "HUD_Web", Callback = function(v)
 		if CoreCleanup.SetWebHud then CoreCleanup.SetWebHud(v) end
 	end })
 

@@ -16,10 +16,14 @@ Zero third-party Python dependencies required (Python 3 stdlib only).
 import argparse
 import base64
 import glob
+import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -31,7 +35,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.2.2"
+VERSION = "1.3.0"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 17420
 MAX_DURATION_SEC = int(os.environ.get("MAX_DURATION_SEC", "1800"))  # 30 minutes safety cap
@@ -287,6 +291,11 @@ class BridgeEngine:
         self._vid_locks: dict[str, threading.Lock] = {}
         self._jobs_guard = threading.Lock()
         self._jobs: dict[str, dict] = {}
+        self.webview = WebViewEngine(
+            self.workspace_dir if not self.cloud_mode else None,
+            folder_name=folder_name,
+            enabled=not self.cloud_mode,
+        )
 
     def _set_job(self, video_id: str, **fields) -> dict:
         now = time.time()
@@ -791,6 +800,687 @@ class BridgeEngine:
                 pass
 
 
+def detect_browser_exe() -> str | None:
+    candidates = [
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    ]
+    for c in candidates:
+        if os.path.isfile(c):
+            return c
+    for name in ("msedge", "chrome", "google-chrome", "chromium", "chromium-browser"):
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
+
+
+class _MiniWSClient:
+    """Minimal RFC 6455 loopback WebSocket client using Python stdlib sockets only."""
+
+    def __init__(self, ws_url: str, timeout: float = 8.0) -> None:
+        parsed = urllib.parse.urlparse(ws_url)
+        host = parsed.hostname or "127.0.0.1"
+        port = parsed.port or (443 if parsed.scheme == "wss" else 80)
+        path = parsed.path or "/"
+        if parsed.query:
+            path += "?" + parsed.query
+
+        self._sock = socket.create_connection((host, port), timeout=timeout)
+        self._sock.settimeout(None)
+        self._buf = bytearray()
+        self._send_lock = threading.Lock()
+        self._closed = False
+
+        key = base64.b64encode(secrets.token_bytes(16)).decode("ascii")
+        req = (
+            f"GET {path} HTTP/1.1\r\n"
+            f"Host: {host}:{port}\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\n"
+            "Sec-WebSocket-Version: 13\r\n\r\n"
+        ).encode("ascii")
+        self._sock.sendall(req)
+
+        while b"\r\n\r\n" not in self._buf:
+            chunk = self._sock.recv(4096)
+            if not chunk:
+                raise ConnectionError("WebSocket handshake closed prematurely")
+            self._buf.extend(chunk)
+        sep = self._buf.index(b"\r\n\r\n")
+        header = bytes(self._buf[:sep]).decode("latin-1", errors="replace")
+        del self._buf[: sep + 4]
+        if " 101 " not in header.splitlines()[0]:
+            raise ConnectionError(f"WebSocket handshake failed: {header.splitlines()[0]}")
+
+    def _read_exact(self, n: int) -> bytes:
+        while len(self._buf) < n:
+            chunk = self._sock.recv(max(4096, n - len(self._buf)))
+            if not chunk:
+                raise EOFError("WebSocket EOF")
+            self._buf.extend(chunk)
+        out = bytes(self._buf[:n])
+        del self._buf[:n]
+        return out
+
+    def _send_frame(self, opcode: int, payload: bytes) -> None:
+        if self._closed:
+            return
+        mask = secrets.token_bytes(4)
+        length = len(payload)
+        hdr = bytearray([0x80 | (opcode & 0x0F)])
+        if length < 126:
+            hdr.append(0x80 | length)
+        elif length < 65536:
+            hdr.append(0x80 | 126)
+            hdr.extend(struct.pack("!H", length))
+        else:
+            hdr.append(0x80 | 127)
+            hdr.extend(struct.pack("!Q", length))
+        hdr.extend(mask)
+        masked = bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
+        with self._send_lock:
+            if not self._closed:
+                self._sock.sendall(bytes(hdr) + masked)
+
+    def send_text(self, text: str) -> None:
+        self._send_frame(0x1, text.encode("utf-8"))
+
+    def recv_message(self) -> str | None:
+        parts: list[bytes] = []
+        while not self._closed:
+            try:
+                b0, b1 = self._read_exact(2)
+            except Exception:
+                return None
+            fin = (b0 & 0x80) != 0
+            opcode = b0 & 0x0F
+            masked = (b1 & 0x80) != 0
+            length = b1 & 0x7F
+            try:
+                if length == 126:
+                    length = struct.unpack("!H", self._read_exact(2))[0]
+                elif length == 127:
+                    length = struct.unpack("!Q", self._read_exact(8))[0]
+                mask_key = self._read_exact(4) if masked else b""
+                payload = self._read_exact(length) if length > 0 else b""
+            except Exception:
+                return None
+            if masked:
+                payload = bytes(b ^ mask_key[i & 3] for i, b in enumerate(payload))
+            if opcode == 0x8:  # close
+                return None
+            if opcode == 0x9:  # ping -> pong
+                try:
+                    self._send_frame(0xA, payload)
+                except Exception:
+                    pass
+                continue
+            if opcode == 0xA:  # pong
+                continue
+            if opcode in (0x0, 0x1, 0x2):
+                parts.append(payload)
+                if fin:
+                    return b"".join(parts).decode("utf-8", errors="replace")
+        return None
+
+    def close(self) -> None:
+        self._closed = True
+        try:
+            self._sock.close()
+        except Exception:
+            pass
+
+
+_WIN_VKEYS = {
+    "Enter": (13, "\r"),
+    "Backspace": (8, ""),
+    "Escape": (27, ""),
+    "Tab": (9, "\t"),
+    "ArrowUp": (38, ""),
+    "ArrowDown": (40, ""),
+    "ArrowLeft": (37, ""),
+    "ArrowRight": (39, ""),
+    "Space": (32, " "),
+}
+
+
+class WebViewEngine:
+    """Lazy headless Chromium CDP browser streaming JPEG frames into Roblox Workspace."""
+
+    IDLE_CLOSE_SEC = 300.0
+    RING_SIZE = 6
+
+    def __init__(self, workspace_dir: Path | None, folder_name: str = "BlueSix", enabled: bool = True) -> None:
+        self.folder_name = folder_name
+        self.enabled = bool(enabled and workspace_dir is not None)
+        self.browser_exe = detect_browser_exe() if self.enabled else None
+        self.available = bool(self.enabled and self.browser_exe)
+        self.web_cache_dir = (workspace_dir / folder_name / "web_cache") if self.enabled else None
+        self.profile_dir = (workspace_dir / folder_name / "web_profile") if self.enabled else None
+
+        self._lifecycle_lock = threading.Lock()
+        self._state_lock = threading.Lock()
+        self._proc: subprocess.Popen | None = None
+        self._ws: _MiniWSClient | None = None
+        self._cmd_id = 0
+        self._pending: dict[int, tuple[threading.Event, dict]] = {}
+        self._pending_lock = threading.Lock()
+
+        self._seq = 0
+        self._last_md5 = ""
+        self._url = ""
+        self._title = ""
+        self._loading = False
+        self._can_back = False
+        self._can_fwd = False
+        self._w = 800
+        self._h = 480
+        self._last_touch = 0.0
+        self._stop_idle = threading.Event()
+        if self.available:
+            threading.Thread(target=self._idle_watcher, daemon=True).start()
+
+    def _idle_watcher(self) -> None:
+        while not self._stop_idle.is_set():
+            time.sleep(15)
+            with self._state_lock:
+                running = self._proc is not None and self._proc.poll() is None
+                idle = (time.time() - self._last_touch) if self._last_touch > 0 else 0.0
+            if running and idle > self.IDLE_CLOSE_SEC:
+                log("WebView idle timeout reached — closing headless browser to free RAM.")
+                self.close()
+
+    def _pick_free_port(self) -> int:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            return s.getsockname()[1]
+
+    def _clear_frames(self) -> None:
+        if not self.web_cache_dir:
+            return
+        for p in self.web_cache_dir.glob("f_*.jpg"):
+            try:
+                p.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+    def _ensure_started(self, w: int | None = None, h: int | None = None) -> bool:
+        if not self.available or not self.browser_exe or not self.web_cache_dir or not self.profile_dir:
+            return False
+        self._last_touch = time.time()
+        with self._lifecycle_lock:
+            if self._proc is not None and self._proc.poll() is None and self._ws is not None and not self._ws._closed:
+                return True
+            self._close_locked()
+            if w and h:
+                self._w = max(400, min(int(w), 1280))
+                self._h = max(240, min(int(h), 800))
+            self.web_cache_dir.mkdir(parents=True, exist_ok=True)
+            self.profile_dir.mkdir(parents=True, exist_ok=True)
+            self._clear_frames()
+            self._seq = 0
+            self._last_md5 = ""
+
+            port = self._pick_free_port()
+            args = [
+                self.browser_exe,
+                "--headless=new",
+                f"--remote-debugging-port={port}",
+                "--remote-allow-origins=*",
+                f"--user-data-dir={self.profile_dir}",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-extensions",
+                "--disable-sync",
+                "--disable-background-networking",
+                "--disable-gpu-sandbox",
+                "--hide-scrollbars",
+                f"--window-size={self._w},{self._h}",
+                "--lang=th-TH",
+                "about:blank",
+            ]
+            log(f"Starting WebView ({Path(self.browser_exe).name}, port {port}, {self._w}x{self._h})...")
+            self._proc = subprocess.Popen(
+                args,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+
+            ws_url = None
+            deadline = time.time() + 12.0
+            while time.time() < deadline:
+                if self._proc.poll() is not None:
+                    log("WebView browser exited early.")
+                    self._close_locked()
+                    return False
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=1.5) as r:
+                        targets = json.loads(r.read().decode("utf-8", errors="replace"))
+                    for t in targets:
+                        if t.get("type") == "page" and t.get("webSocketDebuggerUrl"):
+                            ws_url = t["webSocketDebuggerUrl"]
+                            break
+                    if ws_url:
+                        break
+                except Exception:
+                    pass
+                time.sleep(0.18)
+
+            if not ws_url:
+                log("WebView CDP endpoint did not become ready.")
+                self._close_locked()
+                return False
+
+            try:
+                self._ws = _MiniWSClient(ws_url, timeout=8.0)
+            except Exception as exc:
+                log(f"WebView WebSocket failed: {exc}")
+                self._close_locked()
+                return False
+
+            threading.Thread(target=self._reader_loop, args=(self._ws,), daemon=True).start()
+
+            self._cdp_call("Page.enable", {})
+            self._cdp_call("Runtime.enable", {})
+            self._cdp_call(
+                "Emulation.setDeviceMetricsOverride",
+                {"width": self._w, "height": self._h, "deviceScaleFactor": 1, "mobile": False},
+            )
+            self._cdp_call(
+                "Emulation.setEmulatedMedia",
+                {"features": [{"name": "prefers-color-scheme", "value": "dark"}]},
+            )
+            self._cdp_call(
+                "Page.addScriptToEvaluateOnNewDocument",
+                {
+                    "source": (
+                        "(function(){"
+                        "window.open=function(u){if(u)location.href=String(u);return null;};"
+                        "document.addEventListener('click',function(e){"
+                        "var a=e.target&&e.target.closest?e.target.closest('a[target]'):null;"
+                        "if(a&&a.getAttribute('target')==='_blank'){a.removeAttribute('target');}"
+                        "},true);"
+                        "})();"
+                    )
+                },
+            )
+            self._cdp_call(
+                "Page.startScreencast",
+                {
+                    "format": "jpeg",
+                    "quality": 78,
+                    "maxWidth": self._w,
+                    "maxHeight": self._h,
+                    "everyNthFrame": 1,
+                },
+            )
+            log("WebView ready.")
+            return True
+
+    def _cdp_send_nowait(self, method: str, params: dict | None = None) -> None:
+        ws = self._ws
+        if ws is None or ws._closed:
+            return
+        with self._pending_lock:
+            self._cmd_id += 1
+            cid = self._cmd_id
+        payload = {"id": cid, "method": method, "params": params or {}}
+        try:
+            ws.send_text(json.dumps(payload))
+        except Exception:
+            pass
+
+    def _cdp_call(self, method: str, params: dict | None = None, timeout: float = 8.0) -> dict | None:
+        ws = self._ws
+        if ws is None or ws._closed:
+            return None
+        ev = threading.Event()
+        box: dict = {}
+        with self._pending_lock:
+            self._cmd_id += 1
+            cid = self._cmd_id
+            self._pending[cid] = (ev, box)
+        try:
+            ws.send_text(json.dumps({"id": cid, "method": method, "params": params or {}}))
+        except Exception:
+            with self._pending_lock:
+                self._pending.pop(cid, None)
+            return None
+        ok = ev.wait(timeout=timeout)
+        with self._pending_lock:
+            self._pending.pop(cid, None)
+        return box.get("msg") if ok else None
+
+    def _store_frame(self, raw_jpeg: bytes) -> None:
+        if not self.web_cache_dir or len(raw_jpeg) < 256:
+            return
+        digest = hashlib.md5(raw_jpeg).hexdigest()
+        with self._state_lock:
+            if digest == self._last_md5:
+                return
+            self._last_md5 = digest
+            self._seq += 1
+            seq = self._seq
+        dest = self.web_cache_dir / f"f_{seq}.jpg"
+        tmp = dest.with_suffix(".jpg.tmp")
+        try:
+            tmp.write_bytes(raw_jpeg)
+            os.replace(tmp, dest)
+        except Exception:
+            return
+        old = self.web_cache_dir / f"f_{seq - self.RING_SIZE}.jpg"
+        if old.exists():
+            try:
+                old.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+    def _refresh_meta_bg(self) -> None:
+        def _job() -> None:
+            hist = self._cdp_call("Page.getNavigationHistory", {}, timeout=3.0)
+            if hist and isinstance(hist.get("result"), dict):
+                r = hist["result"]
+                idx = int(r.get("currentIndex") or 0)
+                entries = r.get("entries") or []
+                with self._state_lock:
+                    self._can_back = idx > 0
+                    self._can_fwd = idx + 1 < len(entries)
+                    if 0 <= idx < len(entries):
+                        ent = entries[idx]
+                        self._url = str(ent.get("url") or self._url)
+                        self._title = str(ent.get("title") or self._title)
+            ev = self._cdp_call("Runtime.evaluate", {"expression": "document.title", "returnByValue": True}, timeout=2.5)
+            if ev and isinstance(ev.get("result"), dict):
+                val = (ev["result"].get("result") or {}).get("value")
+                if isinstance(val, str) and val.strip():
+                    with self._state_lock:
+                        self._title = val.strip()
+
+        threading.Thread(target=_job, daemon=True).start()
+
+    def _reader_loop(self, ws: _MiniWSClient) -> None:
+        while True:
+            raw_txt = ws.recv_message()
+            if raw_txt is None:
+                break
+            try:
+                msg = json.loads(raw_txt)
+            except Exception:
+                continue
+            cid = msg.get("id")
+            if cid is not None:
+                with self._pending_lock:
+                    entry = self._pending.get(cid)
+                if entry is not None:
+                    ev, box = entry
+                    box["msg"] = msg
+                    ev.set()
+                continue
+            method = msg.get("method")
+            params = msg.get("params") or {}
+            if method == "Page.screencastFrame":
+                sid = params.get("sessionId")
+                if sid is not None:
+                    self._cdp_send_nowait("Page.screencastFrameAck", {"sessionId": sid})
+                b64 = params.get("data")
+                if isinstance(b64, str) and b64:
+                    try:
+                        self._store_frame(base64.b64decode(b64))
+                    except Exception:
+                        pass
+            elif method == "Page.frameNavigated":
+                fr = params.get("frame") or {}
+                if not fr.get("parentId"):
+                    with self._state_lock:
+                        self._url = str(fr.get("url") or self._url)
+                        self._loading = True
+            elif method == "Page.navigatedWithinDocument":
+                with self._state_lock:
+                    self._url = str(params.get("url") or self._url)
+                self._refresh_meta_bg()
+            elif method in ("Page.loadEventFired", "Page.domContentEventFired"):
+                if method == "Page.loadEventFired":
+                    with self._state_lock:
+                        self._loading = False
+                self._refresh_meta_bg()
+
+        # Wake any waiting callers if WS closed
+        with self._pending_lock:
+            for ev, _ in list(self._pending.values()):
+                ev.set()
+
+    def _capture_fallback(self) -> None:
+        shot = self._cdp_call("Page.captureScreenshot", {"format": "jpeg", "quality": 78}, timeout=6.0)
+        if shot and isinstance(shot.get("result"), dict):
+            b64 = shot["result"].get("data")
+            if isinstance(b64, str) and b64:
+                try:
+                    self._store_frame(base64.b64decode(b64))
+                except Exception:
+                    pass
+
+    def _rel_frame(self, seq: int) -> str:
+        return f"{self.folder_name}/web_cache/f_{seq}.jpg" if seq > 0 else ""
+
+    def get_state(self) -> dict:
+        with self._state_lock:
+            running = self._proc is not None and self._proc.poll() is None and self._ws is not None and not self._ws._closed
+            seq = self._seq
+            return {
+                "ok": True,
+                "available": self.available,
+                "active": running,
+                "seq": seq,
+                "relPath": self._rel_frame(seq),
+                "url": self._url,
+                "title": self._title,
+                "loading": self._loading,
+                "canBack": self._can_back,
+                "canFwd": self._can_fwd,
+                "w": self._w,
+                "h": self._h,
+            }
+
+    def get_frame_bytes(self, seq: int | None = None) -> bytes | None:
+        if not self.web_cache_dir:
+            return None
+        with self._state_lock:
+            target = seq if (seq and seq > 0) else self._seq
+        if target <= 0:
+            return None
+        p = self.web_cache_dir / f"f_{target}.jpg"
+        if p.is_file():
+            try:
+                return p.read_bytes()
+            except Exception:
+                return None
+        return None
+
+    def navigate(self, url: str, w: int | None = None, h: int | None = None) -> dict:
+        u = (url or "").strip()
+        scheme = urllib.parse.urlparse(u).scheme.lower()
+        if scheme not in ("http", "https"):
+            return {"ok": False, "error": "Only http:// and https:// URLs are supported"}
+        if not self._ensure_started(w, h):
+            return {"ok": False, "error": "WebView browser unavailable"}
+        if w and h and (abs(int(w) - self._w) >= 8 or abs(int(h) - self._h) >= 8):
+            self.resize(w, h)
+        before_seq = self._seq
+        with self._state_lock:
+            self._url = u
+            self._loading = True
+        self._cdp_call("Page.navigate", {"url": u}, timeout=10.0)
+        deadline = time.time() + 1.4
+        while time.time() < deadline:
+            if self._seq > before_seq:
+                break
+            time.sleep(0.08)
+        if self._seq == before_seq:
+            self._capture_fallback()
+        self._refresh_meta_bg()
+        return self.get_state()
+
+    def go_back(self) -> dict:
+        if not self._ensure_started():
+            return {"ok": False, "error": "WebView browser unavailable"}
+        hist = self._cdp_call("Page.getNavigationHistory", {}, timeout=3.0)
+        if hist and isinstance(hist.get("result"), dict):
+            r = hist["result"]
+            idx = int(r.get("currentIndex") or 0)
+            entries = r.get("entries") or []
+            if idx > 0:
+                self._cdp_call("Page.navigateToHistoryEntry", {"entryId": entries[idx - 1]["id"]}, timeout=5.0)
+                time.sleep(0.2)
+                self._refresh_meta_bg()
+        return self.get_state()
+
+    def go_forward(self) -> dict:
+        if not self._ensure_started():
+            return {"ok": False, "error": "WebView browser unavailable"}
+        hist = self._cdp_call("Page.getNavigationHistory", {}, timeout=3.0)
+        if hist and isinstance(hist.get("result"), dict):
+            r = hist["result"]
+            idx = int(r.get("currentIndex") or 0)
+            entries = r.get("entries") or []
+            if idx + 1 < len(entries):
+                self._cdp_call("Page.navigateToHistoryEntry", {"entryId": entries[idx + 1]["id"]}, timeout=5.0)
+                time.sleep(0.2)
+                self._refresh_meta_bg()
+        return self.get_state()
+
+    def reload(self) -> dict:
+        if not self._ensure_started():
+            return {"ok": False, "error": "WebView browser unavailable"}
+        with self._state_lock:
+            self._loading = True
+        self._cdp_call("Page.reload", {}, timeout=6.0)
+        time.sleep(0.2)
+        return self.get_state()
+
+    def click(self, nx: float, ny: float, btn: str = "left") -> dict:
+        if not self._ensure_started():
+            return {"ok": False, "error": "WebView browser unavailable"}
+        x = int(max(0.0, min(1.0, float(nx))) * self._w)
+        y = int(max(0.0, min(1.0, float(ny))) * self._h)
+        button = "right" if btn == "right" else "left"
+        before_seq = self._seq
+        self._cdp_call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+        self._cdp_call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": x, "y": y, "button": button, "clickCount": 1})
+        self._cdp_call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": x, "y": y, "button": button, "clickCount": 1})
+        time.sleep(0.15)
+        if self._seq == before_seq:
+            self._capture_fallback()
+        return self.get_state()
+
+    def scroll(self, nx: float, ny: float, dy: float) -> dict:
+        if not self._ensure_started():
+            return {"ok": False, "error": "WebView browser unavailable"}
+        x = int(max(0.0, min(1.0, float(nx))) * self._w)
+        y = int(max(0.0, min(1.0, float(ny))) * self._h)
+        before_seq = self._seq
+        self._cdp_call("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": float(dy)})
+        time.sleep(0.12)
+        if self._seq == before_seq:
+            self._capture_fallback()
+        return self.get_state()
+
+    def type_text(self, text: str, press_enter: bool = False) -> dict:
+        if not self._ensure_started():
+            return {"ok": False, "error": "WebView browser unavailable"}
+        before_seq = self._seq
+        if text:
+            self._cdp_call("Input.insertText", {"text": text})
+        if press_enter:
+            self._cdp_call(
+                "Input.dispatchKeyEvent",
+                {"type": "rawKeyDown", "windowsVirtualKeyCode": 13, "key": "Enter", "code": "Enter", "text": "\r"},
+            )
+            self._cdp_call(
+                "Input.dispatchKeyEvent",
+                {"type": "keyUp", "windowsVirtualKeyCode": 13, "key": "Enter", "code": "Enter"},
+            )
+        time.sleep(0.15)
+        if self._seq == before_seq:
+            self._capture_fallback()
+        return self.get_state()
+
+    def press_key(self, key_name: str) -> dict:
+        if not self._ensure_started():
+            return {"ok": False, "error": "WebView browser unavailable"}
+        vk, txt = _WIN_VKEYS.get(key_name, (0, ""))
+        if not vk:
+            return {"ok": False, "error": f"Unsupported key: {key_name}"}
+        before_seq = self._seq
+        down_p = {"type": "rawKeyDown", "windowsVirtualKeyCode": vk, "key": key_name, "code": key_name}
+        if txt:
+            down_p["text"] = txt
+        self._cdp_call("Input.dispatchKeyEvent", down_p)
+        self._cdp_call("Input.dispatchKeyEvent", {"type": "keyUp", "windowsVirtualKeyCode": vk, "key": key_name, "code": key_name})
+        time.sleep(0.12)
+        if self._seq == before_seq:
+            self._capture_fallback()
+        return self.get_state()
+
+    def resize(self, w: int, h: int) -> dict:
+        if not self._ensure_started():
+            return {"ok": False, "error": "WebView browser unavailable"}
+        nw = max(400, min(int(w), 1280))
+        nh = max(240, min(int(h), 800))
+        self._w, self._h = nw, nh
+        self._cdp_call("Page.stopScreencast", {}, timeout=3.0)
+        self._cdp_call(
+            "Emulation.setDeviceMetricsOverride",
+            {"width": nw, "height": nh, "deviceScaleFactor": 1, "mobile": False},
+        )
+        self._cdp_call(
+            "Page.startScreencast",
+            {"format": "jpeg", "quality": 78, "maxWidth": nw, "maxHeight": nh, "everyNthFrame": 1},
+        )
+        time.sleep(0.12)
+        self._capture_fallback()
+        return self.get_state()
+
+    def _close_locked(self) -> None:
+        ws = self._ws
+        self._ws = None
+        if ws is not None:
+            try:
+                ws.close()
+            except Exception:
+                pass
+        proc = self._proc
+        self._proc = None
+        if proc is not None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=2.5)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        self._clear_frames()
+        with self._state_lock:
+            self._seq = 0
+            self._last_md5 = ""
+            self._loading = False
+
+    def close(self) -> dict:
+        with self._lifecycle_lock:
+            if self._ws is not None and not self._ws._closed:
+                try:
+                    self._cdp_send_nowait("Page.stopScreencast", {})
+                except Exception:
+                    pass
+            self._close_locked()
+        return {"ok": True, "closed": True}
+
+
 def start_file_ipc_loop(engine: BridgeEngine, port: int, stop_event: threading.Event) -> None:
     """Watches BlueSix/yt_bridge/ for req_*.json files (fallback when localhost HTTP is blocked)."""
     alive_file = engine.ipc_dir / "bridge_alive.json"
@@ -927,6 +1617,7 @@ def make_handler(engine: BridgeEngine):
                         "ffmpeg": bool(engine.ffmpeg_dir),
                         "cookies": bool(engine.cookies_file),
                         "cloud_ttl": CLOUD_CACHE_TTL_SEC if engine.cloud_mode else 0,
+                        "webview": bool(engine.webview and engine.webview.available),
                         "workspace": "" if engine.cloud_mode else str(engine.workspace_dir),
                     },
                 )
@@ -1029,6 +1720,77 @@ def make_handler(engine: BridgeEngine):
                 self._send_json(200, {"ok": True, "id": vid, "thumbRelPath": rel})
                 return
 
+            if path.startswith("/web/"):
+                wv = engine.webview
+                if not wv or not wv.available:
+                    self._send_json(503, {"ok": False, "error": "WebView unavailable (local Windows Bridge with Edge/Chrome required)"})
+                    return
+                if path == "/web/state":
+                    self._send_json(200, wv.get_state())
+                    return
+                if path == "/web/nav":
+                    u = (qs.get("url") or [""])[0]
+                    w = int((qs.get("w") or ["0"])[0] or "0") or None
+                    h = int((qs.get("h") or ["0"])[0] or "0") or None
+                    res = wv.navigate(u, w, h)
+                    self._send_json(200 if res.get("ok") else 400, res)
+                    return
+                if path == "/web/back":
+                    self._send_json(200, wv.go_back())
+                    return
+                if path == "/web/fwd":
+                    self._send_json(200, wv.go_forward())
+                    return
+                if path == "/web/reload":
+                    self._send_json(200, wv.reload())
+                    return
+                if path == "/web/click":
+                    nx = float((qs.get("x") or ["0.5"])[0] or "0.5")
+                    ny = float((qs.get("y") or ["0.5"])[0] or "0.5")
+                    btn = (qs.get("btn") or ["left"])[0]
+                    self._send_json(200, wv.click(nx, ny, btn))
+                    return
+                if path == "/web/scroll":
+                    nx = float((qs.get("x") or ["0.5"])[0] or "0.5")
+                    ny = float((qs.get("y") or ["0.5"])[0] or "0.5")
+                    dy = float((qs.get("dy") or ["240"])[0] or "240")
+                    self._send_json(200, wv.scroll(nx, ny, dy))
+                    return
+                if path == "/web/type":
+                    txt = (qs.get("text") or [""])[0]
+                    enter = (qs.get("enter") or ["0"])[0] in ("1", "true", "yes")
+                    self._send_json(200, wv.type_text(txt, enter))
+                    return
+                if path == "/web/key":
+                    k = (qs.get("key") or [""])[0]
+                    res = wv.press_key(k)
+                    self._send_json(200 if res.get("ok") else 400, res)
+                    return
+                if path == "/web/resize":
+                    w = int((qs.get("w") or ["800"])[0] or "800")
+                    h = int((qs.get("h") or ["480"])[0] or "480")
+                    self._send_json(200, wv.resize(w, h))
+                    return
+                if path == "/web/frame":
+                    seq_q = int((qs.get("seq") or ["0"])[0] or "0") or None
+                    data = wv.get_frame_bytes(seq_q)
+                    if not data:
+                        self._send_json(404, {"ok": False, "error": "No frame yet"})
+                        return
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/jpeg")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.send_header("Cache-Control", "no-store")
+                    self._send_cors_headers()
+                    self.end_headers()
+                    self._safe_write(data)
+                    return
+                if path == "/web/close":
+                    self._send_json(200, wv.close())
+                    return
+                self._send_json(404, {"ok": False, "error": "Unknown /web endpoint"})
+                return
+
             self._send_json(404, {"ok": False, "error": "Not found"})
 
     return Handler
@@ -1095,6 +1857,11 @@ def main() -> None:
         log("Shutting down...")
     finally:
         stop_event.set()
+        try:
+            engine.webview._stop_idle.set()
+            engine.webview.close()
+        except Exception:
+            pass
         server.server_close()
 
 
